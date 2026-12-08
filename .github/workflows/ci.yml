@@ -47,39 +47,48 @@ jobs:
         run: python -m pytest tests -q
 
   install:
-    name: installer · ${{ matrix.os }}
+    # The installer exactly as users run it: piped into the shell (`irm … | iex` / `curl … | sh`), Windows PowerShell
+    # 5.1 AND PowerShell 7, persistence on — then the product checked as a user meets it (scripts/ci_verify_install.py):
+    # the background worker runs, a page is offered while working, uninstall removes the engine and keeps the store.
+    name: installer · ${{ matrix.os }} · ${{ matrix.shell }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, shell: sh }
+          - { os: macos-latest, shell: sh }
+          - { os: windows-latest, shell: powershell }
+          - { os: windows-latest, shell: pwsh }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1     # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Run the installer (macOS / Linux)
-        if: runner.os != 'Windows'
+      - name: Run the installer, piped (macOS / Linux)
+        if: matrix.shell == 'sh'
         env:
           ENGRAM_REPO_URL: ${{ github.workspace }}
-          ENGRAM_PERSIST: "off"
-        run: sh install.sh
-      - name: Run the installer (Windows)
-        if: runner.os == 'Windows'
+          ENGRAM_INSTALL_PYTHON: "no"
+        run: cat install.sh | sh
+      - name: Run the installer, piped (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        env:
+          ENGRAM_REPO_URL: ${{ github.workspace }}
+          ENGRAM_INSTALL_PYTHON: "no"
+        run: |
+          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\engram\bin\engram.exe")) { throw "the installer did not install engram" }
+      - name: Run the installer, piped (PowerShell 7)
+        if: matrix.shell == 'pwsh'
         shell: pwsh
         env:
           ENGRAM_REPO_URL: ${{ github.workspace }}
-          ENGRAM_PERSIST: "off"
-        run: ./install.ps1
-      - name: The installed engram works
-        shell: bash
-        env:
-          ENGRAM_PERSIST: "off"
+          ENGRAM_INSTALL_PYTHON: "no"
         run: |
-          export PATH="$HOME/.local/bin:$LOCALAPPDATA/Programs/engram/bin:$PATH"
-          engram --version
-          engram save gotcha --trap "a trap" --tell "how you notice it" --fix "what to do"
-          out="$(engram ask "how do I notice the trap")"; echo "$out"
-          grep -q "a-trap" <<< "$out"
-          engram verify-chain
+          Get-Content -Raw ./install.ps1 | Invoke-Expression
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\engram\bin\engram.exe")) { throw "the installer did not install engram" }
+      - name: Engram works as a user meets it
+        run: python scripts/ci_verify_install.py

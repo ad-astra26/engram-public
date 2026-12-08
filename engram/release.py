@@ -222,9 +222,10 @@ def spawn_engram(root, *args: str, log: Path | None = None):
     env = {**os.environ, "PYTHONPATH": path}
     out = paths.open_private_append(log) if log is not None else subprocess.DEVNULL
     try:
-        return subprocess.Popen([sys.executable, "-m", "engram.cli", "--store", str(Path(root).resolve()), *args],
-                                cwd="/", env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=out, start_new_session=True)
+        from engram import portable
+        return portable.popen_detached([sys.executable, "-m", "engram.cli", "--store", str(Path(root).resolve()),
+                                        *args], cwd=os.path.abspath(os.sep), env=env, stdin=subprocess.DEVNULL,
+                                       stdout=out, stderr=out)
     finally:
         if log is not None:
             out.close()                    # the child holds its own copy of the descriptor

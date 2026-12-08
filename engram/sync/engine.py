@@ -307,7 +307,7 @@ def _unpack(raw: bytes):
 
 def _manifest_doc(raw) -> dict:
     """Accept both manifest shapes. A bare list is the pre-S2-4 format, and a store written by the previous
-    version must still be readable — the same no-flag-day stance S0-2 took for chains.
+    version must still be readable — the same no-flag-day stance took for chains.
     """
     if isinstance(raw, list):
         return {"paths": raw, "counters": {}, "segments": {}}
@@ -409,7 +409,7 @@ def pull(store_root: Path, tp, key: bytes | None = None, vault: str | None = Non
     if raw is None:
         return out
     doc = _manifest_doc(_unpack(crypto.open_for(tp, raw, vault)))
-    # S2-4 FIRST, before a single byte is written: a refusal must leave the store untouched, or the
+    # FIRST, before a single byte is written: a refusal must leave the store untouched, or the
     # attack partially succeeded — which is worse than failing, because it looks like it worked.
     merged_heads = _check_freshness(root, doc["counters"])
     paths = doc["paths"]

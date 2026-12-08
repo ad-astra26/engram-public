@@ -9,11 +9,21 @@ ok()   { printf '  %s✓%s %s\n' "$GRN" "$OFF" "$1"; }
 die()  { printf '  %s✗%s %s\n' "$RED" "$OFF" "$1" >&2; exit 1; }
 
 # ── 1 · Python ───────────────────────────────────────────────────────────────────────────────────
-PY=""
-for c in python3 python; do command -v "$c" >/dev/null 2>&1 && { PY="$c"; break; }; done
-[ -n "$PY" ] || die "Python 3 not found. Install it (macOS: brew install python; Debian/Ubuntu: sudo apt install python3 python3-pip python3-venv) and re-run."
-"$PY" -c 'import sys; raise SystemExit(0 if sys.version_info>=(3,11,4) else 1)' \
-  || die "Python 3.11.4+ required (found $("$PY" -V 2>&1))."
+find_python() {
+  for c in python3.13 python3.12 python3.11 python3 python; do
+    command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; raise SystemExit(0 if sys.version_info>=(3,11,4) else 1)' 2>/dev/null \
+      && { command -v "$c"; return 0; }
+  done
+  return 1
+}
+PY="$(find_python || true)"
+if [ -z "$PY" ] && [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+  # Asked, never silent. Piped into `sh`, stdin is the script, so the answer is read from the terminal.
+  printf '  Python 3.11.4+ was not found. Install Python 3.12 with Homebrew now? [Y/n] '
+  ans="${ENGRAM_INSTALL_PYTHON:-}"; [ -n "$ans" ] || read -r ans </dev/tty || ans=n
+  case "$ans" in [Nn]*) : ;; *) brew install python@3.12 && PY="$(find_python || true)" ;; esac
+fi
+[ -n "$PY" ] || die "Python 3.11.4+ not found. Install it (macOS: brew install python@3.12; Debian/Ubuntu: sudo apt install python3 python3-venv) and re-run."
 ok "python: $(command -v "$PY") ($("$PY" -V 2>&1))"
 
 say "Installing the engram engine…"
@@ -24,38 +34,39 @@ case "$REPO" in
 esac
 
 BIN_DIR="${ENGRAM_BIN_DIR:-$HOME/.local/bin}"
-mkdir -p "$BIN_DIR"
-if command -v engram >/dev/null 2>&1 && [ -z "${ENGRAM_FORCE:-}" ]; then
-  ok "already installed: $(command -v engram)"
-elif command -v pipx >/dev/null 2>&1; then
-  # pipx is the nicest install when it is ALREADY present: isolated, and it manages PATH itself.
-  pipx install --force "$SPEC" >/dev/null 2>&1 || die "pipx install failed. Retry with: pipx install '$SPEC'"
-  pipx ensurepath >/dev/null 2>&1 || true
-  PATH="$("$PY" -m pipx environment --value PIPX_BIN_DIR 2>/dev/null || echo "$BIN_DIR"):$PATH"; export PATH
-else
-  VENV="${ENGRAM_VENV:-$HOME/.local/share/engram/venv}"
-  say "  no pipx — using a dedicated venv at $VENV"
-  "$PY" -m venv "$VENV" >/dev/null 2>&1 || die "could not create a venv at $VENV (need python3-venv: sudo apt install python3-venv)"
-  "$VENV/bin/python" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-  if ! err="$("$VENV/bin/python" -m pip install --quiet "$SPEC" 2>&1)"; then
-    printf '%s\n' "$err" | tail -5 >&2
-    die "install into the venv failed (pip output above). Retry with: $VENV/bin/python -m pip install '$SPEC'"
-  fi
-  [ -x "$VENV/bin/engram" ] || die "the package installed but produced no \`engram\` console script."
-  ln -sf "$VENV/bin/engram" "$BIN_DIR/engram"
-  PATH="$BIN_DIR:$PATH"; export PATH
-  case ":$PATH:" in
-    *":$BIN_DIR:"*) : ;;
-    *) printf '  %s!%s add this to your shell profile:  export PATH="%s:$PATH"\n' "$RED" "$OFF" "$BIN_DIR" ;;
-  esac
+ROOT="${ENGRAM_INSTALL_DIR:-$HOME/.local/share/engram}"
+mkdir -p "$BIN_DIR" "$ROOT"
+VENV="$ROOT/venv-$(date +%Y%m%d%H%M%S)"
+"$PY" -m venv "$VENV" >/dev/null 2>&1 || die "could not create a venv at $VENV (Debian/Ubuntu: sudo apt install python3-venv)"
+"$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade pip >/dev/null 2>&1 || true
+# ⚠️ pip's OUTPUT IS SHOWN ON FAILURE: a hidden cause costs everyone who hits it the same diagnosis.
+if ! err="$("$VENV/bin/python" -m pip install --quiet --disable-pip-version-check "$SPEC" 2>&1)"; then
+  printf '%s\n' "$err" | tail -5 >&2
+  rm -rf "$VENV"
+  die "install into the venv failed (pip output above). Retry with: $VENV/bin/python -m pip install '$SPEC'"
 fi
+[ -x "$VENV/bin/engram" ] || die "the package installed but produced no \`engram\` console script."
+ln -sfn "$VENV/bin/engram" "$BIN_DIR/engram"
+for old in "$ROOT"/venv "$ROOT"/venv-*; do [ -d "$old" ] && [ "$old" != "$VENV" ] && rm -rf "$old"; done
+PATH="$BIN_DIR:$PATH"; export PATH
+
+# An older engram that would run instead of this one: one installed with pipx is removed; anything else is named.
+if command -v pipx >/dev/null 2>&1 && pipx list --short 2>/dev/null | grep -q '^engram-ai-memory'; then
+  pipx uninstall engram-ai-memory >/dev/null 2>&1 && ok "removed an older engram installed with pipx"
+fi
+hash -r 2>/dev/null || true
+[ "$(command -v engram)" = "$BIN_DIR/engram" ] \
+  || printf '  %s!%s another engram comes first on your PATH: %s — remove it, or it runs instead of this one.\n' "$RED" "$OFF" "$(command -v engram)"
+case ":$(printenv PATH):" in
+  *":$BIN_DIR:"*) : ;;
+  *) printf '  %s!%s add this to your shell profile:  export PATH="%s:$PATH"\n' "$RED" "$OFF" "$BIN_DIR" ;;
+esac
 
 # ── 3 · VERIFY the engine, before claiming anything ──────────────────────────────────────────────
 command -v engram >/dev/null 2>&1 \
   || die "installed, but \`engram\` is still not on PATH. Add your user bin dir (usually ~/.local/bin) to PATH and re-run."
-engram --version >/dev/null 2>&1 || engram --help >/dev/null 2>&1 \
-  || die "\`engram\` is on PATH but does not run."
-ok "engine: $(command -v engram)"
+_ver="$("$BIN_DIR/engram" --version 2>/dev/null)" || die "\`engram\` was installed but does not run: $BIN_DIR/engram"
+ok "engine: $_ver ($BIN_DIR/engram)"
 
 # ── 4 · the store ────────────────────────────────────────────────────────────────────────────────
 _init_out="$(engram init 2>&1)" || { printf '%s\n' "$_init_out" >&2; die "\`engram init\` failed (above). Fix that, then re-run the installer."; }
@@ -101,4 +112,4 @@ fi
 printf '\n'
 engram doctor || true
 printf '\n%sInstalled.%s %sNow FULLY RESTART Claude Code%s — tools and hooks are registered at session start,\nso a running session will not see them.\n' "$BOLD" "$OFF" "$BOLD" "$OFF"
-printf '%sVerify any time with:%s engram doctor\n' "$DIM" "$OFF"
+printf '%sVerify any time with:%s engram doctor    %sRemove it with:%s curl -fsSL https://engram.is/uninstall.sh | sh\n' "$DIM" "$OFF" "$DIM" "$OFF"

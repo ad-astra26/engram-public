@@ -148,11 +148,8 @@ def mine_sequence(root: Path, runs: list[list[tuple[str, int]]], min_evidence: i
 
 
 def retire_undeclared(root: Path) -> int:
-    """revoke every pattern whose TYPE the schema no longer declares, and say how many. A type the schema
-    does not declare can never fire (`consult` and `matching` read only declared types), so its patterns
-    are dead weight a previous build compiled — the 91 `remedy` patterns on the live store when it was
-    retired. Revoking is safe: a pattern is derivable scaffolding (`patterns.revoke`), never observed
-    evidence.
+    """revoke every pattern whose TYPE the schema no longer declares, and say how many. Revoking is safe: a
+    pattern is derivable scaffolding (`patterns.revoke`), never observed evidence.
     """
     n = 0
     for pat in patterns.all_patterns(root):

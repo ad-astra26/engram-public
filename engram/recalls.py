@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 #: The file, under the store root. `Store._INDEX_INPUT_FILES` and the sync `_NEVER` list name it too; the
-#: proof `tests/test_a_recall_survives_rotation.py` holds them to this one spelling.
+#: proof holds them to this one spelling.
 FILE = "recall.jsonl"
 
 #: The `event` every row carries — the same row `telemetry.record` wrote, so a backfilled row and a new one are

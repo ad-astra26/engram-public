@@ -18,7 +18,7 @@ def _sha(text: str) -> str:
 
 
 def chain_heads(store: Store) -> dict[str, str]:
-    """Every chain's head, **one entry per DEVICE** (S0-4,; closes)."""
+    """Every chain's head, **one entry per DEVICE** (closes)."""
     heads: dict[str, str] = {}
     log_heads = Chain(store.log_path).device_heads()
     for dev, h in log_heads.items():

@@ -1,97 +1,136 @@
-$ErrorActionPreference = 'Stop'
 
-function Say  ($m) { Write-Host "→ $m" -ForegroundColor White }
-function OK   ($m) { Write-Host "  ✓ $m" -ForegroundColor Green }
-function Warn ($m) { Write-Host "  ! $m" -ForegroundColor Yellow }
-function Die  ($m) { Write-Host "  ✗ $m" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = 'Continue'
+$EngramPublicRepo = 'git+https://github.com/ad-astra26/engram-public.git'
 
-$Repo   = if ($env:ENGRAM_REPO_URL) { $env:ENGRAM_REPO_URL } else { 'git+https://github.com/ad-astra26/engram-public.git' }
-$BinDir = if ($env:ENGRAM_BIN_DIR)  { $env:ENGRAM_BIN_DIR }  else { Join-Path $env:LOCALAPPDATA 'Programs\engram\bin' }
+function Install-Engram {
+  function Say  ($m) { Write-Host "-> $m" }
+  function OK   ($m) { Write-Host "   ok  $m" -ForegroundColor Green }
+  function Warn ($m) { Write-Host "   !   $m" -ForegroundColor Yellow }
+  function Die  ($m) { throw "ENGRAM-INSTALL: $m" }
 
-# ── 1 · Python ───────────────────────────────────────────────────────────────────────────────────
-$py = $null
-foreach ($c in @('python','python3','py')) {
-  $cmd = Get-Command $c -ErrorAction SilentlyContinue
-  if ($cmd) {
-    # ⚠️ Windows ships an "App Execution Alias" stub at WindowsApps\python.exe that only opens the
-    # Store. It IS on PATH and it is NOT python, so `Get-Command` alone is not evidence — run it.
-    try { & $cmd.Source -c "import sys; sys.exit(0 if sys.version_info>=(3,11,4) else 1)" 2>$null } catch { continue }
-    if ($LASTEXITCODE -eq 0) { $py = $cmd.Source; break }
+  $Repo   = if ($env:ENGRAM_REPO_URL) { $env:ENGRAM_REPO_URL } else { $EngramPublicRepo }
+  $Root   = if ($env:ENGRAM_INSTALL_DIR) { $env:ENGRAM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\engram' }
+  $BinDir = Join-Path $Root 'bin'
+
+  # 1. Python 3.11.4+ ------------------------------------------------------------------------------
+  # Windows ships an "App Execution Alias" python.exe under WindowsApps that only opens the Store. It is on
+  # PATH and it is NOT Python, so a candidate is skipped by its path and then RUN, never trusted by name.
+  function Find-Python {
+    $cands = @()
+    foreach ($n in @('python', 'python3', 'py')) {
+      foreach ($c in @(Get-Command $n -All -ErrorAction SilentlyContinue)) {
+        if ($c.Source -and $c.Source -notlike '*\WindowsApps\*') { $cands += $c.Source }
+      }
+    }
+    # A per-user python.org/winget install does not always put itself on PATH.
+    $cands += @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python3*\python.exe') -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
+    foreach ($exe in ($cands | Select-Object -Unique)) {
+      $pre = if ((Split-Path $exe -Leaf) -eq 'py.exe') { @('-3') } else { @() }
+      $out = & $exe @pre -c "import sys; print(sys.executable if sys.version_info >= (3, 11, 4) else '')" 2>$null
+      if ($LASTEXITCODE -eq 0 -and $out -and (Test-Path "$out")) { return "$out".Trim() }
+    }
+    return $null
   }
-}
-if (-not $py) { Die "Python 3.11.4+ not found. Install it (winget install Python.Python.3.12) and re-run." }
-OK "python: $py"
 
-# ── 2 · the engine, ON PATH ──────────────────────────────────────────────────────────────────────
-Say 'Installing the engram engine…'
+  $py = Find-Python
+  if (-not $py) {
+    Warn 'Python 3.11.4 or newer was not found.'
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if (-not $winget) { Die 'install Python 3.12 from https://www.python.org/downloads/ (not the Microsoft Store), then run this again.' }
+    $ans = if ($env:ENGRAM_INSTALL_PYTHON) { $env:ENGRAM_INSTALL_PYTHON } else { Read-Host '   Install Python 3.12 now with winget? [Y/n]' }
+    if ($ans -match '^(n|no)$') { Die 'Python is required. Install Python 3.12 from https://www.python.org/downloads/, then run this again.' }
+    Say 'Installing Python 3.12 with winget...'
+    & winget install --exact --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $py = Find-Python
+    if (-not $py) { Die 'winget finished but no Python 3.11.4+ can be found. Open a new terminal and run this again.' }
+  }
+  OK "python: $py"
 
-if ($Repo -match '://') { $Spec = "engram-ai-memory[sync,secrets] @ $Repo" } else { $Spec = "$Repo[sync,secrets]" }
-
-$existing = Get-Command engram -ErrorAction SilentlyContinue
-if ($existing -and -not $env:ENGRAM_FORCE) {
-  OK "already installed: $($existing.Source)"
-} elseif (Get-Command pipx -ErrorAction SilentlyContinue) {
-  pipx install --force $Spec | Out-Null
-  pipx ensurepath | Out-Null
-} else {
-  # A dedicated venv: no admin rights, no package manager, and it cannot damage the system Python.
-  $venv = if ($env:ENGRAM_VENV) { $env:ENGRAM_VENV } else { Join-Path $env:LOCALAPPDATA 'Programs\engram\venv' }
-  Say "  no pipx — using a dedicated venv at $venv"
-  & $py -m venv $venv
-  & (Join-Path $venv 'Scripts\python.exe') -m pip install --quiet --upgrade pip 2>$null
-  & (Join-Path $venv 'Scripts\python.exe') -m pip install --quiet $Spec
-  $exe = Join-Path $venv 'Scripts\engram.exe'
-  if (-not (Test-Path $exe)) { Die "the package installed but produced no engram.exe console script." }
+  # 2. the engine, in its own venv (no admin rights; the system Python is never touched) -------------
+  # One spelling for extras on a URL: `name[extras] @ url` (`url[extras]` is rejected by pip). The name is the
+  # DISTRIBUTION, engram-ai-memory, not the command.
+  if ($Repo -match '://') { $Spec = "engram-ai-memory[sync,secrets] @ $Repo" } else { $Spec = "$Repo[sync,secrets]" }
+  Say 'Installing the engram engine...'
+  # A FRESH venv per install, beside the old one. While Claude Code is open its engram MCP server holds the old
+  # venv's files, and Windows refuses to overwrite a file in use - an in-place upgrade fails with "Access is denied".
+  # A new folder touches nothing in use; old ones are removed when nothing holds them any more.
+  $Venv = Join-Path $Root ('venv-' + (Get-Date -Format 'yyyyMMddHHmmss'))
+  & $py -m venv $Venv
+  if ($LASTEXITCODE -ne 0) { Die "could not create a venv at $Venv" }
+  $vpy = Join-Path $Venv 'Scripts\python.exe'
+  & $vpy -m pip install --quiet --disable-pip-version-check --upgrade pip 2>$null | Out-Null
+  & $vpy -m pip install --quiet --disable-pip-version-check $Spec
+  if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die "pip could not install the engine (output above)." }
+  $exe = Join-Path $Venv 'Scripts\engram.exe'
+  if (-not (Test-Path $exe)) { Die 'the package installed but produced no engram.exe.' }
   New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-  Copy-Item $exe (Join-Path $BinDir 'engram.exe') -Force
-  # Persist for future sessions AND fix THIS one — otherwise the verify below fails on a good install.
-  $userPath = [Environment]::GetEnvironmentVariable('Path','User')
-  if ($userPath -notlike "*$BinDir*") {
+  $engram = Join-Path $BinDir 'engram.exe'
+  # A running engram.exe cannot be overwritten but CAN be renamed: move it aside, then place the new one.
+  if (Test-Path $engram) { Move-Item $engram (Join-Path $BinDir ('engram.old-' + (Get-Date -Format 'yyyyMMddHHmmss') + '.exe')) -Force }
+  Copy-Item $exe $engram -Force
+  Get-ChildItem $BinDir -Filter 'engram.old-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $Root -Directory -Filter 'venv*' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $Venv } |
+    ForEach-Object { Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue }
+
+  # On PATH for every future terminal, and for this one.
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (($userPath -split ';') -notcontains $BinDir) {
     [Environment]::SetEnvironmentVariable('Path', "$BinDir;$userPath", 'User')
     OK "added $BinDir to your user PATH"
   }
-  $env:Path = "$BinDir;$env:Path"
-}
+  if (($env:Path -split ';') -notcontains $BinDir) { $env:Path = "$BinDir;$env:Path" }
 
-# ── 3 · VERIFY, before claiming anything ────────────────────────────────────────────────────────
-if (-not (Get-Command engram -ErrorAction SilentlyContinue)) {
-  Die "installed, but 'engram' is still not on PATH. Open a NEW terminal and re-run, or add $BinDir to PATH."
-}
-engram --help *> $null
-if ($LASTEXITCODE -ne 0) { Die "'engram' is on PATH but does not run." }
-OK "engine: $((Get-Command engram).Source)"
-
-$initOut = engram init 2>&1
-if ($LASTEXITCODE -ne 0) { $initOut | Write-Host; Die "'engram init' failed (above). Fix that, then re-run the installer." }
-OK "store: $(engram store-path)"
-
-# ── 4 · the MCP server — user scope, so it is `engram` in EVERY project ─────────────────────────
-if (Get-Command claude -ErrorAction SilentlyContinue) {
-  Say 'Registering the MCP server…'
-  claude mcp remove engram -s user *> $null
-  claude mcp add engram -s user -- engram mcp *> $null
-  claude mcp get engram *> $null
-  if ($LASTEXITCODE -ne 0) { Die "registered, but 'claude mcp get engram' cannot see it — the CLI and its own registry disagree. Please report this." }
-  OK 'mcp: engram (user scope) → tools are `mcp__engram__engram_ask`'
-
-  # ── 5 · the plugin (hooks + commands), then ONE hook layer ──────────────────────────────────
-  if (-not (claude plugin list 2>$null | Select-String -Quiet 'engram@engram')) {
-    claude plugin marketplace add ad-astra26/engram-public *> $null
-    claude plugin install engram@engram -s user *> $null
+  # Another engram earlier on PATH would shadow this one. An older pipx install of ours is removed; anything
+  # else is named, with how to remove it.
+  foreach ($other in @(Get-Command engram -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -and ($_.Source -ne $engram) })) {
+    $pipx = Get-Command pipx -ErrorAction SilentlyContinue
+    if ($pipx -and ((& pipx list --short 2>$null) -match '^engram-ai-memory')) {
+      & pipx uninstall engram-ai-memory 2>$null | Out-Null
+      OK "removed an older engram installed with pipx ($($other.Source))"
+    } elseif (Test-Path $other.Source) {
+      Warn "an older engram is also on your PATH: $($other.Source) - delete it, or it may run instead of this one."
+    }
   }
-  if (claude plugin list 2>$null | Select-String -Quiet 'engram@engram') { OK 'plugin: engram@engram' }
-  else { Warn 'plugin not installed — Engram works, but sessions will not autosearch.' }
-  engram dedupe-hooks *> $null   # both layers would fire, and the advisor would run twice
-} else {
-  Warn 'claude CLI not found — after installing Claude Code run: claude mcp add engram -s user -- engram mcp'
+
+  $ver = & $engram --version 2>$null
+  if ($LASTEXITCODE -ne 0) { Die "engram was installed but does not run: $engram" }
+  OK "engine: $ver ($engram)"
+
+  # 3. the store, its self-test, and the background worker ------------------------------------------
+  $initOut = & $engram init 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { $initOut | ForEach-Object { Write-Host "   $_" }; Die "'engram init' failed (above)." }
+  OK "store: $(& $engram store-path)"
+
+  # 4. Claude Code: the MCP server (user scope, the bare name `engram`) and the plugin ---------------
+  if (Get-Command claude -ErrorAction SilentlyContinue) {
+    Say 'Registering with Claude Code...'
+    & claude mcp remove engram -s user *> $null
+    & claude mcp add engram -s user -- engram mcp *> $null
+    & claude mcp get engram *> $null
+    if ($LASTEXITCODE -ne 0) { Die "registered, but 'claude mcp get engram' cannot see it. Please report this." }
+    OK 'mcp: engram (user scope)'
+    if (-not ((& claude plugin list 2>$null) -match 'engram@engram')) {
+      & claude plugin marketplace add ad-astra26/engram-public *> $null
+      & claude plugin install engram@engram -s user *> $null
+    }
+    if ((& claude plugin list 2>$null) -match 'engram@engram') { OK 'plugin: engram@engram' }
+    else { Warn 'the plugin did not install - Engram works, but sessions will not be captured. Run: claude plugin install engram@engram -s user' }
+    & $engram dedupe-hooks *> $null
+  } else {
+    Warn 'Claude Code (the claude command) was not found. After installing it, run this installer again.'
+  }
+
+  Write-Host ''
+  & $engram doctor
+  Write-Host ''
+  Write-Host 'Installed. Now fully quit and reopen Claude Code: its tools and hooks load when it starts.'
+  Write-Host 'Check health any time with: engram doctor    Remove it with: irm https://engram.is/uninstall.ps1 | iex'
+  return $true
 }
 
-Write-Host ''
-engram doctor
-Write-Host ''
-Write-Host 'Installed. Now FULLY RESTART Claude Code' -ForegroundColor White -NoNewline
-Write-Host ' — tools and hooks are registered at session start.'
-Write-Host 'Verify any time with: engram doctor' -ForegroundColor DarkGray
-# Installed. `engram doctor` above reports health; its own exit code is not the installer's (a missing
-# Claude Code makes a row red without the install having failed). Failures exit 1 earlier, through Die.
-exit 0
+$ok = $false
+try { $ok = Install-Engram } catch { Write-Host "   x   $($_.Exception.Message -replace '^ENGRAM-INSTALL: ', '')" -ForegroundColor Red }
+# Only a run from a FILE sets an exit code (CI). Piped into `iex`, `exit` would close the user's window.
+if ($PSCommandPath) { if ($ok) { exit 0 } else { exit 1 } }

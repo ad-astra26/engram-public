@@ -203,9 +203,6 @@ def set_configured_store(root: Path, path: Path | None = None) -> Path:
     """Record `root` as the machine's store location, preserving any other keys in the file."""
     from engram.paths import open_private_write
     path = path or machine_config_path()
-    # Owner-only, and the mode rides the create. This file names the live store, so a
-    # group-WRITABLE copy of it is a way to repoint the daemon — the very attack the one-home rule
-    # exists to close. The directory is hardened too: a 0600 file inside a 775 dir can be replaced.
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.parent.chmod(0o700)
     text = path.read_text(encoding="utf-8") if path.exists() else ""

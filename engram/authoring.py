@@ -156,8 +156,6 @@ def find_duplicate(store: Store, text: str, kind: str) -> tuple[str, float] | No
 
     namespace = namespace_of(kind)
     best: tuple[str, float] | None = None
-    # the ledger's rows, never a page walk: this ran `store.pages` and opened every candidate's
-    # body on every write (11.9 s of a 17.6 s write on the live store). Same `covers`, same inputs, same order.
     for name, page_kind, summary, lede in store.dedupe_rows():
         if page_kind in derived:
             continue

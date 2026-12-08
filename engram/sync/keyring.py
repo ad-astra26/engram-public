@@ -92,7 +92,7 @@ def device_key_path() -> Path:
 def device_secret_key() -> bytes:
     """This device's X25519 secret, minted once. Same discipline as every other secret we hold: the mode
     rides the creating syscall, and the name is published atomically by `os.link` from a fully-written
-    temp file — `O_EXCL` alone publishes an EMPTY path and fills it after, which is the bug race test
+    temp file — `O_EXCL` alone publishes an EMPTY path and fills it after, which is the bug 's race test
     caught.
     """
     path = device_key_path()
@@ -171,7 +171,7 @@ def _parse(raw: bytes) -> Ring:
                 int(d["current"]), [bytes.fromhex(x) for x in d["devices"]],
                 bytes.fromhex(d.get("name_key", "")),
                 # `.get` with a default: a ring written before still parses (no flag day, the
-                # stance S0-2 took for chains). Such a ring simply has no backstop to protect.
+                # stance took for chains). Such a ring simply has no backstop to protect.
                 bytes.fromhex(d.get("recovery_pub", "")),
                 # Same `.get` stance for: a ring written before the password member parses
                 # unchanged and simply has none.

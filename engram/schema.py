@@ -88,7 +88,7 @@ WRITER_PRODUCER = "producer"       # engram itself: digest, frames, distiller, m
 WRITERS: tuple[str, ...] = (WRITER_OPERATOR, WRITER_PRODUCER)
 
 UNPRODUCED: dict[str, str] = {
-    SESSION_START: "ENG-128 — the advisor is never invoked at session start: that hook runs "  # canary-ok: an exemption must name its finding
+    SESSION_START: "the advisor is never invoked at session start: that hook runs "
                    "`session-open`/`session-catchup`/`work-auto`, none of which is `advise`, and "
                    "`core.eligible_kinds()` has exactly one caller (the advise scoring path). So "
                    "`arc` and `session-brief` declare a moment nothing evaluates. Which surface owns "
@@ -195,7 +195,7 @@ _TYPES: tuple[Type, ...] = (
             'en` is mandatory: a decision with no reversal condition is dogma. Point at the reasoning, ne'
             'ver restate it — `ledger_ref` keeps the ledger the one home. '
             '🔤 VARY THE VOCABULARY across the phrasings; do not restate one wording. Say folder in one '
-            'and directory in another, tick and lane, credential and secret. Measured 2026-08-16: 5 of 7 '
+            'and directory in another, tick and lane, credential and secret. In a measurement 5 of 7 '
             'paraphrases recalled the right decision and BOTH misses were synonym drift, not shape — you '
             'write the word you happen to use, the reader uses the other one.'),
         notes="AUTHORED, never derived, and that IS the mechanism. A derivation can only reuse the "
@@ -203,7 +203,7 @@ _TYPES: tuple[Type, ...] = (
               "page can share 0 of 6 tokens with the question that needs it. So `question` is REQUIRED "
               "and holds the phrasings the author would search with — and writing one seeds its own "
               "context edges, instead of waiting for a first lucky hit. "
-              "Earned 2026-08-15: a design that had been measured and REFUSED (precision 0.19) was "
+              "Why: a design that had been measured and REFUSED (precision 0.19) was "
               "re-proposed by the same author two weeks later, because the refusal lived in a "
               "5,700-line markdown ledger that recall cannot reach. A decision that is not an engram "
               "cannot stop you making it twice. "
@@ -247,7 +247,7 @@ _TYPES: tuple[Type, ...] = (
             "mandatory and it is the whole object: name the CONDITION that makes this urgent, not a date and "
             "not 'when we have time'. Point at the reasoning with `decision_ref` rather than restating it. "
             "\U0001f524 VARY THE VOCABULARY across the phrasings — say folder in one and directory in another; "
-            "measured 2026-08-16 on the sibling kind, both recall misses were synonym drift, not shape."),
+            "in a measurement on the sibling kind, both recall misses were synonym drift, not shape."),
         notes="The TWIN of `decision`, and the asymmetry is the design: a decision records a PRESENCE "
               "(*we chose X*) and reverses when it becomes wrong; a deferral records an ABSENCE "
               "(*we knowingly did not do Y*) and trips when it becomes urgent. Those are not the same "
@@ -331,10 +331,9 @@ _TYPES: tuple[Type, ...] = (
             'write here can ever be recalled by asking a question. Read it back only with '
             '`engram secret-reveal <id>`, which needs the id you are choosing right now.\n'
             '🔑 SO GIVE IT A POINTER, or it is lost. Write a searchable `infra` page holding the '
-            'LOCATION and the reveal command — never the value. Measured 2026-08-21: this exact page '
-            'existed for ten days holding a live DigitalOcean token, and a session that needed it '
-            'searched, found nothing, and went hunting through dead credential files instead. The '
-            'boundary worked; the findability did not.'),
+            'LOCATION and the reveal command — never the value. Without one, a session that needs the '
+            'secret searches, finds nothing, and goes hunting through stale credential files instead: '
+            'the boundary works and the findability does not.'),
         notes="Namespace `secrets` is NOT searched. Excluded from every SEARCHED index, the digest, "
               "the OKF export and the public export. ⚠️ Known limitation: the value IS written "
               "verbatim into `index-secrets.md` — not a recall leak (that namespace is UNSEARCHED), "
@@ -364,16 +363,13 @@ _TYPES: tuple[Type, ...] = (
                             "this session needs in order to act, not what happened. "
                             "🚨 LEAD WITH THE BLOCKER. If the obvious next step is blocked by "
                             "something this session found, the blocker IS the next step — say so in "
-                            "the first sentence. Measured 2026-08-17: an arc said 'build the arc "
+                            "the first sentence. An arc once said 'build the arc "
                             "writer' when the writer's output would have been unfindable; the reader "
                             "avoided the wrong move only by following a pointer to the RFP. Build "
                             "order is worthless if step one cannot land. "
                             "\U0001f6a8 WRITE THE BLOCKER AS THE ACTION IT BLOCKS, never as an "
-                            "explanation of what is broken. Measured 2026-08-20: an arc opened with "
-                            "180 characters of diagnosis \u2014 *'BLOCKER: capture has still NEVER "
-                            "run live \u2014 the deployed hooks load at process start, so no session "
-                            "on this box has produced a `fidelity: live` page (all 158 are "
-                            "full/prose-only)'* \u2014 before the first verb a reader could act on. "
+                            "explanation of what is broken. An arc that opens with 180 characters of "
+                            "diagnosis puts them before the first verb a reader could act on. "
                             "The reader can always PULL the diagnosis; the instruction exists nowhere "
                             "else, so it gets the first position. Write "
                             "*'FIRST: <the command> \u2014 <why nothing else lands until it works>'*. "
@@ -387,8 +383,7 @@ _TYPES: tuple[Type, ...] = (
                             "reader's first line. Name them in `avoid` and keep this a single "
                             "instruction. "
                             "\U0001f4cf If `next` is longer than `did` you are SUMMARISING, and "
-                            "`did`'s own rule applies \u2014 it has become a small discussion page. "
-                            "Measured 2026-08-20: 831 chars against 354."),
+                            "`did`'s own rule applies \u2014 it has become a small discussion page."),
                Slot("priority", "`high`, `low` or `deferred` — one of exactly those three (`unjudged` "
                                 "is a MACHINE state for an arc nobody has authored; no authoring door "
                                 "offers it, and everything that sorts filters unauthored arcs first). "

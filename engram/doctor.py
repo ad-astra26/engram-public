@@ -120,14 +120,49 @@ def daemon(root: Path) -> tuple[str, str]:
     except Exception:      # silent-ok: reports outward as UNKNOWN + a why; a health check may never assert health it lacks
         return UNKNOWN, "could not derive lane health"
     bad = {l: s for l, s in states.items() if s not in _lanes.HEALTHY_STATES}     # `running` is healthy
-    detail = " ".join(f"{l}={s}" for l, s in states.items())
+    if all(d["state"] == "unknown" for d in derived.values()):
+        return UNKNOWN, _never_ran()
+    detail = " · ".join(_lane_words(l, s) for l, s in states.items())
     return (OK, detail) if not bad else (
         BAD if any(v.startswith("stalled") for v in bad.values()) else UNKNOWN, detail)
+
+
+#: Each background lane named by its JOB, the way a user knows it — not by its cadence name (fast/work/slow).
+LANE_JOB = {"fast": "capture", "work": "model work", "slow": "upkeep"}
+#: Each lane state in words. A state with no entry prints as itself: a new state is never hidden.
+STATE_WORDS = {"ok": "working", "running": "working", "late": "one cycle late", "stalled": "STOPPED",
+               "wedged": "STUCK (its cycles run, its queue does not move)", "unknown": "not run yet"}
+
+
+def _lane_words(lane: str, state: str) -> str:
+    """`stalled:ENOSPC` → `upkeep STOPPED (ENOSPC)`: the job, the state in words, and the fault kept
+    verbatim.
+    """
+    base, _, fault = state.partition(":")
+    words = f"{LANE_JOB.get(lane, lane)} {STATE_WORDS.get(base, base)}"
+    return f"{words} ({fault})" if fault else words
+
+
+def _never_ran() -> str:
+    """No lane has ever completed a cycle: a fresh install, or a background worker nobody started — said as
+    which.
+    """
+    import os
+    if os.name == "nt":
+        return ("the background worker is not started for you on Windows yet — run `engram daemon` in a terminal "
+                "you leave open; capture and recall work without it")
+    return ("the background worker has not finished a cycle yet — `engram init` sets it to start within 5 minutes; "
+            "if this stays, run `engram daemon`. Capture and recall work without it")
 
 
 def cron(root: Path) -> tuple[str, str]:
     """Is the crontab's engram watchdog line one this engram would write?"""
     from engram import persist
+    if os.name == "nt":                    # Windows keeps the worker alive with a Scheduled Task, not cron
+        if persist.windows_task_installed():
+            return OK, f"the Scheduled Task {persist.windows_task_name()} checks the background worker every 5 minutes"
+        return BAD, ("no Scheduled Task keeps the background worker running — run `engram init` "
+                     "(the installer does) to create it")
     if not shutil.which("crontab"):
         return OK, "no `crontab` on this machine — no watchdog line can go stale"
     try:
@@ -475,9 +510,13 @@ def identity(root: Path) -> tuple[str, str]:
                      f"(first: {after[0][0]!r} at {after[0][1]}) — a writer bypassed `session.ensure`")
     old = [(sid, ts) for sid, ts in slots if sid not in sealed]
     placed = sum(1 for sid, ts in old if session.resolve_at(schain, dev, sid, ts))
-    door = f"door live since {cutover}" if cutover else "identity door not live yet (no `session-minted` row)"
-    return OK, (f"{len(slots) - len(old)} of {len(slots)} session slots hold an engram id; {len(old)} older ones: "
-                f"{placed} resolve by their time, {len(old) - placed} unknown — {door}")
+    if not slots:
+        return OK, "no sessions recorded yet — your first Claude Code session will be"
+    door = f"ids since {cutover[:10]}" if cutover else "session ids not issued yet (no `session-minted` row)"
+    if not old:
+        return OK, f"all {len(slots)} session records carry their session's id — {door}"
+    return OK, (f"{len(slots) - len(old)} of {len(slots)} session slots hold an engram id; {len(old)} older ones "
+                f"from before ids existed: {placed} resolve by their time, {len(old) - placed} unknown — {door}")
 
 
 def told(root: Path) -> tuple[str, str]:
@@ -487,8 +526,15 @@ def told(root: Path) -> tuple[str, str]:
     from engram import health as _health
     faults = _health.read(root)
     if not faults:
-        return OK, "no fault — every session is told so by silence"
-    return UNKNOWN, f"{len(faults)} fault(s) told to every session: " + ", ".join(f.name for f in faults)
+        return OK, "no warnings — sessions open without one"
+    said = (f"every session opens with one warning: {faults[0].detail} [{faults[0].name}]" if len(faults) == 1 else
+            f"every session opens with {len(faults)} warnings, each explained below: " + ", ".join(f.name for f in faults))
+    return UNKNOWN, said     # ⚠️, never ❌ — see the docstring
+
+
+#: The ONE published install command for this OS — what a broken row tells the reader to run.
+INSTALL_COMMAND = ("irm https://engram.is/install.ps1 | iex" if os.name == "nt"
+                   else "curl -fsSL https://engram.is/install.sh | sh")
 
 
 def report(root: Path, *, recall_live: bool = False) -> int:
@@ -510,8 +556,7 @@ def report(root: Path, *, recall_live: bool = False) -> int:
         print(f"  {mark} {name:8} {msg}")
     broken = [n for n, m, _ in rows if m == BAD]
     if broken:
-        print(f"\n  {BAD} broken: {', '.join(broken)}  →  re-run the installer: "
-              f"curl -fsSL https://engram.is/install.sh | sh")
+        print(f"\n  {BAD} broken: {', '.join(broken)}  →  re-run the installer: {INSTALL_COMMAND}")
 
     from engram import exits as _exits, quality as _quality
     faults = _quality.faults(root)
@@ -519,6 +564,14 @@ def report(root: Path, *, recall_live: bool = False) -> int:
         print("\n  📉 corpus quality")
         for f in faults:
             print(f"  {BAD} {f.name:24} {f.detail}")
+    # The `verdict` row says how many warnings every session opens with; each is SAID here, so a reader never meets a
+    # bare name. Those the corpus block above already printed are not repeated.
+    from engram import health as _health
+    told_faults = [f for f in _health.read(root) if f.name not in {q.name for q in faults}]
+    if len(told_faults) > 1:
+        print("\n  ⚠️  what every session is warned about")
+        for f in told_faults:
+            print(f"  {UNKNOWN} {f.name:24} {f.detail}")
     # ⚠️ Said whether or not anything is wrong: a clean report that quietly
     # omits what it never looked at is the false green this codebase keeps finding.
     print(f"\n  ℹ️  {_quality.NOT_CHECKED_HERE}")

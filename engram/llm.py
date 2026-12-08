@@ -572,7 +572,7 @@ _CALL_READS = ("config.toml", OUTPUT_SIZES_FILE)
 
 
 def harness_store(key_source: Path | str | None = None) -> Path:
-    """The `store_root` a measurement harness passes to `complete` — never the live store. (option b)."""
+    """(option b)."""
     from engram import config as _config, paths
     src = Path(key_source) if key_source is not None else _config.default_store()
     root = paths.private_home() / HARNESS_STORE

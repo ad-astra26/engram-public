@@ -14,24 +14,22 @@ MODES = (AUTOMATIC, DECLARED)
 RANKING_READERS: dict[str, str] = {
     "advise/ledger.py::used_pages":
         "the set `patterns.score` and `daemon.adjudicate` test membership in — a page in it counts "
-        "as the card having worked (ENG-270)",  # canary-ok: a declared signal must name its finding
+        "as the card having worked",
     "advise/ledger.py::edge_evidence":
         "the same derivation in one pass, handed straight to `context_store.rank_answers` on the "
-        "advisor's hot path, `advise/core.py` (ENG-105)",  # canary-ok: a declared signal must name its finding
+        "advisor's hot path, `advise/core.py`",
     "advise/ledger.py::offered_edges":
-        "the denominator of the suspicion an edge carries (ENG-270)",  # canary-ok: a declared signal must name its finding
+        "the denominator of the suspicion an edge carries",
     "advise/ledger.py::offered_by_pattern":
-        "the numerator of a pattern's score in `patterns.score` (ENG-270)",  # canary-ok: a declared signal must name its finding
+        "the numerator of a pattern's score in `patterns.score`",
     "axes.py::rebuild":
-        "folds attest/refute into the trust axes every card is ranked by (D-52). ⚠️ Its name was "  # canary-ok: a declared signal must name its finding
-        "GUESSED as `_fold` in the first draft and the fail-closed branch reported it missing — "
-        "`RULE 6`, caught by the mechanism rather than by review",  # canary-ok: a declared signal must name its finding
+        "folds attest/refute into the trust axes every card is ranked by",
     "axes.py::note_event":
-        "the incremental half of the same fold, one event at a time (D-52)",  # canary-ok: a declared signal must name its finding
+        "the incremental half of the same fold, one event at a time",
     "axes.py::rebuild_cocite":
-        "derives the co-citation groups that set link ORDER (ENG-264)",  # canary-ok: a declared signal must name its finding
+        "derives the co-citation groups that set link ORDER",
     "links.py::_cocite_from_chain":
-        "the same groups, read at query time (ENG-264)",  # canary-ok: a declared signal must name its finding
+        "the same groups, read at query time",
 }
 
 #: The modules a ranking reader can live in. Read for the derivation; a missing one is a FAILURE.
@@ -56,32 +54,29 @@ class Signal:
 #: event kind a ranking module compares is here or `undeclared` reports it.
 SIGNALS: tuple[Signal, ...] = (
     Signal("offer", AUTOMATIC,
-           "The advisor seals one every time it surfaces a card — the denominator of every rate in "
-           "`funnel` (ENG-47). 3,839 on the live store 2026-09-07."),  # canary-ok: a declared signal must name its finding
+           "The advisor seals one every time it surfaces a card — the denominator of every rate in `funnel`."),
     Signal("pull", AUTOMATIC,
            "OBSERVED: a command that actually ran and read the page, DERIVED from sealed offers and "
-           "cites rather than reported (D-114). 23 on the live store 2026-09-07."),  # canary-ok: a declared signal must name its finding
+           "cites rather than reported."),
     Signal("acted", AUTOMATIC,
-           "OBSERVED: the card's claim was watched happening (RFP_recall R0.1). Sits BESIDE the "  # canary-ok: a declared signal must name its finding
-           "declared count in `funnel`, never summed with it. 1 record — quiet, not dead (ENG-270)."),  # canary-ok: a declared signal must name its finding
+           "OBSERVED: the card's claim was watched happening. Sits BESIDE the declared count in `funnel`, "
+           "never summed with it."),
     Signal("use", DECLARED,
-           "DECLARED by an agent typing `engram used`, which no hook, skill or MCP tool calls. "
-           "**0 of 3,839 offers, ever** (ENG-270). It may be REPORTED — `funnel` names it "  # canary-ok: a declared signal must name its finding
-           "`used_declared` and its being zero is the point — and may not be RANKED on (ENG-255: "  # canary-ok: a declared signal must name its finding
-           "self-reported signal is never summed with observed signal or ranked on)."),
+           "DECLARED by an agent typing `engram used`, which no hook, skill or MCP tool calls. It may be "
+           "REPORTED — `funnel` names it `used_declared` — and may not be RANKED on: self-reported signal is "
+           "never summed with observed signal or ranked on."),
     Signal("cite", AUTOMATIC,
-           "Sealed by `cmd_ask` for every page an answer used; the `used` axis and the co-citation "
-           "groups are both derived from it (D-52, ENG-264). 158 records."),  # canary-ok: a declared signal must name its finding
+           "Sealed by `cmd_ask` for every page an answer used; the `used` axis and the co-citation groups "
+           "are both derived from it."),
     Signal("attest", AUTOMATIC,
-           "Written by `engram attest` and folded by the daemon into the trust axes (D-52). 209."),  # canary-ok: a declared signal must name its finding
+           "Written by `engram attest` and folded by the daemon into the trust axes."),
     Signal("refute", AUTOMATIC,
-           "⚠️ **0 records and that is CORRECT** — `daemon.py` appends one whenever an attestation "
-           "is contradicted, and none ever has been. THE CONTROL that keeps this rule keyed on the "
-           "PRODUCER and not on the count: a rule reading the count would send a session at healthy "
-           "code (ENG-270)."),  # canary-ok: a declared signal must name its finding
+           "`daemon.py` appends one whenever an attestation is contradicted. Keyed on the PRODUCER, never "
+           "on the count: a kind with zero records can be correct, and a rule reading the count would send "
+           "a session at healthy code."),
     Signal("rename", AUTOMATIC,
-           "Sealed by the rename path so an attestation made under a former name still attests the "
-           "page it was made about (D-50). 85 records."),  # canary-ok: a declared signal must name its finding
+           "Sealed by the rename path so an attestation made under a former name still attests the page "
+           "it was made about."),
 )
 
 _BY_KIND = {s.kind: s for s in SIGNALS}

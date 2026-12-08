@@ -228,7 +228,9 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
             if persist.daemon_alive(root):
                 print("  ✅ daemon is running")
             else:
-                print("  · daemon starts on its next cadence (systemd now · cron within 5 min)")
+                # Said per method: this line claimed "systemd now · cron within 5 min" on Windows, where neither runs.
+                when = {"systemd user unit": "now"}.get(result["method"], "within 5 minutes")
+                print(f"  · the background worker starts {when} ({result['method']})")
         except Exception as exc:                            # never let a persistence hiccup fail init
             print(f"  ⚠ persistence: not installed ({exc!r}) — see docs; run `engram daemon` manually")
     else:
@@ -274,12 +276,8 @@ def _record_gap(store: Store, query: str) -> None:
 def answer(root: Path, query: str, k: int | None = None,
            from_advisor: bool = False, frames: bool = False,
            threads: bool = False, kinds=None, *, text: bool = False) -> "router.AskResult":
-    """The SHARED ask product path: index-first retrieval + seal one `cite` per surfaced page — the tamper-
-    evident substrate the `used` axis derives from — the count can never exceed what the log witnessed,
-    though the axis measures DISTINCT QUESTIONS, deduplicated by `(page, query)` at read time, not calls
-    (counting raw events read 1.98x high on the live store) — (CORE,; targeted recall = "fired
-    usefully"). BOTH `engram ask` (CLI) and the `engram_ask` MCP tool go through here, so a query seals
-    a cite however it arrives — one product path, not two.
+    """BOTH `engram ask` (CLI) and the `engram_ask` MCP tool go through here, so a query seals a cite
+    however it arrives — one product path, not two.
     """
     store = Store(root)
     kk = config.load(root).ask_default_k if k is None else k
@@ -1689,10 +1687,11 @@ def cmd_digest_session(root: Path, sid: str, project: str | None) -> int:
 def _spawn_digest_from_trace(root: Path, sid: str) -> None:
     """Background-render one missed session's page FROM ITS TRACE — the one mechanic."""
     import subprocess
-    subprocess.Popen(
+    from engram import portable as _portable_io
+    _portable_io.popen_detached(
         [sys.executable, "-m", "engram.cli", "--store", str(root),
          "digest-session", "--id", sid],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _page_has_turns(page: Path) -> bool:
@@ -2707,15 +2706,89 @@ def _sync_is_enabled(root: Path) -> int:
     return 3
 
 
+def _detach(root: Path) -> "list[str]":
+    """Undo what `engram init` and the installer set up — and nothing else. One sentence per thing removed."""
+    import shutil
+    import subprocess
+    from engram import persist
+    done = list(persist.uninstall(root)) + _stop_engram_processes(root)
+    if shutil.which("claude"):
+        for args, what in ((["mcp", "remove", "engram", "-s", "user"], "removed the MCP server from Claude Code"),
+                           (["plugin", "uninstall", "engram@engram", "-s", "user"], "removed the Claude Code plugin"),
+                           (["plugin", "marketplace", "remove", "engram"], "removed the engram plugin marketplace")):
+            r = subprocess.run([shutil.which("claude"), *args], capture_output=True, text=True)
+            if r.returncode == 0:
+                done.append(what)
+    return done
+
+
+def _stop_engram_processes(root: Path) -> "list[str]":
+    """Stop this store's background worker and advisor — only a process that is still THE one recorded."""
+    import signal
+    from engram import advisor_server, procs
+    done: list[str] = []
+    for name, rec in (("the background worker", Path(root) / "daemon.pid"),
+                      ("the advisor", advisor_server.pid_path(root))):
+        try:
+            pid, started = (int(f) for f in rec.read_text(encoding="utf-8").split()[:2])
+        except (OSError, ValueError):
+            continue                                      # silent-ok: no record — nothing of ours is running
+        if procs.still_running(pid, started):
+            try:
+                os.kill(pid, signal.SIGTERM)
+                done.append(f"stopped {name} (pid {pid})")
+            except OSError as exc:
+                done.append(f"could not stop {name} (pid {pid}): {exc}")
+    return done
+
+
+#: Where `engram update --check` reads the newest published version — only when asked; nothing checks in the background.
+LATEST_VERSION_URL = "https://raw.githubusercontent.com/ad-astra26/engram-public/main/pyproject.toml"
+
+
+def cmd_update(root: Path, *, check: bool = False) -> int:
+    """`engram update` — re-run the ONE published installer for this OS, so updating and installing are the
+    same tested path. `--check` only compares versions.
+    """
+    import re
+    import urllib.request
+    from engram import doctor as _doctor
+    here = _installed_version()
+    try:
+        with urllib.request.urlopen(LATEST_VERSION_URL, timeout=15) as r:
+            latest = re.search(r'^version\s*=\s*"([^"]+)"', r.read().decode("utf-8"), re.M).group(1)
+    except Exception as exc:                              # noqa: BLE001 — said, never silent
+        print(f"engram update: could not read the newest version ({exc}).")
+        latest = None
+    print(f"engram update: installed {here} · newest published {latest or 'unknown'}")
+    if check:
+        return 0
+    for line in _stop_engram_processes(root):
+        print(f"  ✓ {line}")
+    import subprocess
+    if os.name == "nt":
+        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                          "irm https://engram.is/install.ps1 | iex; Read-Host 'Done - press Enter to close'"],
+                         creationflags=0x00000010)        # CREATE_NEW_CONSOLE: the user watches it in its own window
+        print("engram update: the installer is running in a new window — follow it there, then restart Claude Code.")
+        return 0
+    return subprocess.run(["sh", "-c", _doctor.INSTALL_COMMAND]).returncode
+
+
 def cmd_uninstall(root: Path, *, delete_all: bool = False, confirm: str = "",
                   to: str | None = None) -> int:
     """`engram uninstall [--delete-all]` — the CLI door out."""
     from engram import config as _config
 
     if not delete_all:
-        print("engram uninstall: nothing was destroyed.")
-        print("  Add --delete-all to remove your store, this machine's keys, and the copy on our")
-        print("  servers. That is IRREVERSIBLE.")
+        # plain uninstall undoes what `engram init` and the installer SET UP, and destroys nothing: the store
+        # is the user's data. The engine itself is removed by the uninstall script (a running engram.exe cannot
+        # delete itself on Windows).
+        for line in _detach(root):
+            print(f"  ✓ {line}")
+        print(f"engram uninstall: engram is detached from this machine. Your store was kept: {Path(root).resolve()}")
+        print("  To remove the engine too, run the uninstall command for your system (see the README).")
+        print("  To also delete your store and this machine's keys: engram uninstall --delete-all --confirm DELETE")
         return 0
 
     if confirm != "DELETE":
@@ -2752,7 +2825,9 @@ def cmd_uninstall(root: Path, *, delete_all: bool = False, confirm: str = "",
             print("  anyone holding your phrase, so stopping here is the safe outcome.")
             return 1
 
-    # 2 · this machine
+    # 2 · this machine — detached first (supervisor, processes, Claude Code), then wiped
+    for line in _detach(root):
+        print(f"  ✓ {line}")
     import shutil
     removed = []
     # ⚠️ `engram/paths.py:private_home_path` — the real accessor. A first draft invented
@@ -4811,11 +4886,13 @@ def build_parser() -> argparse.ArgumentParser:
                          help="machine-readable, for scripts and dashboards")
     # the CLI door out. `--delete-all` is the destructive flag and `--confirm`
     # is the deliberation; neither alone does anything.
-    p_un = sub.add_parser("uninstall", help="remove engram from this machine; --delete-all also "
-                                            "shreds the copy on our servers (IRREVERSIBLE)")
+    p_up = sub.add_parser("update", help="update engram: re-run the installer for this system (--check only compares "
+                                         "versions)")
+    p_up.add_argument("--check", action="store_true", help="only say whether a newer version is published")
+    p_un = sub.add_parser("uninstall", help="detach engram from this machine (background task, Claude Code "
+                                            "registration and plugin); your store is kept")
     p_un.add_argument("--delete-all", action="store_true",
-                      help="ALSO shred the server copy, revoke this device and wipe ~/.engram. "
-                           "IRREVERSIBLE. We cannot reach your other machines.")
+                      help="ALSO delete your store and this machine's engram keys. IRREVERSIBLE.")
     p_un.add_argument("--confirm", default="",
                       help="type DELETE to confirm --delete-all")
 
@@ -4848,7 +4925,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_si.add_argument("--to", dest="to", default=None, help="transport; defaults to `sync_transport`")
     p_sr = sub.add_parser("sync-recover", help="re-enrol this device with your RECOVERY PHRASE")
     p_sr.add_argument("--from", dest="frm", default=None, help="transport; defaults to `sync_transport`")
-    p_sd = sub.add_parser("sync-device", help="who may read this vault (S1-6/S1-15/S2-6)")
+    p_sd = sub.add_parser("sync-device", help="who may read this vault")
     p_sd.add_argument("action", choices=["show", "enroll", "revoke", "rotate", "password"])
     p_sd.add_argument("--device", dest="device", default=None, help="hex public key")
     p_dc = sub.add_parser("daemon-call", help="ask the running daemon to act NOW")
@@ -4923,7 +5000,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="queue migrated sessions for framing on the work lane")
     p_qf.add_argument("--days", type=int, default=None,
                       help=f"how far back (default {_migrate_default_days()}, where framable "
-                           f"sessions plateau — measured 2026-08-17)")
+                           f"sessions plateau)")
     p_qf.add_argument("--project", default=None)
     p_qf.add_argument("--limit", type=int, default=None)
     p_qf.add_argument("--dry-run", dest="dry_run", action="store_true")
@@ -5192,6 +5269,8 @@ def _run(argv: list[str] | None = None) -> int:
             return cmd_oracle(args.store, args.kind, args.limit)
         if args.cmd == "stats":
             return cmd_stats(args.store, args.as_json)
+        if args.cmd == "update":
+            return cmd_update(args.store, check=args.check)
         if args.cmd == "uninstall":
             return cmd_uninstall(args.store, delete_all=args.delete_all, confirm=args.confirm)
         if args.cmd == "sync-push":

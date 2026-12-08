@@ -76,21 +76,27 @@ curl -fsSL https://engram.is/install.sh | sh
 irm https://engram.is/install.ps1 | iex
 ```
 
-The installer checks Python (3.11.4+), installs the engine, runs `engram init` (store, config, self-test),
-registers the MCP server with Claude Code, installs the plugin (session hooks + the `engram` skill) and
-runs `engram doctor`. Each step is verified, not assumed. Then **restart Claude Code**.
+The installer checks Python (3.11.4+, and offers to install it), installs the engine in its own environment,
+runs `engram init` (store, config, self-test, the background worker), registers the MCP server with Claude Code,
+installs the plugin (session hooks + the `engram` skill) and runs `engram doctor`. Each step is verified, not
+assumed. Then **restart Claude Code**.
 
-By hand:
-
-```bash
-pipx install "engram-ai-memory[secrets] @ git+https://github.com/ad-astra26/engram-public.git"
-engram init
-claude mcp add engram -s user -- engram mcp
-claude plugin marketplace add ad-astra26/engram-public
-claude plugin install engram@engram -s user
-```
+Update with `engram update` (it re-runs the installer; your store is untouched).
 
 Full guide: [Getting started](docs/getting-started.md).
+
+### Uninstall
+
+Close Claude Code, then:
+
+```bash
+curl -fsSL https://engram.is/uninstall.sh | sh        # macOS / Linux
+```
+```powershell
+irm https://engram.is/uninstall.ps1 | iex             # Windows
+```
+
+Your store is kept. `engram uninstall --delete-all --confirm DELETE` (run first) deletes it as well, irreversibly.
 
 ---
 

@@ -39,19 +39,50 @@ def state(pid: int) -> str | None:
     """The process STATE letter — `/proc/<pid>/stat` field 3 (`R`, `S`, `T` stopped, `Z` zombie…). `None`
     if unreadable.
     """
+    if os.name == "nt":
+        info = _win_process(pid)
+        return None if info is None else ("R" if info[0] else "Z")   # an exited process is never running again
     fields = _fields_after_comm(pid)
     return fields[0] if fields else None
 
 
 def started_at(pid: int) -> int | None:
     """The process start time in clock ticks since boot — `/proc/<pid>/stat` field 22."""
+    if os.name == "nt":
+        info = _win_process(pid)
+        return None if info is None else info[1]
     return _field(pid, 22)
+
+
+def _win_process(pid: int) -> "tuple[bool, int | None] | None":
+    """Windows: `(still running, creation time)` for `pid`, from the kernel — or `None` if no such process."""
+    if pid <= 0:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    h = k32.OpenProcess(0x1000, False, pid)              # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return (True, None) if ctypes.get_last_error() == 5 else None    # 5 = ACCESS_DENIED: it exists, not ours
+    try:
+        code = wintypes.DWORD()
+        running = bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+        created, exited, kern, user = (wintypes.FILETIME() for _ in range(4))
+        if not k32.GetProcessTimes(h, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kern),
+                                   ctypes.byref(user)):
+            return running, None
+        return running, (created.dwHighDateTime << 32) | created.dwLowDateTime
+    finally:
+        k32.CloseHandle(h)
 
 
 def pid_exists(pid: int) -> bool:
     """Does a process with this pid exist — ANY process, ours or not? The ONE answer."""
     if os.name == "nt":
-        return True                      # cannot ask without killing it — see above
+        info = _win_process(pid)
+        return info is not None and info[0]
     if pid <= 0:
         return False
     try:

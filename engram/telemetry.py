@@ -277,7 +277,7 @@ def report(store) -> str:
         # percentage whose denominator is unstated is the shape of every misleading benchmark.
         f"over **{s['recalls_measured']} of {s['recalls']}** recalls — the baseline counts only pages "
         f"recall could actually return. The other {s['recalls_before_corpus_correction']} predate that "
-        f"correction (2026-08-15), when the baseline also swept raw transcripts recall may never "
+        f"correction, when the baseline also swept raw transcripts recall may never "
         f"surface and was ~92x too large; they are kept but not summed, because adding them would "
         f"report a change of DEFINITION as a trend. "
         f"Vs grep's RAW matching lines ({s['grep_matching_lines_bytes']:,} B) recall reads more — a "

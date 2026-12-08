@@ -184,12 +184,19 @@ engram config-reload             # make the running daemon apply it now, without
 
 ### Removing it
 
+Close Claude Code, then run the uninstall command for your system:
+
 ```bash
-engram uninstall
+curl -fsSL https://engram.is/uninstall.sh | sh        # macOS / Linux
+```
+```powershell
+irm https://engram.is/uninstall.ps1 | iex             # Windows
 ```
 
-Removes Engram from this machine and leaves your store where it is. `--delete-all` also destroys the
-store, and that is **irreversible** — there is no recovery path, by design.
+It runs `engram uninstall` — which stops the background worker and removes what keeps it running, the MCP server
+and the plugin — then removes the engine. Your store is kept. To delete the store too, run
+`engram uninstall --delete-all --confirm DELETE` first; that is **irreversible** — there is no recovery path, by
+design.
 
 ---
 

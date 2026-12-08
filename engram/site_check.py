@@ -12,7 +12,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 #: The installers `deploy_site.sh` publishes at the docroot's top level, from the repo root (the product prints these URLs).
-INSTALLERS = ("install.sh", "install.ps1")
+INSTALLERS = ("install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1")
 #: How long one fetch may take.
 FETCH_TIMEOUT_S = 15.0
 

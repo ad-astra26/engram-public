@@ -48,7 +48,7 @@ Run `engram <command> -h` for the options on any of them.
 | `repair-projects` | re-attribute pages the folder-basename rule mis-filed |
 | `project` | a session's project: `assign` moves a session (and its pages) to one — reversible |
 | `dedupe-hooks` | remove settings.json engram hooks when the PLUGIN already declares them (both layers fire — the advisor runs twice) |
-| `uninstall` | remove engram from this machine; --delete-all also shreds the copy on our servers (IRREVERSIBLE) |
+| `uninstall` | detach engram from this machine (background task, Claude Code registration and plugin); your store is kept |
 
 ## Backups and export
 
@@ -130,8 +130,9 @@ Run `engram <command> -h` for the options on any of them.
 | `session-ending` | SessionEnd hook: record the end as a request; the daemon closes the session (answered on the fast path, before this parser loads) |
 | `title` | write the label every surface shows for a page; "" clears it |
 | `turn-end` | Stop hook: offer a prefilled save for a costly or repeated failure |
+| `update` | update engram: re-run the installer for this system (--check only compares versions) |
 | `work-done` | mark a claimed subsystem FINISHED — the boundary at which the arc gate asks you for `did` and `next` |
 
 ---
 
-*83 commands, generated from `engram.cli.build_parser()`.*
+*84 commands, generated from `engram.cli.build_parser()`.*

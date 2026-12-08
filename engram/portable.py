@@ -33,3 +33,22 @@ def utf8_stdio() -> None:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except (ValueError, OSError):        # silent-ok: a stream that cannot be reconfigured keeps its encoding
                 pass
+
+
+#: Windows process-creation flags for a background child: no console (so no window), its own process group (a
+#: Ctrl+C in the parent's console does not reach it), and out of the parent's job object where the job allows it
+#: (a host that kills its job when a hook exits would otherwise kill the child with it).
+_DETACHED_PROCESS, _NEW_GROUP, _BREAKAWAY = 0x00000008, 0x00000200, 0x01000000
+
+
+def popen_detached(cmd, **kw):
+    """Start `cmd` so it outlives the process that started it and never writes into its terminal — on every
+    OS.
+    """
+    import subprocess
+    if os.name != "nt":
+        return subprocess.Popen(cmd, start_new_session=True, **kw)
+    try:
+        return subprocess.Popen(cmd, creationflags=_DETACHED_PROCESS | _NEW_GROUP | _BREAKAWAY, **kw)
+    except PermissionError:                     # the job forbids breakaway: still detached from the console
+        return subprocess.Popen(cmd, creationflags=_DETACHED_PROCESS | _NEW_GROUP, **kw)

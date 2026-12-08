@@ -5,6 +5,8 @@ from engram import portable as _portable
 import json
 import os
 import socket
+
+from engram import localsock
 import sys
 import threading
 from pathlib import Path
@@ -91,10 +93,11 @@ def is_listening(root: Path) -> bool:
     path = socket_path(root)
     if not path.exists():
         return False
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    probe.settimeout(HEALTH_TIMEOUT_S)
     try:
-        probe.connect(str(path))
+        probe = localsock.connect(path, HEALTH_TIMEOUT_S)   # a Unix socket, or the Windows channel
+    except OSError:
+        return False                               # nobody home
+    try:
         probe.sendall((json.dumps({"health": 1}) + "\n").encode(ENCODING))
         return bool(probe.recv(4096).strip())
     except OSError:
@@ -231,11 +234,7 @@ def serve(root: Path) -> int:
             path.unlink(missing_ok=True)           # nobody home now — the file is a corpse
 
             os.environ[SERVER_ENV] = "1"  # no request handled here may re-enter the socket
-            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            server.bind(str(path))
-            os.chmod(path, 0o600)                  # filesystem permission IS the authentication
-            server.listen(16)
-            own_inode = os.stat(path).st_ino       # what "its own socket" means at exit
+            server = localsock.listen(path, 16)    # 0600 Unix socket, or the authenticated Windows channel
             pid_path(root).write_text(f"{os.getpid()} {procs.started_at(os.getpid())}", encoding="utf-8")
         finally:
             _chain._unlock(lf)
@@ -258,7 +257,7 @@ def serve(root: Path) -> int:
         # REMOVE ONLY WHAT IS STILL OURS. This unlinked whatever stood at the path, so a replaced server
         # exiting cleanly would have deleted its SUCCESSOR's socket.
         try:
-            if os.stat(path).st_ino == own_inode:
+            if server.owns(path):                  # kept by the listener (inode or endpoint text)
                 path.unlink(missing_ok=True)
             if pid_path(root).read_text(encoding="utf-8").split()[:1] == [str(os.getpid())]:
                 pid_path(root).unlink(missing_ok=True)
@@ -278,10 +277,7 @@ def ask(root: Path, payload: str, *, project: str | None = None,
     if not path.exists():
         return None
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(CLIENT_TIMEOUT_S)
-            s.connect(str(path))
-            # `session`: engram's id, from the door in THIS (hook) process — the server never resolves it.
+        with localsock.connect(path, CLIENT_TIMEOUT_S) as s:
             s.sendall((json.dumps({"payload": payload, "project": project, "checkpoint": checkpoint,
                                    "terminal": terminal, "session": session}) + "\n")
                       .encode(ENCODING))

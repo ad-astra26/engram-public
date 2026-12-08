@@ -26,11 +26,15 @@ that was already running will not see them.
 
 It checks every step instead of assuming it worked, and stops with a clear message if one fails:
 
-1. **Checks Python** (3.11.4+) and tells you how to get it if it is missing.
-2. **Installs the engine** — with `pipx` if you have it, otherwise into its own virtual environment —
-   and puts the `engram` command on your PATH.
+1. **Checks Python** (3.11.4+). If it is missing, it offers to install it — with winget on Windows, with
+   Homebrew on macOS — and asks first.
+2. **Installs the engine** into its own virtual environment — a fresh one each time, so running the installer
+   again upgrades in place — and puts the `engram` command on your PATH. No admin rights; your system Python
+   is never touched.
 3. **Runs `engram init`** — creates your store, locks it to owner-only permissions, writes a default
-   config, and self-tests: the index builds, the integrity chain verifies, the permissions are right.
+   config, self-tests (the index builds, the integrity chain verifies, the permissions are right) and sets up
+   the background worker to start by itself: a systemd user service or a cron line on Linux and macOS, a
+   Scheduled Task on Windows.
 4. **Registers the MCP server** with Claude Code, so your agent gets the `engram_ask` and `engram_save`
    tools in every project.
 5. **Installs the Claude Code plugin** — the session hooks and the `engram` skill that tells your agent
@@ -43,21 +47,21 @@ It checks every step instead of assuming it worked, and stops with a clear messa
 
 ---
 
-## Install by hand
-
-If you prefer to see each step:
+## Update and remove
 
 ```bash
-pipx install "engram-ai-memory[secrets] @ git+https://github.com/ad-astra26/engram-public.git"
-engram init
-claude mcp add engram -s user -- engram mcp
-claude plugin marketplace add ad-astra26/engram-public
-claude plugin install engram@engram -s user
-engram doctor
+engram update            # re-runs the installer for your system; your store is untouched
+engram update --check    # only says whether a newer version is published
 ```
 
-`pip install` works too, into a virtual environment you manage. The `secrets` extra is only needed if you
-want to store secrets in Engram (their values are sealed); everything else has no dependencies at all.
+To remove Engram, close Claude Code and run the uninstall command for your system. It keeps your store:
+
+```bash
+curl -fsSL https://engram.is/uninstall.sh | sh        # macOS / Linux
+```
+```powershell
+irm https://engram.is/uninstall.ps1 | iex             # Windows
+```
 
 ---
 

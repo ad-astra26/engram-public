@@ -210,10 +210,9 @@ def install(root: Path, *, systemd: bool | None = None, unit_dir: Path | None = 
     exercises the real logic without mutating the box.
     """
     if os.name == "nt":
-        # Windows has no systemd/cron. A Scheduled Task is the follow-on; for now the daemon is
-        # opt-in (`engram daemon`), and every hook already runs on demand — persistence isn't blocking.
-        return InstallResult(method="manual (Windows)",
-                             target="run `engram daemon`, or add a Scheduled Task (follow-on)", notes=[])
+        # Windows has no systemd and no cron: a per-user Scheduled Task runs `engram watchdog` every 5
+        # minutes, exactly what the crontab line does. No admin rights; it runs as the user, windowless.
+        return _install_windows_task(root, interp, run=run)
     if systemd is None:
         systemd = has_systemd_user()
     run = run or subprocess.run
@@ -248,6 +247,109 @@ def install(root: Path, *, systemd: bool | None = None, unit_dir: Path | None = 
     notes = [_replaced_note(old, line) for old in stale_watchdog_lines(root, interp, lambda: text)]
     (write_crontab or _write_crontab)(_with_watchdog_line(text, line))
     return InstallResult(method="crontab watchdog (*/5)", target="crontab", notes=notes)
+
+
+# ── Windows: the watchdog as a per-user Scheduled Task ──────────────────────────────────────────
+
+def windows_task_name() -> str:
+    """One task per Windows user: task names share one namespace on the machine, so the user is in the
+    name.
+    """
+    user = "".join(c for c in os.environ.get("USERNAME", "user") if c.isalnum() or c in "-_") or "user"
+    return f"engram-watchdog-{user}"
+
+
+def _windowless(interp: str) -> str:
+    """`pythonw.exe` beside the interpreter: a console program started by the scheduler flashes a window
+    every run.
+    """
+    w = Path(interp).with_name("pythonw.exe")
+    return str(w) if w.exists() else interp
+
+
+def windows_task_xml(root: Path, interp: str | None = None) -> str:
+    """The task, in the scheduler's own format — the only way to say what `schtasks /Create` flags cannot."""
+    from datetime import datetime
+    from xml.sax.saxutils import escape
+    exe = _windowless(_interp(interp))
+    args = f'-m engram.cli --store "{Path(root).resolve()}" watchdog'
+    start = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Engram: keep the background worker running (engram watchdog).</Description></RegistrationInfo>
+  <Triggers>
+    <TimeTrigger><StartBoundary>{start}</StartBoundary><Enabled>true</Enabled>
+      <Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec><Command>{escape(exe)}</Command><Arguments>{escape(args)}</Arguments><WorkingDirectory>{escape(os.path.abspath(os.sep))}</WorkingDirectory></Exec>
+  </Actions>
+</Task>
+"""
+
+
+def _install_windows_task(root: Path, interp: str | None, *, run=None) -> InstallResult:
+    import tempfile
+    run = run or subprocess.run
+    xml = windows_task_xml(root, interp)
+    fd, tmp = tempfile.mkstemp(suffix=".xml")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-16") as fh:            # the scheduler reads UTF-16
+            fh.write(xml)
+        r = run(["schtasks", "/Create", "/TN", windows_task_name(), "/XML", tmp, "/F"],
+                capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"schtasks could not create the watchdog task: {(r.stdout or '') + (r.stderr or '')}".strip())
+        run(["schtasks", "/Run", "/TN", windows_task_name()], capture_output=True, text=True)   # start it now
+    finally:
+        os.unlink(tmp)
+    return InstallResult(method="Windows Scheduled Task (every 5 min)", target=windows_task_name(), notes=[])
+
+
+def windows_task_installed(run=None) -> bool | None:
+    """Is this user's watchdog task registered? `None` off Windows, where the question does not apply."""
+    if os.name != "nt":
+        return None
+    r = (run or subprocess.run)(["schtasks", "/Query", "/TN", windows_task_name()], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def uninstall(root: Path, *, run=None, read_crontab=None, write_crontab=None, unit_dir: Path | None = None) -> list[str]:
+    """Remove whatever `install` set up to keep the daemon alive, on this OS. Returns one sentence per
+    thing removed.
+    """
+    run = run or subprocess.run
+    done: list[str] = []
+    if os.name == "nt":
+        if windows_task_installed(run):
+            run(["schtasks", "/Delete", "/TN", windows_task_name(), "/F"], capture_output=True, text=True)
+            done.append(f"removed the Scheduled Task {windows_task_name()}")
+        return done
+    unit = (unit_dir or _default_unit_dir()) / "engram.service"
+    if unit.exists():
+        if shutil.which("systemctl"):
+            run(["systemctl", "--user", "disable", "--now", "engram.service"], capture_output=True, text=True)
+        unit.unlink()
+        if shutil.which("systemctl"):
+            run(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True)
+        done.append(f"stopped and removed the systemd user unit {unit}")
+    text = (read_crontab or _read_crontab)()
+    if any(WATCHDOG_MARKER in ln for ln in text.splitlines()):
+        (write_crontab or _write_crontab)(_with_watchdog_line(text, None))
+        done.append("removed the engram watchdog line from your crontab")
+    return done
 
 
 def _with_watchdog_line(text: str, line: str | None) -> str:

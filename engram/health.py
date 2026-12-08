@@ -193,8 +193,8 @@ def read(root: Path) -> "list[Fault]":
     """
     doc = _load(_path(root))
     if doc is None:
-        return [Fault("health-not-computed", 1, "no health verdict has been published — the daemon is not running, or "
-                                                 "its fast lane has never completed (`engram doctor`)")]
+        return [Fault("health-not-computed", 1, "Engram's background worker has not checked its health yet — it does "
+                                                 "within a minute of running; `engram doctor` shows whether it is")]
     faults = [Fault(str(f.get("name")), int(f.get("count") or 0), str(f.get("detail") or ""))
               for f in doc.get("faults") or []]
     age = time.time() - float(doc.get("at") or 0)

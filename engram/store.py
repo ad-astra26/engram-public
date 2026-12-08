@@ -95,7 +95,7 @@ def declare_product_run() -> None:
 
 
 def guard_live_write(root, *, spend: bool = False) -> None:
-    """Raise if `root` is the LIVE store and this process never declared itself the product."""
+    """"""
     if _PRODUCT_RUN:
         return
     try:
@@ -109,8 +109,6 @@ def guard_live_write(root, *, spend: bool = False) -> None:
                 f"resolved ({type(exc).__name__}: {exc}), so whether this call bills the LIVE store is unknown "
                 f". Fix the configuration, bill `llm.harness_store()`, or run through `engram <cmd>`.") from exc
         return
-    # ONE guard, two kinds of write — say both. Since it also refuses a model call BILLED to the
-    # live store, and the message used to tell that caller about a context-graph edge it never wrote.
     raise RuntimeError(
         "refusing to write the LIVE store from a process that is not the product — a page, a graph edge, "
         "or a model call billed to its telemetry. This is the guard for exploratory "
@@ -897,10 +895,7 @@ class Store:
         return out
 
     def kinds(self) -> dict[str, str]:
-        """`{page: kind}` for every page, from the META indexes alone — 28 ms on the live store (5,408 pages),
-        against 650 ms for `index_entries`, which also reads every summary.: what an arc's settled links
-        are.
-        """
+        """"""
         out: dict[str, str] = {}
         for ns in NAMESPACES:
             try:
@@ -1197,11 +1192,7 @@ class Store:
     _INDEX_STAMP = ".index-fingerprint"
 
     def _input_walk(self) -> dict[str, list[str]]:
-        """`{input: [stat line, …]}` for every index input — ONE `_files_under` per present `_INDEX_INPUT_DIRS`
-        entry, and one line per `_INDEX_INPUT_FILES` entry. 🔑: a build takes this ONCE, at its start, and
-        derives the fingerprint, the ledger stamps and the page stamps from it — it walked the same files
-        four times (1.25 s CPU on the live store for a one-page build; one walk is 0.51 s).
-        """
+        """"""
         out: dict[str, list[str]] = {}
         for name in self._INDEX_INPUT_DIRS:
             base = self.root / name
@@ -1689,8 +1680,6 @@ class Store:
         """Lightweight `Page`s read from the INDEX rows — `name`, `kind`, `projects`, `summary`."""
         import re as _re
         out: list[Page] = []
-        # ONE directory scan, not a `page_path` (a `stat`) per row: 16,242 stats per session start on the
-        # live store. `path` keeps its meaning — the file when it is on disk, `None` when it is not.
         try:
             on_disk = {e.name for e in os.scandir(self.pages_dir)}
         except OSError:
@@ -1898,9 +1887,6 @@ class Store:
                 stats.update({"incremental": True, "pages_parsed": 0, "early_out": True})
             return cached
 
-        # ONE walk of the context store per rebuild, handed to both of its readers (each page's contexts
-        # in `pages`, and `keys_index`): each walk read every node, 0.84 s on the live store.
-        # the LEDGER when nothing but page files changed: only those are re-read (see `_LEDGER`).
         _stamps = self._ledger_stamps(_walk)            # before anything is derived
         _page_stamps = self._page_stamps(_walk)         # each page's stamp, before it is parsed
         self._ledger_file_of, self._ledger_rows_loaded, self._ledger_delta = {}, {}, None   # per BUILD: never a previous build's
@@ -2083,8 +2069,6 @@ class Store:
             t = _threads.get(pg.name)
             if not t or pg.path is None:
                 continue
-            # (completed) — the build's start snapshot, not a stat per frame (≈2,000 on the live store). A frame
-            # the snapshot lacks appeared mid-build: the start fingerprint stamped below makes the next build re-read it.
             _st = _page_stamps.get(_file_of.get(pg.name) or pg.path.name)
             if _st is None:
                 continue

@@ -68,7 +68,7 @@ def _require_project(project: "str | None", what: str) -> str:
         raise ValueError(
             f"{what} needs an explicit project. This writer runs in background jobs whose cwd is "
             f"$HOME, so guessing from the process directory files pages under the home directory "
-            f"(28 such pages, 2026-08-16/17). Pass the project the work was observed in, or call "
+            f"(it filed pages there before this check). Pass the project the work was observed in, or call "
             f"`projects.resolve_here(root)` at the CALL SITE to mean this process's directory ON "
             f"PURPOSE.")
     return project

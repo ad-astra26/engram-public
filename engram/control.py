@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import socket
+
+from engram import localsock
 from pathlib import Path
 from typing import Callable
 
@@ -58,8 +60,10 @@ def unavailable_reason(root: Path) -> str | None:
     """Why the control API cannot work here, or None if it can. Surfaced by `engram stats`, because an
     accelerator that is quietly absent is indistinguishable from one that is present and idle.
     """
+    if (why := localsock.unavailable_reason()):
+        return why
     path = socket_path(root)
-    if len(str(path).encode()) > SUN_PATH_MAX:
+    if not localsock.tcp_mode() and len(str(path).encode()) > SUN_PATH_MAX:
         return (f"the control socket path is {len(str(path).encode())} bytes, over the "
                 f"~{SUN_PATH_MAX}-byte AF_UNIX limit — set $ENGRAM_HOME to a shorter directory")
     return None
@@ -246,7 +250,7 @@ def _op_tick(root: Path, args: dict) -> object:
 
 
 @op("reindex", "rebuild the index now (scheduled, not awaited)")
-@op("sync-now", "push this store to its configured transport NOW (S2-1)")
+@op("sync-now", "push this store to its configured transport NOW")
 def _op_sync_now(root: Path, args: dict) -> object:
     """The IMMEDIATE path. The poll gets a change onto the wire within `sync_poll_interval`; this gets it
     there now — for a laptop about to close, or a session handing off to another machine.
@@ -259,7 +263,7 @@ def _op_sync_now(root: Path, args: dict) -> object:
     return {"synced": not r.get("error"), "pushed": r.get("pushed", 0), "error": r.get("error")}
 
 
-@op("sync-status", "is this store actually synced? (S2-5)")
+@op("sync-status", "is this store actually synced?")
 def _op_sync_status(root: Path, args: dict) -> object:
     """The daemon's own view. It is the process that would be doing the syncing, so asking it removes the
     liveness question entirely — if this op answers, the daemon is running.
@@ -293,9 +297,7 @@ def call(root: Path, op_name: str, args: dict | None = None,
     if not path.exists():
         return None
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            s.connect(str(path))
+        with localsock.connect(path, timeout) as s:          # a Unix socket, or the Windows channel
             s.sendall((json.dumps({"op": op_name, "args": args or {}}) + "\n").encode())
             buf = b""
             while not buf.endswith(b"\n"):
@@ -309,7 +311,7 @@ def call(root: Path, op_name: str, args: dict | None = None,
 
 
 # ── the server half ──────────────────────────────────────────────────────────────────────────────
-def listen(root: Path) -> socket.socket | None:
+def listen(root: Path) -> "localsock.Listener | None":
     """Bind the control socket, owner-only. Returns None if it cannot be bound."""
     if unavailable_reason(root):
         return None
@@ -321,24 +323,21 @@ def listen(root: Path) -> socket.socket | None:
         path.parent.chmod(0o700)                   # mkdir(exist_ok) never re-permissions what it finds
         if path.exists():
             path.unlink()
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.bind(str(path))
-        # The mode rides as close to the create as the API allows. The store is already 0700, so this
-        # is defence in depth rather than the only guard — the same stance `paths.open_private_write`
-        # takes: a permission that depends on the caller's umask is not a permission.
-        os.chmod(path, 0o600)
+        # a Unix socket chmod'ed 0600 where the OS has them; on Windows the authenticated, encrypted
+        # loopback channel, its endpoint written owner-only at the same path. The store is already 0700, so the mode
+        # is defence in depth — the stance `paths.open_private_write` takes.
+        s = localsock.listen(path, 8)
         # Record WHICH store this socket serves, so a later sweep can identify it instead of
         # inferring from whether anyone answers — see `sidecar_path` for why that inference is unsafe.
         from engram.paths import open_private_write
         with open_private_write(sidecar_path(root)) as f:
             f.write(str(Path(root).resolve()) + "\n")
-        s.listen(8)
         return s
     except OSError:
         return None
 
 
-def serve_forever(server: socket.socket, root: Path, schedule) -> None:
+def serve_forever(server: "localsock.Listener", root: Path, schedule) -> None:
     """Answer control requests continuously, on a THREAD, for as long as the daemon lives."""
     while True:
         try:

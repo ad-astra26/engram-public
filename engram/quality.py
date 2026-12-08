@@ -324,9 +324,6 @@ def _discussion_pages_empty(root: Path, pages) -> "Fault | None":
 
 ROW_PASS_BUDGET_MS = 5_000
 
-#: How many recent passes must agree before the alarm fires. One slow pass is a busy box; a MEDIAN
-#: over several is the corpus. ('s lesson in a different coat: a transient must not be
-#: charged as a permanent state.)
 ROW_PASS_SAMPLE = 5
 
 #: How far back `_row_pass_expensive` looks for its `ROW_PASS_SAMPLE`. ⚖️ A week: the write path rebuilds
@@ -339,25 +336,10 @@ ROW_PASS_BUDGETS: "dict[bool, float | None]" = {
     True: None,                  # the daemon's deep pass — see below
 }
 
-#: Why a declared kind carries no budget. **Not a hole: a tripwire with an id on it.**
 ROW_PASS_UNBUDGETED: "dict[bool, str]" = {
-    True: ("`OPS-35` — TRACED 2026-09-07, and it is DELIBERATE: `store.py:1587-1590` refuses to "  # canary-ok: an unbudgeted pass must name its finding
-           "cache term counts on this path because doing so measured 108.7 MB serialised / ~344 MB "
-           "resident against a daemon `MemoryMax` of 1,024 MB that had already OOM-killed it 204 "
-           "times, so the deep pass STREAMS — paying a second sidecar pass over 1,073 UNSEARCHED "
-           "pages (4.24 ms/page, vs 0.12 ms/page searched) rather than the memory. It is the cheap "
-           "side of that trade. ⚠ The MECHANISM is traced; the numeric SPLIT is not — ~9.1 s "
-           "of ~21.6 s is attributed and the remainder has not been separated by a profile of the "
-           "real pass. A budget here would be ~4× the observed median, which is how the write "
-           "path's 5,000 ms was chosen over its measured 1,300 ms — but it stays UNBUDGETED "
-           "until that is ratified, because a budget set from the status quo by the author who just "
-           "called the status quo acceptable is `a-control-with-a-wrong-expectation`. "
-           "⛔ Superseded text, kept: the deep pass has cost a median 21,648.8 ms for its ENTIRE recorded life "
-           "(24.5 / 21.3 / 21.0 / 20.9 / 21.5 / 22.2 / 22.8 / 23.9 s binned oldest→newest across "
-           "rows 1480→1564: flat, not a regression) while opening 0 pages — so the cost is not "
-           "parsing, and nothing has traced what it IS. ⛔ A budget invented here would be a "
-           "number ratified from an untraced mechanism, which a measured system must refuse; the "
-           "measurement comes first, then the budget."),
+    True: ("deliberately un-budgeted: the deep pass streams the unsearched pages instead of caching their term "
+           "counts, trading time for the daemon's memory ceiling, and its cost has not been profiled into parts. "
+           "A budget invented from the observed median would only ratify the status quo."),
 }
 
 
@@ -432,8 +414,7 @@ def _row_pass_expensive(root: Path) -> "Fault | None":
         # 🔑 The sample is drawn from ONE population. Filtering after taking the last N would let
         # the other kind decide how much evidence this one gets ('s flap, one layer in).
         mine = [r for r in rows if bool(r.get("deep")) is kind]
-        costs = [float(r["row_ms"]) for r in mine[-ROW_PASS_SAMPLE:] if isinstance(
-            r.get("row_ms"), (int, float))]
+        costs = [float(r["row_ms"]) for r in mine if isinstance(r.get("row_ms"), (int, float))]
         if len(costs) < ROW_PASS_SAMPLE:
             continue                     # not enough evidence to claim anything — and it says so
         costs.sort()
@@ -444,7 +425,8 @@ def _row_pass_expensive(root: Path) -> "Fault | None":
         where = "write path (deep=False)" if kind is False else "deep pass (deep=True)"
         return Fault(
             name="row-pass-expensive", count=int(median),
-            detail=(f"the last {len(costs)} {where} index rebuilds cost a median {median:.0f} ms of "
+            detail=(f"the {len(costs)} {where} index rebuilds of the last {ROW_PASS_WINDOW.days} days cost a "
+                    f"median {median:.0f} ms of "
                     f"CPU over {n_rows} rows, against a {budget:.0f} ms budget (ratified at 1.30 s "
                     f"for 1,476 rows, measured on the write path). Exact incremental row recomputation "
                     f"was left OPEN *while a full row pass costs "

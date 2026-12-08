@@ -244,8 +244,6 @@ def canonical_for(chain: Chain, device_id: str, host_id: str) -> str:
 
 RACE_GRACE_S = 5.0
 
-#: Values that were written into session slots as placeholders, never as a host's id — `"unknown"` (the fallback
-#: deletes) and `""`. A session-open carrying one as its alias exists on the live store; it resolves nothing.
 SENTINELS = frozenset({"", "unknown"})
 
 
