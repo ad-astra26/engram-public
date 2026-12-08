@@ -1,6 +1,7 @@
 """The private Engram directory, and the safe ways to open a file inside it."""
 from __future__ import annotations
 
+from engram import portable as _portable
 import os
 import sys
 import tempfile
@@ -44,7 +45,7 @@ def private_home() -> Path:
 
 def open_private_append(path: Path):
     """Open `path` for appending, owner-only, **refusing to follow a symlink**."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _portable.O_NOFOLLOW, 0o600)
     return os.fdopen(fd, "a", encoding="utf-8")
 
 
@@ -81,8 +82,8 @@ def append_line(path: "Path", text: str) -> None:
 
 def open_private_write(path: Path, *, binary: bool = False):
     """Open `path` for a truncating write, owner-only, **refusing to follow a symlink**."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    os.fchmod(fd, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _portable.O_NOFOLLOW, 0o600)
+    _portable.fchmod(fd, 0o600)
     return os.fdopen(fd, "wb") if binary else os.fdopen(fd, "w", encoding="utf-8")
 
 

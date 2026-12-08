@@ -1,6 +1,7 @@
 """Encrypted backups — an off-box-safe snapshot of the store."""
 from __future__ import annotations
 
+from engram import portable as _portable
 import contextlib
 import hashlib
 import json
@@ -34,7 +35,7 @@ def key_path() -> Path:
 
     if not kf.exists():
         try:
-            fd = os.open(kf, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            fd = os.open(kf, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _portable.O_NOFOLLOW, 0o600)
         except FileExistsError as exc:  # lost a race, or a dangling symlink O_EXCL just caught
             raise RuntimeError(
                 f"{kf} appeared while Engram was creating it; refusing to overwrite a key that may "
@@ -115,7 +116,7 @@ def _private_dir(directory: Path) -> Path:
 
 def _open_private(path: Path) -> int:
     """Open `path` for writing, owner-only FROM THE FIRST BYTE, never following a symlink."""
-    return os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    return os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | _portable.O_NOFOLLOW, 0o600)
 
 
 def latest_path(store_root: Path) -> Path:

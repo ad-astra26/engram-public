@@ -1,6 +1,7 @@
 """"""
 from __future__ import annotations
 
+from engram import portable as _portable
 import logging
 import re
 import logging.handlers
@@ -30,8 +31,8 @@ class _PrivateRotatingHandler(logging.handlers.RotatingFileHandler):
 
     def _open(self):
         fd = os.open(self.baseFilename,
-                     os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-        os.fchmod(fd, 0o600)                       # the already-deployed case: O_CREAT only sets it new
+                     os.O_WRONLY | os.O_CREAT | os.O_APPEND | _portable.O_NOFOLLOW, 0o600)
+        _portable.fchmod(fd, 0o600)                       # the already-deployed case: O_CREAT only sets it new
         return os.fdopen(fd, self.mode.replace("w", "a"), encoding="utf-8")
 
 

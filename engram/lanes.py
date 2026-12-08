@@ -1,6 +1,7 @@
 """THE THREE LANES — one process, three cadences, per-lane liveness. ·."""
 from __future__ import annotations
 
+from engram import portable as _portable
 import json
 import time
 from datetime import datetime
@@ -649,7 +650,7 @@ def reap_overdue(lane: str) -> bool:
     if time.time() - float(since) < ceiling_s(lane):
         return False
     try:
-        os.kill(int(pid), signal.SIGKILL)
+        os.kill(int(pid), _portable.SIGKILL)
     except OSError as exc:
         from engram import logs as _logs
         _logs.swallowed("lanes", f"killing an overdue {lane} cycle (pid {pid})", exc, advisory=False)

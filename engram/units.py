@@ -1,6 +1,7 @@
 """ENGRAM'S OWN SERVICES REACH THE VERDICT."""
 from __future__ import annotations
 
+from engram import portable as _portable
 import json
 import os
 import shutil
@@ -25,10 +26,10 @@ def _have_systemctl() -> bool:
 
 def _user_bus_env(env: dict) -> dict:
     """The runtime dir and bus of THIS uid's user manager — the inherited ones only when they are ours."""
-    mine = f"/run/user/{os.getuid()}"
+    mine = f"/run/user/{_portable.getuid()}"
     cur = env.get("XDG_RUNTIME_DIR", "")
     try:
-        if cur and os.stat(cur).st_uid == os.getuid():
+        if cur and os.stat(cur).st_uid == _portable.getuid():
             return {}
     except OSError:
         pass                                             # silent-ok: an unreadable dir is not ours; use the uid's own

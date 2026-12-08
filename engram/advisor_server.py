@@ -1,6 +1,7 @@
 """The advisor as its OWN supervised process — /."""
 from __future__ import annotations
 
+from engram import portable as _portable
 import json
 import os
 import socket
@@ -63,7 +64,7 @@ def _stop_previous(root: Path) -> int | None:
     if pid == os.getpid() or not procs.still_running(pid, started):
         return None
     how = "it had already gone"
-    for sig, name in ((signal.SIGTERM, "SIGTERM"), (signal.SIGKILL, "SIGKILL")):
+    for sig, name in ((signal.SIGTERM, "SIGTERM"), (_portable.SIGKILL, "SIGKILL")):
         try:
             os.kill(pid, sig)
         except ProcessLookupError:

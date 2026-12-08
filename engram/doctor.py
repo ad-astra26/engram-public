@@ -1,6 +1,7 @@
 """`engram doctor` — the honest answer to *"is Engram actually installed and reachable?"*"""
 from __future__ import annotations
 
+from engram import portable as _portable
 import json
 import re
 import os
@@ -217,7 +218,7 @@ def hooks() -> tuple[str, str]:
 def _current_uid():
     """This process's uid, or `None` where the platform has no such concept."""
     import os
-    return os.getuid() if hasattr(os, "getuid") else None
+    return _portable.getuid()
 
 
 def _user_name(uid) -> str:
