@@ -1,0 +1,15 @@
+{
+  "name": "engram",
+  "owner": {
+    "name": "Engram"
+  },
+  "description": "Engram — Claude's private, cross-project knowledge base — as an installable Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "engram",
+      "source": "./plugin",
+      "description": "Autosearch Engram into every session and expose the engram_ask MCP tool. Requires a local `engram` install + store (the store never leaves your box).",
+      "keywords": ["memory", "knowledge-base", "mcp", "provenance", "recall"]
+    }
+  ]
+}

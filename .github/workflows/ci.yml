@@ -1,0 +1,84 @@
+# Engram — continuous integration for the public repository.
+#
+# Two questions, on every supported OS:
+#   1. tests   — does the engine pass its own test suite?
+#   2. install — does the one-command installer work from a clean machine, and does the result pass `engram doctor`?
+# It runs on pushes to main, on pull requests, and by hand. Documentation-only changes skip it.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests · ${{ matrix.os }} · py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install ".[secrets]" pytest
+      - name: Test
+        env:
+          ENGRAM_PERSIST: "off"
+        run: python -m pytest tests -q
+
+  install:
+    name: installer · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Run the installer (macOS / Linux)
+        if: runner.os != 'Windows'
+        env:
+          ENGRAM_REPO_URL: ${{ github.workspace }}
+          ENGRAM_PERSIST: "off"
+        run: sh install.sh
+      - name: Run the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ENGRAM_REPO_URL: ${{ github.workspace }}
+          ENGRAM_PERSIST: "off"
+        run: ./install.ps1
+      - name: The installed engram works
+        shell: bash
+        env:
+          ENGRAM_PERSIST: "off"
+        run: |
+          export PATH="$HOME/.local/bin:$LOCALAPPDATA/Programs/engram/bin:$PATH"
+          engram --version
+          engram save gotcha --trap "a trap" --tell "how you notice it" --fix "what to do"
+          engram ask "how do I notice the trap" | grep -q "a-trap"
+          engram verify-chain

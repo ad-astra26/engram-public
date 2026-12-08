@@ -1,0 +1,18 @@
+{
+  "name": "engram",
+  "displayName": "Engram — private cross-project memory",
+  "version": "0.1.31",
+  "description": "Claude's private, cross-project knowledge base: linked, provenance-sealed pages recalled into every session. Ships the `engram` SKILL — which tells the agent which instrument to reach for at which moment — plus session hooks. The ENGINE and the `engram` MCP server are installed by the one-command installer (https://engram.is/install.sh), which also puts `engram` on your PATH. The store never leaves your box.",
+  "author": {
+    "name": "Engram"
+  },
+  "homepage": "https://github.com/ad-astra26/engram-public",
+  "repository": "https://github.com/ad-astra26/engram-public",
+  "keywords": [
+    "memory",
+    "knowledge-base",
+    "mcp",
+    "provenance",
+    "recall"
+  ]
+}

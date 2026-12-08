@@ -1,0 +1,285 @@
+"""Persistence — keep the daemon alive without anyone remembering to."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import TypedDict
+
+from engram import config as _config
+
+#: idempotency marker — the ONE watchdog line carries it, so a re-install replaces rather than appends.
+WATCHDOG_MARKER = "# engram-watchdog"
+
+
+def _release_path() -> str:
+    """`<home>/releases/current` — what the daemon imports; a missing one is simply skipped by Python."""
+    from engram import release as _release
+    return str(_release.releases_dir() / "current")
+
+
+def _interp(interp: str | None) -> str:
+    return interp or sys.executable            # the python running init — has engram importable
+
+
+def systemd_unit(root: Path, interp: str | None = None) -> str:
+    return (
+        "[Unit]\n"
+        "Description=Engram — the knowledge daemon\n"
+        "After=network.target\n\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"ExecStart={_interp(interp)} -m engram.cli daemon\n"   # cadence AND store: config
+        # the daemon — and every lane child, which inherits it — starts on the RELEASE, never the working tree.
+        f"Environment=PYTHONPATH={_release_path()}\n"
+        "Restart=always\nRestartSec=30\n"
+        # DERIVED from config, the one home. A literal here was a second
+        # definition that had already drifted 4x below the installed unit.
+        f"MemoryMax={_config.load(root).daemon_memory_max}\n"
+        f"CPUQuota={_config.load(root).daemon_cpu_quota}\n\n"                       # the one home
+        "[Install]\nWantedBy=default.target\n"
+    )
+
+
+def cron_line(root: Path, interp: str | None = None) -> str:
+    """The crontab line `engram init` installs where there is no systemd: a SHIM that runs `engram
+    watchdog`.
+    """
+    from engram import paths
+    home = f'ENGRAM_HOME="{paths.private_home_path()}" ' if os.environ.get("ENGRAM_HOME") else ""
+    return (f'*/5 * * * * cd / && {home}PYTHONPATH="{_release_path()}" {_interp(interp)} -m engram.cli --store "{root}" '
+            f'watchdog  {WATCHDOG_MARKER}')
+
+
+def checks_liveness_itself(line: str) -> bool:
+    """Does this crontab line decide "is the daemon up?" itself, instead of asking `engram watchdog`?"""
+    return "daemon.pid" in line
+
+
+def stale_watchdog_lines(root: Path, interp: str | None = None, read_crontab=None) -> list[str]:
+    """The crontab's `WATCHDOG_MARKER` lines that are not the line `engram init` would write now."""
+    current = cron_line(root, interp)
+    return [ln for ln in (read_crontab or _read_crontab)().splitlines()
+            if WATCHDOG_MARKER in ln and ln.strip() != current]
+
+
+def _replaced_note(old: str, new: str) -> str:
+    """What `engram init` says when it replaces a watchdog line — in words, because the user did not write
+    either.
+    """
+    if checks_liveness_itself(old):
+        why = ("An older engram wrote it, and it checks the daemon by reading daemon.pid itself. This engram records\n"
+               "    the daemon differently (its pid AND its start time), which that line cannot read: it would decide\n"
+               "    the daemon is down and start it again every 5 minutes. The new line only runs `engram watchdog`,\n"
+               "    which ships with engram and is updated with it, so it will not need replacing again.")
+    else:
+        why = "It ran engram for a different interpreter or store than this install."
+    return (f"  ⚠ persistence: replaced the engram watchdog line in your crontab.\n"
+            f"    It was:  {old.strip()}\n"
+            f"    Now:     {new}\n"
+            f"    {why}\n"
+            f"    Nothing else is needed.")
+
+
+def watchdog(root: Path) -> int | None:
+    """The crontab watchdog: start THIS store's daemon when it is not running. Returns the LAUNCHED pid."""
+    try:
+        return _watchdog(root)
+    except Exception as exc:
+        _log_watchdog_failure(root, exc)
+        raise
+
+
+def _watchdog(root: Path) -> int | None:
+    """`watchdog`'s work: launch THIS store's daemon when it is not running."""
+    if daemon_alive(root):
+        return None
+    import time
+    from engram import paths, release
+    log = paths.private_home() / "daemon.log"
+    pid = release.spawn_engram(root, "daemon", log=log).pid
+    # LAUNCHED, never "started" — the daemon may still refuse a held store; its record says whether
+    # it runs, and the next run asks `daemon_alive`.
+    with paths.open_private_append(log) as fh:
+        fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} engram watchdog: no live daemon for {root}; "
+                 f"launched pid {pid} (it records itself in daemon.pid once it holds the store)\n")
+    return pid
+
+
+def _log_watchdog_failure(root: Path, exc: BaseException) -> None:
+    """Append `<ts> engram watchdog: FAILED for <root>: <traceback>` to `<home>/daemon.log`."""
+    try:
+        import time
+        import traceback
+        from engram import paths
+        detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).strip()
+        with paths.open_private_append(paths.private_home() / "daemon.log") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} engram watchdog: FAILED for {root} — the daemon was not "
+                     f"checked or launched:\n{detail}\n")
+    except Exception as log_exc:         # noqa: BLE001 — the promise above: recording the failure never replaces it
+        # the log is the thing that failed (or its home could not be resolved); stderr is cron mail, the only channel
+        # left — and the caller still re-raises the original (`check_never_raises`: every exception, not only OSError)
+        print(f"engram watchdog: could not write the daemon log ({log_exc!r}) — failure: {exc!r}", file=sys.stderr)
+
+
+def has_systemd_user() -> bool:
+    """systemd user services need both the binary and a live user D-Bus session."""
+    return bool(shutil.which("systemctl")) and bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
+
+
+def _read_crontab() -> str:
+    if not shutil.which("crontab"):
+        return ""          # no cron on this host (common beside systemd — reads it there): nothing to read
+    r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def _write_crontab(text: str) -> None:
+    subprocess.run(["crontab", "-"], input=text, text=True, check=True)
+
+
+def _default_unit_dir() -> Path:
+    """The MACHINE-global systemd user unit directory. Indirected so a test can simulate machine scope
+    without writing to the real one — a guard you cannot exercise safely is a guard nobody exercises.
+    """
+    return Path.home() / ".config" / "systemd" / "user"
+
+
+#: Where systemd-tmpfiles reads what the box CLEANS, highest precedence first: a file name in an earlier directory masks
+#: the same name in a later one (`tmpfiles.d(5)`).
+TMPFILES_DIRS = (Path("/etc/tmpfiles.d"), Path("/run/tmpfiles.d"), Path("/usr/lib/tmpfiles.d"))
+#: Line types that create or adjust a directory whose CONTENTS may be aged out (`tmpfiles.d(5)`).
+_CLEANABLE = frozenset("dDevqQ")
+
+
+def temp_roots(dirs=None) -> "set[Path]":
+    """Every directory whose contents this box DELETES."""
+    from engram import paths as _paths
+    roots = set(_paths.temp_roots())
+    chosen: dict[str, Path] = {}
+    for d in (TMPFILES_DIRS if dirs is None else dirs):     # read at the call, so a test can declare a box
+        try:
+            names = sorted(p for p in Path(d).glob("*.conf") if p.is_file())
+        except OSError as exc:
+            from engram import logs as _logs
+            _logs.swallowed("persist", f"listing {d}", exc, advisory=True)
+            continue
+        for p in names:
+            chosen.setdefault(p.name, p)                # the first (highest-precedence) directory wins the name
+    for p in chosen.values():
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            from engram import logs as _logs
+            _logs.swallowed("persist", f"reading {p}", exc, advisory=True)
+            continue
+        for line in text.splitlines():
+            f = line.split()
+            if len(f) < 2 or f[0].startswith("#"):
+                continue
+            kind = f[0].rstrip("!+-=~^")
+            if kind not in _CLEANABLE:
+                continue
+            age = f[5] if len(f) > 5 else "-"
+            if (age and age != "-") or kind == "D":
+                roots.add(Path(f[1]))
+    return roots
+
+
+def is_disposable(root: Path, dirs=None) -> bool:
+    """Is `root` a scratch directory that will be deleted out from under a permanent service?"""
+    try:
+        resolved = root.resolve()
+    except OSError:
+        resolved = root
+    return any(resolved == d or d in resolved.parents for d in temp_roots(dirs))
+
+
+class InstallResult(TypedDict):
+    """What `install` did — the SAME keys from every branch."""
+    method: str
+    target: str
+    notes: list[str]
+
+
+def install(root: Path, *, systemd: bool | None = None, unit_dir: Path | None = None,
+            interp: str | None = None, read_crontab=None, write_crontab=None, run=None) -> InstallResult:
+    """Install persistence idempotently; return an `InstallResult`. Deps are injectable for tests, so this
+    exercises the real logic without mutating the box.
+    """
+    if os.name == "nt":
+        # Windows has no systemd/cron. A Scheduled Task is the follow-on; for now the daemon is
+        # opt-in (`engram daemon`), and every hook already runs on demand — persistence isn't blocking.
+        return InstallResult(method="manual (Windows)",
+                             target="run `engram daemon`, or add a Scheduled Task (follow-on)", notes=[])
+    if systemd is None:
+        systemd = has_systemd_user()
+    run = run or subprocess.run
+
+    if systemd:
+        machine_scope = unit_dir is None
+        unit_dir = unit_dir or _default_unit_dir()
+        if machine_scope and is_disposable(root):
+            raise ValueError(
+                f"refusing to install a machine-global service rooted at a disposable path: {root}. "
+                "A permanent daemon pointed at a scratch directory is never correct. "
+                "Set the store location in ~/.engram/config.toml instead."
+            )
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        path = unit_dir / "engram.service"
+        path.write_text(systemd_unit(root, interp), encoding="utf-8")      # idempotent: same file
+        run(["systemctl", "--user", "daemon-reload"])
+        run(["systemctl", "--user", "enable", "--now", "engram.service"])
+        # 🚨 systemd supervises now, so NO crontab watchdog line may stay: one left by an earlier
+        # non-systemd install is a second supervisor (an old one decides liveness itself and restarts the daemon every
+        # 5 minutes — 's loop). Removed only when there is one, and SAID.
+        text = (read_crontab or _read_crontab)()
+        old = [ln for ln in text.splitlines() if WATCHDOG_MARKER in ln]
+        if old:
+            (write_crontab or _write_crontab)(_with_watchdog_line(text, None))
+        return InstallResult(method="systemd user unit", target=str(path), notes=[_removed_note(ln) for ln in old])
+
+    text = (read_crontab or _read_crontab)()
+    line = cron_line(root, interp)
+    # a line that differs is replaced exactly as before — and SAID, because the user never wrote it and an
+    # unexplained change to a crontab reads as tampering. `cli.cmd_init` prints `notes`.
+    notes = [_replaced_note(old, line) for old in stale_watchdog_lines(root, interp, lambda: text)]
+    (write_crontab or _write_crontab)(_with_watchdog_line(text, line))
+    return InstallResult(method="crontab watchdog (*/5)", target="crontab", notes=notes)
+
+
+def _with_watchdog_line(text: str, line: str | None) -> str:
+    """`text` with every `WATCHDOG_MARKER` line dropped and `line` (if any) as the one left — the ONE rule
+    for what an install leaves in a crontab, on every branch. The user's own lines are kept, in order.
+    """
+    kept = [ln for ln in text.splitlines() if WATCHDOG_MARKER not in ln]
+    if line is not None:
+        kept.append(line)                                                            # exactly one
+    body = "\n".join(kept).strip()
+    return body + "\n" if body else ""
+
+
+def _removed_note(old: str) -> str:
+    """What `engram init` says when a systemd install removes a watchdog line."""
+    return (f"  ⚠ persistence: removed the engram watchdog line from your crontab.\n"
+            f"    It was:  {old.strip()}\n"
+            f"    systemd now keeps the daemon running, and a second supervisor in cron would only\n"
+            f"    start it again behind systemd's back. Nothing else is needed.")
+
+
+def daemon_alive(root: Path) -> bool:
+    """Is THIS store's daemon running? The ONE answer: `stats`, `init` and the MCP tool all ask it here."""
+    from engram import procs
+    pidf = Path(root) / "daemon.pid"
+    try:
+        fields = [int(f) for f in pidf.read_text(encoding="utf-8").split()]
+    except (OSError, ValueError):
+        return False                       # silent-ok: no record, or not one a daemon wrote — not running
+    if len(fields) == 1:
+        return procs.pid_exists(fields[0])
+    if len(fields) != 2:
+        return False
+    pid, started = fields
+    return procs.still_running(pid, started)

@@ -1,0 +1,63 @@
+[project]
+# PyPI distribution name (`engram` is taken). The IMPORT name (`engram`) and the CLI command
+# (`engram`) are unchanged: `pipx install engram-ai-memory` gives you the `engram` command.
+name = "engram-ai-memory"
+version = "0.2.0"
+description = "A private, cross-project knowledge base for AI coding agents: linked, provenance-sealed pages autosearched into every session. The engine is open; your store never leaves your box."
+readme = "README.md"
+requires-python = ">=3.11.4"  # the tarfile extraction filter (path-traversal guard) lands in 3.11.4
+license = { text = "Apache-2.0" }
+authors = [{ name = "Engram" }]
+keywords = ["ai", "memory", "knowledge-base", "mcp", "provenance", "recall", "claude", "agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Topic :: Software Development",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ad-astra26/engram-public"
+Repository = "https://github.com/ad-astra26/engram-public"
+
+# the `engram` console script — `pip install -e.` puts `engram` on PATH, so a user runs
+# `engram ask "."` instead of the 90-char `PYTHONPATH=… python -m engram.cli --store …`.
+[project.scripts]
+# a THIN front door. It answers from the advisor socket without
+engram = "engram.fastpath:main"
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-randomly", "playwright==1.58.0", "pyyaml"]
+# Client-side encrypted sync. libsodium bindings: XChaCha20-Poly1305 (192-bit nonce,
+# so random nonces are safe) + sealed boxes for device enrolment. OPTIONAL, deliberately -- the
+# core has ZERO required dependencies, and sync REFUSES to run rather than degrade unencrypted.
+sync = ["pynacl"]
+secrets = ["cryptography"]   # the `secret` page kind seals its value; without it a secret is refused, never written plain
+# The link-suggester's embedding backend. A low-footprint CPU runtime — bge-small-en-v1.5
+# GGUF via llama-cpp-python: leak-free, torch-free, CPU. Optional; lexical is the dependency-light
+# default. CPU wheel: pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+embeddings = ["llama-cpp-python", "huggingface-hub", "numpy"]
+# Bitcoin anchoring. Optional — the `full` profile uses it where present; `minimal`
+# never anchors. `engram anchor` degrades to a clear install hint when this is absent.
+anchor = ["opentimestamps-client"]
+docs = ["markdown-it-py"]
+web = ["starlette", "uvicorn", "jinja2", "httpx", "fido2", "python-multipart"]
+
+[tool.pytest.ini_options]
+addopts = "-q -p no:randomly"
+testpaths = ["tests"]
+markers = [
+    # register slow/expensive markers here so `-m 'not <marker>'` works, e.g.:
+    # "ocr: very slow OCR tests — never run in the loop (-m 'not ocr')",
+    "live_llm: the ONE kind of test allowed to reach the paid model - a connection check. Every other test is refused at llm._post (tests/conftest.py)",
+    "slow: the corpora regression gate (240 labelled queries through the real advisor) - run at MILESTONES with the other gates via -m slow, never in the work loop",
+]
+
+[tool.setuptools.packages.find]
+include = ["engram*"]

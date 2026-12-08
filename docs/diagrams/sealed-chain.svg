@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" font-family="-apple-system, 'Segoe UI', Inter, system-ui, sans-serif" role="img" aria-label="pages hash-chained in sequence; altering one breaks the chain; the tip is anchored to Bitcoin">
+  <title>The sealed chain, anchored to Bitcoin</title>
+  <defs>
+    <marker id="cl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b6472"/>
+    </marker>
+    <linearGradient id="amb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4cd7e"/><stop offset="1" stop-color="#e0a441"/>
+    </linearGradient>
+  </defs>
+
+  <!-- four chained page blocks -->
+  <g>
+    <!-- block 1 -->
+    <rect x="24" y="96" width="120" height="60" rx="11" fill="#161b22" stroke="#2c3441"/>
+    <text x="84" y="122" fill="#e7e4db" font-size="13.5" font-weight="600" text-anchor="middle">page 1</text>
+    <text x="84" y="140" fill="#9aa4b2" font-size="11" font-family="ui-monospace, Menlo, monospace" text-anchor="middle">a1c9…</text>
+    <!-- block 2 -->
+    <rect x="184" y="96" width="120" height="60" rx="11" fill="#161b22" stroke="#2c3441"/>
+    <text x="244" y="122" fill="#e7e4db" font-size="13.5" font-weight="600" text-anchor="middle">page 2</text>
+    <text x="244" y="140" fill="#9aa4b2" font-size="11" font-family="ui-monospace, Menlo, monospace" text-anchor="middle">7f30…</text>
+    <!-- block 3 — tampered -->
+    <rect x="344" y="96" width="120" height="60" rx="11" fill="#221417" stroke="#d98c6a" stroke-dasharray="5 4"/>
+    <text x="404" y="122" fill="#e7a184" font-size="13.5" font-weight="600" text-anchor="middle">page 3</text>
+    <text x="404" y="140" fill="#d98c6a" font-size="11" font-family="ui-monospace, Menlo, monospace" text-anchor="middle">altered ⚠</text>
+    <!-- block 4 -->
+    <rect x="504" y="96" width="120" height="60" rx="11" fill="#161b22" stroke="#2c3441"/>
+    <text x="564" y="122" fill="#e7e4db" font-size="13.5" font-weight="600" text-anchor="middle">page 4</text>
+    <text x="564" y="140" fill="#9aa4b2" font-size="11" font-family="ui-monospace, Menlo, monospace" text-anchor="middle">f366…</text>
+  </g>
+
+  <!-- links: each points back to the previous -->
+  <line x1="184" y1="126" x2="148" y2="126" stroke="#5b6472" stroke-width="1.6" marker-end="url(#cl)"/>
+  <!-- broken link at the tampered block -->
+  <line x1="344" y1="126" x2="308" y2="126" stroke="#d98c6a" stroke-width="1.8" marker-end="url(#cl)"/>
+  <text x="326" y="112" fill="#d98c6a" font-size="15" text-anchor="middle">✂</text>
+  <line x1="504" y1="126" x2="468" y2="126" stroke="#5b6472" stroke-width="1.6" marker-end="url(#cl)"/>
+
+  <text x="324" y="196" fill="#9aa4b2" font-size="12.5" text-anchor="middle">change one page and the chain visibly breaks</text>
+
+  <!-- anchor the tip to Bitcoin -->
+  <line x1="564" y1="96" x2="564" y2="58" stroke="url(#amb)" stroke-width="1.8"/>
+  <circle cx="564" cy="40" r="20" fill="#1b212b" stroke="url(#amb)" stroke-width="1.6"/>
+  <text x="564" y="45" fill="#f4cd7e" font-size="12" font-weight="700" text-anchor="middle" letter-spacing=".02em">BTC</text>
+  <text x="600" y="38" fill="#9aa4b2" font-size="12.5">the tip is anchored</text>
+  <text x="600" y="54" fill="#9aa4b2" font-size="12.5">into Bitcoin's timechain</text>
+</svg>

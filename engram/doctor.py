@@ -1,0 +1,651 @@
+"""`engram doctor` — the honest answer to *"is Engram actually installed and reachable?"*"""
+from __future__ import annotations
+
+import json
+import re
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+OK, BAD, UNKNOWN = "✅", "❌", "⚠️"
+
+
+def _run(*cmd: str, timeout: float = 20.0) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except (OSError, subprocess.SubprocessError):
+        return 127, ""
+
+
+def engine() -> tuple[str, str]:
+    """Is `engram` on PATH? This is what the HOOKS need — they spawn the bare binary by name."""
+    found = shutil.which("engram")
+    if found:
+        return OK, f"`engram` on PATH → {found}"
+    return BAD, ("`engram` is NOT on PATH — session hooks will fail every session with "
+                 "`Executable not found in $PATH: \"engram\"`. Fix: run the installer (https://engram.is/install.sh), or pipx install engram-ai-memory")
+
+
+def _engram_package_dir() -> Path:
+    """Where the running `engram` package lives."""
+    import engram
+    return Path(engram.__file__).resolve().parent
+
+
+def _is_source_checkout(pkg: Path) -> bool:
+    """A developer's working tree: the package sits next to `pyproject.toml` inside a git checkout."""
+    root = pkg.parent
+    return (root / "pyproject.toml").is_file() and (root / ".git").exists()
+
+
+def release_state() -> tuple[str, str]:
+    """which commit the box runs, and whether `main` has moved past it (the decision's reversal condition).
+    An INSTALLED package (pip / pipx) has no repo and no release to make: it reports the version it is.
+    """
+    import json
+    from engram import release as _release
+    cur = _release.current()
+    if cur is None:
+        if not _is_source_checkout(_engram_package_dir()):
+            from engram.cli import _installed_version
+            return OK, f"installed package, version {_installed_version()}"
+        return UNKNOWN, "no release — the hooks run the working tree (run `engram release --install` in the repo)"
+    target = cur.resolve()
+    sha = target.name
+    try:
+        src = json.loads((target / _release.SOURCE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return UNKNOWN, f"running release {sha[:8]}; where it came from is not recorded"
+    code, out = _run("git", "-C", str(src.get("repo", "")), "rev-list", "--count", f"{sha}..main")
+    if code != 0:
+        return UNKNOWN, f"running release {sha[:8]}; cannot compare it with main ({out.strip()[:80]})"
+    ahead = int(out.strip() or 0)
+    if ahead == 0:
+        return OK, f"running release {sha[:8]} = main"
+    return UNKNOWN, (f"main is {ahead} commit{'s' if ahead != 1 else ''} ahead of the running release {sha[:8]} "
+                     f"— run `engram release`")
+
+
+def mcp_registration() -> tuple[str, str]:
+    """WHICH name is registered, and therefore what tool prefix the agent must call."""
+    if not shutil.which("claude"):
+        return UNKNOWN, "the `claude` CLI is not on PATH — cannot read MCP registrations"
+    code, out = _run("claude", "mcp", "list", timeout=60)
+    if code != 0 and not out:
+        return UNKNOWN, "could not query `claude mcp list`"
+    lines = [l for l in out.splitlines() if "engram" in l.lower()]
+    if not lines:
+        return BAD, "no engram MCP server registered — run install.sh (it registers user-scope `engram`)"
+    out_lines = []
+    for line in lines:
+        name = line.split(": ", 1)[0].strip() if ": " in line else line.strip()
+        connected = "✔" in line or "Connected" in line
+        # The tool prefix is derived from the registered NAME, which is the whole point of this check.
+        prefix = "mcp__" + name.replace(":", "_").replace("-", "_") + "__"
+        out_lines.append(f"{name}  {'connected' if connected else 'NOT connected'}  → tools are `{prefix}engram_ask`")
+    return (OK if any("connected" in l for l in out_lines) else BAD), "; ".join(out_lines)
+
+
+def disk(root: Path) -> tuple[str, str]:
+    """Room on the store's filesystem — BEFORE the daemon row, because a full disk makes every row after it
+    unreliable: the lanes were 'stalled' for 16 h and this was why.
+    """
+    try:
+        from engram import disk as _disk
+        h = _disk.headroom(root)
+    except Exception as exc:  # silent-ok: reports outward as UNKNOWN + a why; never asserts health it lacks
+        return UNKNOWN, f"could not read free space: {exc}"
+    if not h["ok"]:
+        return BAD, (f"{_disk.human(h['free'])} free on {h['mount']} — below the "
+                     f"{_disk.human(h['floor'])} floor (`disk_floor_mb`): writes are failing or about "
+                     f"to (ENOSPC), and every row below is unreliable while this is true")
+    return OK, f"{_disk.human(h['free'])} free on {h['mount']} (floor {_disk.human(h['floor'])})"
+
+
+def daemon(root: Path) -> tuple[str, str]:
+    """Liveness DERIVED from work completing — never from a process existing (the 11h54m scar)."""
+    try:
+        from engram import config as _config, lanes as _lanes
+        cfg = _config.load(root)
+        derived = {l: _lanes.derive_state(l, cfg) for l in _lanes.LANES}
+        # 🚨 (a2) — RENDER THE FAULT, not just the timing word. A lane starved by a full
+        # disk read `stalled` here for 16.5 h in September and never said why. A `fault` field that
+        # no surface prints is the shape: recorded, correct, and consumed by nobody.
+        states = {l: (f"{d['state']}:{d['fault']}" if d.get("fault") else d["state"])
+                  for l, d in derived.items()}
+    except Exception:      # silent-ok: reports outward as UNKNOWN + a why; a health check may never assert health it lacks
+        return UNKNOWN, "could not derive lane health"
+    bad = {l: s for l, s in states.items() if s not in _lanes.HEALTHY_STATES}     # `running` is healthy
+    detail = " ".join(f"{l}={s}" for l, s in states.items())
+    return (OK, detail) if not bad else (
+        BAD if any(v.startswith("stalled") for v in bad.values()) else UNKNOWN, detail)
+
+
+def cron(root: Path) -> tuple[str, str]:
+    """Is the crontab's engram watchdog line one this engram would write?"""
+    from engram import persist
+    if not shutil.which("crontab"):
+        return OK, "no `crontab` on this machine — no watchdog line can go stale"
+    try:
+        stale = persist.stale_watchdog_lines(root)
+    except OSError as exc:                 # silent-ok: reports outward as UNKNOWN + a why
+        return UNKNOWN, f"could not read the crontab: {exc}"
+    frozen = [ln for ln in stale if persist.checks_liveness_itself(ln)]
+    if frozen:
+        return BAD, (f"the crontab's engram watchdog line was written by an older engram and checks daemon.pid itself; "
+                     f"it cannot read the record this engram writes, so it restarts the daemon every 5 minutes: "
+                     f"{frozen[0].strip()!r} — run `engram init` to replace it (or remove it with `crontab -e`)")
+    if stale:
+        return UNKNOWN, (f"the crontab's engram watchdog line is not the one `engram init` would write now (another "
+                         f"interpreter or store): {stale[0].strip()!r} — run `engram init` if that is not intended")
+    return OK, "no stale engram watchdog line in the crontab"
+
+
+def _installed_hook_configs() -> list[Path]:
+    """Every place a terminal may declare engram hooks, in the order a reader should think about them."""
+    home = Path.home() / ".claude"
+    out = [home / "settings.json"]
+    for base in ("plugins",):
+        root = home / base
+        if root.exists():
+            out += sorted(p for p in root.rglob("hooks/hooks.json") if "engram" in str(p))
+    return out
+
+
+def _wired_subcommands() -> dict[str, set[str]]:
+    """`{hook event: {engram subcommand, …}}` across every installed config."""
+    wired: dict[str, set[str]] = {}
+    for path in _installed_hook_configs():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for event, entries in (data.get("hooks") or {}).items():
+            for entry in entries or []:
+                for hook in (entry.get("hooks") or []):
+                    cmd, args = hook.get("command") or "", hook.get("args") or []
+                    if args:
+                        if Path(str(cmd)).name != "engram":
+                            continue
+                        sub = " ".join(str(a) for a in args)
+                    else:
+                        parts = str(cmd).split()
+                        if not parts or Path(parts[0]).name != "engram":
+                            continue
+                        sub = " ".join(parts[1:])
+                    if sub:
+                        wired.setdefault(event, set()).add(sub)
+    return wired
+
+
+def hooks() -> tuple[str, str]:
+    """Does the terminal call everything the TRANSCRIPT depends on?"""
+    from engram import hooks_contract
+    wired = _wired_subcommands()
+    if not wired:
+        return BAD, ("NO engram hooks are installed anywhere (settings.json or any plugin) — nothing "
+                     "is captured, so no session becomes a page. Install the Claude Code plugin: "
+                     "`claude plugin marketplace add ad-astra26/engram-public && "
+                     "claude plugin install engram@engram -s user`.")
+    gaps = hooks_contract.missing(wired)
+    if gaps:
+        worst = "; ".join(f"{ev} -> `engram {cmd}` ({why.split('.')[0]})" for ev, cmd, why in gaps[:3])
+        more = f" (+{len(gaps) - 3} more)" if len(gaps) > 3 else ""
+        return BAD, (f"{len(gaps)} REQUIRED hook(s) are NOT installed: {worst}{more}. "
+                     f"The transcript is incomplete and every page written meanwhile is degraded. "
+                     f"Re-install the plugin hooks so the installed set matches this build.")
+    resolvable = shutil.which("engram") is not None
+    if not resolvable:
+        return BAD, ("every required hook is wired, but the `engram` binary they spawn DOES NOT "
+                     "resolve — every session will error")
+    undelivered = hooks_contract.undeliverable(wired)
+    if undelivered:
+        worst = "; ".join(f"{ev} -> `engram {cmd}`" for ev, cmd, _ in undelivered[:3])
+        return BAD, (f"{len(undelivered)} hook(s) are wired where their output CANNOT REACH THE "
+                     f"MODEL: {worst}. They run and exit 0, so every other check calls this "
+                     f"healthy, and the feature is silently dead.")
+    soft = hooks_contract.missing_advised(wired)
+    n = sum(len(v) for v in wired.values())
+    return OK, (f"{n} engram hook reference(s); every REQUIRED hook is wired and the binary resolves"
+                + (f" · {len(soft)} advised hook(s) absent: "
+                   f"{', '.join(f'{ev}:{c}' for ev, c, _ in soft[:3])}" if soft else ""))
+
+
+def _current_uid():
+    """This process's uid, or `None` where the platform has no such concept."""
+    import os
+    return os.getuid() if hasattr(os, "getuid") else None
+
+
+def _user_name(uid) -> str:
+    """A uid as a login name, falling back to the number. Never raises: an unknown uid is a normal state on
+    a box whose passwd entry was removed.
+    """
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_name
+    except Exception:                      # silent-ok: the number is still a usable answer
+        return str(uid)
+
+
+def store_owner(root):
+    """Can the person ASKING actually use this store? (` §E`)"""
+    from pathlib import Path
+    uid = _current_uid()
+    if uid is None:
+        return UNKNOWN, ("cannot tell — this platform has no uid semantics (Windows); run engram as the "
+                      "same user that owns the store")
+    try:
+        owner = Path(root).stat().st_uid
+    except OSError as exc:
+        return UNKNOWN, f"cannot read the store's owner ({exc})"
+    if owner == uid:
+        return OK, f"running as {_user_name(uid)}, who owns the store"
+    me, them = _user_name(uid), _user_name(owner)
+    return BAD, (f"you are {me}, the store is owned by {them} — commands may succeed anyway (root "
+                 f"bypasses `drwx------`) and leave {me}-owned files the DAEMON, which runs as "
+                 f"{them}, can never write. Run:  su - {them} -c 'engram <cmd>'")
+
+
+# Files the HOST writes into the installed cache. Counting these as drift makes the check red on
+# every healthy box, and a gate that is always red is ignored — worse than none, because it looks
+# like protection.
+_HOST_WRITTEN = {".in_use"}
+
+
+def _tree(base: Path) -> dict[str, bytes]:
+    """Every file under `base` as `relative path -> bytes`, minus what the host writes itself."""
+    out: dict[str, bytes] = {}
+    for f in sorted(base.rglob("*")):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(base).as_posix()
+        if rel in _HOST_WRITTEN or rel.split("/")[0] in _HOST_WRITTEN:
+            continue
+        try:
+            out[rel] = f.read_bytes()
+        except OSError:
+            continue
+    return out
+
+
+def plugin_install(claude_dir: Path | None = None) -> tuple[str, str]:
+    """Is the INSTALLED plugin **exactly its source, at the current version**?"""
+    from engram import installed_plugin as _installed
+    claude = claude_dir or (Path.home() / ".claude")
+    markets_f = claude / "plugins" / "known_marketplaces.json"
+    if not _installed.registry_path(claude).exists():
+        return UNKNOWN, "no plugin install found — nothing to compare"
+    try:
+        # the ONE reader of the host's install record, shared with `mcp_server`'s skill fingerprint.
+        installs = _installed.engram_installs(claude)
+        markets = json.loads(markets_f.read_text()) if markets_f.exists() else {}
+    except (OSError, ValueError) as exc:
+        return UNKNOWN, f"could not read the plugin registry: {exc}"
+
+    rows, broken = [], False
+    for name, market, version, install_path in installs:
+        location = ((markets.get(market) or {}).get("installLocation") or "")
+        if not location or not Path(location).exists():
+            rows.append(f"{name} {version} — marketplace {market!r} is not on disk, cannot verify")
+            continue
+        # The marketplace manifest says where each plugin's source lives; never assume `./plugin`.
+        try:
+            manifest = json.loads((Path(location) / ".claude-plugin" / "marketplace.json").read_text())
+            rel = next(p.get("source", "./plugin") for p in manifest.get("plugins", [])
+                       if p.get("name") == name)
+        except (OSError, ValueError, StopIteration):
+            rows.append(f"{name} {version} — marketplace {market!r} does not declare {name!r}")
+            continue
+        source = (Path(location) / rel).resolve()
+        if not source.exists() or not install_path.exists():
+            rows.append(f"{name} {version} — source or install tree missing, cannot verify")
+            continue
+        try:
+            available = json.loads(
+                (source / ".claude-plugin" / "plugin.json").read_text()).get("version", "?")
+        except (OSError, ValueError):
+            available = "?"
+        if available != "?" and available != version:
+            broken = True
+            rows.append(f"{name} {version} installed · {available} available in {market!r} — "
+                        f"run: claude plugin update {name}@{market}")
+            continue
+        here, there = _tree(install_path), _tree(source)
+        drift = sorted(set(here) ^ set(there)) + \
+                sorted(k for k in set(here) & set(there) if here[k] != there[k])
+        if drift:
+            broken = True
+            rows.append(f"{name} {version} — the INSTALLED tree differs from its source in "
+                        f"{len(drift)} file(s): {', '.join(drift[:4])}"
+                        f"{' …' if len(drift) > 4 else ''} — the version did not move with the "
+                        f"content (the cache is keyed on it, so it is never re-extracted), or a "
+                        f"hand-copy bypassed the update path")
+        else:
+            rows.append(f"{name} {version}, matches its {market!r} source")
+    if not rows:
+        return UNKNOWN, "no engram plugin install found — nothing to compare"
+    return (BAD if broken else OK), "; ".join(rows)
+
+
+def recall_rate(root: Path, sample: int = 25, *, live: bool = False) -> tuple[str, str]:
+    """**Can Engram still answer the questions its own pages claim to answer?**"""
+    from engram import health as _health
+    if live:
+        try:
+            measure_recall(root, sample, by="doctor --recall")
+        except Exception as exc:                          # noqa: BLE001
+            from engram import logs as _logs
+            _logs.swallowed("doctor", "scoring recall", exc)
+            return UNKNOWN, f"could not score recall: {type(exc).__name__}: {exc}"
+    g = _health.read_recall(root)
+    if g is None:
+        return UNKNOWN, ("not measured yet — the slow lane measures it each tick; `engram doctor --recall` "
+                         "measures it now")
+    age = time.time() - float(g.get("at") or 0)
+    when = f"{age / 60:.0f} min ago" if age < 5400 else f"{age / 3600:.1f} h ago"
+    if age > RECALL_STALE_S:
+        return UNKNOWN, (f"stale — last measured {when}; the slow lane has not measured it since "
+                         f"(`engram doctor --recall` measures it now)")
+    if not g.get("asked"):
+        # an empty sweep is not a pass.
+        return UNKNOWN, "no page declares the question it answers — nothing to score"
+    pct = float(g["rate"]) * 100
+    # the MARK follows the author-worded rate ('s choice (a)); the paraphrase figure is SHOWN, never alarmed
+    mark = OK if pct >= 90 else (UNKNOWN if pct >= 60 else BAD)
+    window = f"over 24 h, {g.get('samples', 1)} sample(s)" if g.get("samples", 1) > 1 else "one sample"
+    return mark, (f"author-worded: {g['answered']}/{g['asked']} ({pct:.0f}%) {window} — the page's own question, the "
+                  f"EASY case; newest measured {when} by {g.get('by') or 'an unrecorded measurer'} · "
+                  f"{_paraphrase_line(root)} — GAUGES, not a full sweep (`engram oracle`)")
+
+
+#: what `doctor` says when no realistic set is configured. ONE home: the proof imports it.
+NO_EVAL_SET = "realistic questions: no set configured (`recall_eval_set`)"
+
+
+def _paraphrase_line(root: Path) -> str:
+    """the realistic case, beside the author-worded rate and never merged into it."""
+    from engram import config as _config, health as _health
+    if not getattr(_config.load(root), "recall_eval_set", ""):
+        return NO_EVAL_SET
+    p = _health.read_paraphrases(root)
+    if p is None:
+        return "realistic questions: not measured yet (the daily run measures them)"
+    age = time.time() - float(p.get("at") or 0)
+    when = f"{age / 3600:.0f} h ago" if age >= 3600 else f"{age / 60:.0f} min ago"
+    rate = f"{float(p['rate']) * 100:.0f}%" if p.get("rate") is not None else "—"
+    stale = f", {p['total'] - p['present']} of the set's questions name only pages that no longer exist" if p.get("present") != p.get("total") else ""
+    none = f", {p['none']} with no answering page" if p.get("none") else ""
+    none += f", {p['partial']} answered only in part" if p.get("partial") else ""
+    return f"realistic questions: {p['answered']}/{p['asked']} ({rate}){stale}{none}, measured {when}"
+
+
+#: two slow ticks: a recall figure older than this is not current, and never reads as a pass.
+RECALL_STALE_S = 7200.0
+
+
+def measure_recall(root: Path, sample: int = 25, *, by: str = "the slow lane") -> dict:
+    """run the 25-question sample through the real `ask` and STORE it — the slow lane calls this every
+    tick.
+    """
+    from engram import health as _health, oracle
+    # seeded by the hour — reproducible, and a different draw every tick
+    s = oracle.score(root, limit=sample, seed=time.strftime("%Y%m%d%H"))
+    _health.save_recall(root, {**s, "sample": sample}, by=by)
+    return s
+
+
+def measure_paraphrases(root: Path) -> dict | None:
+    """the configured paraphrase set through the real `ask`, STORED — the daily run calls this."""
+    from engram import config as _config, health as _health, oracle
+    path = getattr(_config.load(root), "recall_eval_set", "")
+    if not path:
+        return None
+    s = oracle.paraphrase_score(root, Path(path).expanduser())
+    _health.save_paraphrases(root, s)
+    return s
+
+
+#: The telemetry event only `session.ensure` writes (b) — its first row is the
+#: CUTOVER: before it, a host id in a session slot is history to resolve; after it, one is a defect.
+SESSION_MINTED_EVENT = "session-minted"
+
+
+#: the window `doctor` counts failed, timed-out and slow MCP tool calls over.
+MCP_CALLS_DAYS = 7
+
+
+def mcp_calls(root: Path) -> tuple[str, str]:
+    """`(status, message)` for the tool calls sessions MET as failures: timed out, failed, or slow, over
+    the last `MCP_CALLS_DAYS`. ⚠️ when any timed out or failed — the one place a timeout another session
+    saw becomes visible here; ✅ when none did (slow ones are counted, not alarmed on).
+    """
+    from datetime import datetime, timedelta
+    from collections import Counter
+    from engram import mcp_server as _mcp, telemetry as _telemetry
+    from engram.store import Store as _Store
+    try:
+        rows = [r for r in _telemetry.read_history(_Store(root), having=(f'"{_mcp.CALL_EVENT}"',),
+                                                   since=datetime.now() - timedelta(days=MCP_CALLS_DAYS))
+                if r.get("event") == _mcp.CALL_EVENT]
+    except Exception as exc:                            # noqa: BLE001 — a check that cannot read says so, never ✅
+        from engram import logs as _logs
+        _logs.swallowed("doctor", "reading the MCP tool-call record", exc)
+        return UNKNOWN, f"cannot read the tool-call record: {type(exc).__name__}: {exc}"
+    if not rows:
+        return OK, f"no failed or slow tool call in {MCP_CALLS_DAYS} days"
+    timed = [r for r in rows if r.get("timed_out")]
+    failed = [r for r in rows if r.get("error") and not r.get("timed_out")]
+    slow = [r for r in rows if not r.get("error") and not r.get("timed_out")]
+    top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in timed + failed + slow).most_common(3))
+    worst = max(float(r.get("wall_s") or 0) for r in rows)
+    msg = (f"{len(timed)} timed out, {len(failed)} failed, {len(slow)} slow in {MCP_CALLS_DAYS} days "
+           f"(worst {worst:.0f} s) — {top}")
+    return (UNKNOWN if timed or failed else OK), msg
+
+
+def identity(root: Path) -> tuple[str, str]:
+    """Does every session slot hold ENGINE's id?"""
+    try:
+        from engram import device, session, telemetry as _telemetry, work as _work
+        from engram.chain import Chain
+        from engram.store import Store
+        store = Store(root)
+        schain = Chain(store.chain_path("session"))
+        sealed = {s.id for s in session.sessions_from(schain)}
+        dev = device.device_id()
+        # ONE pass over the history (15 files, 30.5 MB) — `having` is an ANY-of superset filter, and the exact
+        # predicates below pick each half's rows out of it
+        history = _telemetry.read_history(store, having=(f'"{SESSION_MINTED_EVENT}"', '"session"'))
+        minted = [r for r in history if r.get("event") == SESSION_MINTED_EVENT]
+        cutover = min((str(r.get("ts", "")) for r in minted), default="")
+        slots = [(e.content_hash.split(_work._SEP)[0], e.ts) for e in Chain(store.chain_path("work")).events()
+                 if e.kind == "work-claim"]
+        slots += [(str(r["session"]), str(r.get("ts", ""))) for r in history
+                  if isinstance(r, dict) and r.get("session")]
+    except Exception as exc:             # silent-ok: reports outward as UNKNOWN + a why; a health check never asserts health it lacks
+        return UNKNOWN, f"could not read the session chain or its writers: {type(exc).__name__}: {exc}"
+    after = [(sid, ts) for sid, ts in slots if cutover and ts >= cutover and sid not in sealed]
+    if after:
+        return BAD, (f"{len(after)} session slot(s) written AFTER the identity door went live hold no engram id "
+                     f"(first: {after[0][0]!r} at {after[0][1]}) — a writer bypassed `session.ensure`")
+    old = [(sid, ts) for sid, ts in slots if sid not in sealed]
+    placed = sum(1 for sid, ts in old if session.resolve_at(schain, dev, sid, ts))
+    door = f"door live since {cutover}" if cutover else "identity door not live yet (no `session-minted` row)"
+    return OK, (f"{len(slots) - len(old)} of {len(slots)} session slots hold an engram id; {len(old)} older ones: "
+                f"{placed} resolve by their time, {len(old) - placed} unknown — {door}")
+
+
+def told(root: Path) -> tuple[str, str]:
+    """the published health verdict, exactly as the sessions read it (`health.read`): one list, never a
+    second.
+    """
+    from engram import health as _health
+    faults = _health.read(root)
+    if not faults:
+        return OK, "no fault — every session is told so by silence"
+    return UNKNOWN, f"{len(faults)} fault(s) told to every session: " + ", ".join(f.name for f in faults)
+
+
+def report(root: Path, *, recall_live: bool = False) -> int:
+    """Print every component's real state. Exit non-zero if anything is broken."""
+    store_ok, store_msg = (OK, f"{len(list((root / 'pages').glob('*.md')))} pages at {root}") \
+        if (root / "pages").exists() else (BAD, f"no store at {root}")
+    rows = [("engine", *engine()), ("release", *release_state()), ("store", store_ok, store_msg),
+            ("disk", *disk(root)),                       # above the daemon, see `disk`
+            ("owner", *store_owner(root)),
+            ("daemon", *daemon(root)), ("cron", *cron(root)),   # a frozen watchdog line
+            ("identity", *identity(root)),                    # every session slot holds engram's id
+            ("mcp", *mcp_registration()), ("mcp-calls", *mcp_calls(root)),   # what sessions MET
+            ("verdict", *told(root)),                         # what every session is being TOLD
+            ("hooks", *hooks()),
+            ("plugin", *plugin_install()),
+            ("recall", *recall_rate(root, live=recall_live))]
+    print("🩺 engram doctor")
+    for name, mark, msg in rows:
+        print(f"  {mark} {name:8} {msg}")
+    broken = [n for n, m, _ in rows if m == BAD]
+    if broken:
+        print(f"\n  {BAD} broken: {', '.join(broken)}  →  re-run the installer: "
+              f"curl -fsSL https://engram.is/install.sh | sh")
+
+    from engram import exits as _exits, quality as _quality
+    faults = _quality.faults(root)
+    if faults:
+        print("\n  📉 corpus quality")
+        for f in faults:
+            print(f"  {BAD} {f.name:24} {f.detail}")
+    # ⚠️ Said whether or not anything is wrong: a clean report that quietly
+    # omits what it never looked at is the false green this codebase keeps finding.
+    print(f"\n  ℹ️  {_quality.NOT_CHECKED_HERE}")
+    return _exits.FAILED if (broken or faults) else _exits.OK
+
+
+def session_now(root: Path) -> tuple[str, str]:
+    """WHO this session is — and whether Engram's SessionStart hook actually ran in it."""
+    try:
+        from engram import cli as _cli, session as _session
+
+        sid = (_session.current(root) or "").strip()
+        if not sid:
+            return BAD, ("no sealed session — Engram's SessionStart hook did not run here, so "
+                         "nothing this session does will be attributed. Check `~/.engram/hooks.log`.")
+        project = (_cli._open_sessions(root) or {}).get(sid, "")
+        where = f"project `{project}`" if project else "NO PROJECT — writes cannot be scoped"
+        return (OK if project else BAD), f"{sid[:8]} sealed · {where} · SessionStart fired"
+    except Exception as exc:                              # noqa: BLE001
+        # reported outward AND recorded. Returning the message tells THIS
+        # caller; the log is what turns a failure that keeps happening into a countable
+        # one, which is exactly what `doctor` reports as *swallowed in the last 24h*.
+        from engram import logs as _logs
+        _logs.swallowed("doctor", "resolving this session for the session report", exc)
+        return UNKNOWN, f"could not resolve this session: {type(exc).__name__}: {exc}"
+
+
+def owed_now(root: Path, project: str = "") -> tuple[str, str]:
+    """What previous sessions left OWED — the thing nobody reads unless it is put in front of them."""
+    try:
+        from engram import cli as _cli, session as _session
+
+        if not project:
+            sid = (_session.current(root) or "").strip()
+            project = (_cli._open_sessions(root) or {}).get(sid, "") if sid else ""
+        if not project:
+            return UNKNOWN, "no project for this session — cannot tell what is owed"
+        owed = _cli._owed_across_sessions(root, project)
+        if not owed:
+            return OK, f"nothing owed on `{project}`"
+        # The helper returns the SessionStart BANNER line; strip its decoration so an injected
+        # status reads as a sentence instead of as leaked markdown.
+        head = re.sub(r"^[▸\s]*owed\s*·\s*", "", owed[0].strip())
+        head = re.sub(r"\*\*|`", "", head).replace("\n", " ").strip()
+        return UNKNOWN, f"{len(owed)} open promise(s) on `{project}` — first: {head[:120]}"
+    except Exception as exc:                              # noqa: BLE001
+        # reported outward AND recorded. Returning the message tells THIS
+        # caller; the log is what turns a failure that keeps happening into a countable
+        # one, which is exactly what `doctor` reports as *swallowed in the last 24h*.
+        from engram import logs as _logs
+        _logs.swallowed("doctor", "reading what is owed for the session report", exc)
+        return UNKNOWN, f"could not read what is owed: {type(exc).__name__}: {exc}"
+
+
+def ledger_now(root: Path) -> tuple[str, str]:
+    """WHO ELSE is live, and whether they are standing where you are about to work."""
+    try:
+        from engram import cli as _cli, work as _work
+        from engram.chain import Chain
+        from engram.store import Store
+
+        claims = _cli._active_claims(root)       # clause 8: claims under the session holding them now
+        if not claims:
+            return UNKNOWN, "no live work claims — nobody has claimed anything, including you"
+        conts = _work.contention(claims)
+        if conts:
+            where = ", ".join(f"`{sub}` (with {', '.join(sid[:8] for sid in sids)})"
+                              for _project, sub, sids in conts[:3])
+            return BAD, (f"{len(claims)} live claim(s) · CONTENTION on {where} — coordinate before "
+                         f"you touch it")
+        return OK, f"{len(claims)} live claim(s), no contention"
+    except Exception as exc:                              # noqa: BLE001
+        # reported outward AND recorded. Returning the message tells THIS
+        # caller; the log is what turns a failure that keeps happening into a countable
+        # one, which is exactly what `doctor` reports as *swallowed in the last 24h*.
+        from engram import logs as _logs
+        _logs.swallowed("doctor", "reading the work ledger for the session report", exc)
+        return UNKNOWN, f"could not read the work ledger: {type(exc).__name__}: {exc}"
+
+
+def session_report(root: Path) -> int:
+    """`engram doctor --session` — is Engram live in THIS conversation? Non-zero if anything is ❌."""
+    from engram import exits as _exits
+
+    rows = [("engine", *engine()),
+            ("session", *session_now(root)),
+            ("daemon", *daemon(root)),
+            ("plugin", *plugin_install()),
+            ("owed", *owed_now(root)),
+            ("ledger", *ledger_now(root))]
+    print("🩺 engram — this session")
+    for name, mark, msg in rows:
+        print(f"  {mark} {name:8} {msg}")
+    broken = [n for n, m, _ in rows if m == BAD]
+    if broken:
+        print(f"\n  {BAD} needs attention: {', '.join(broken)}")
+    return _exits.FAILED if broken else _exits.OK
+
+
+def dedupe_hooks() -> int:
+    """Remove engram hooks from `~/.claude/settings.json` when a PLUGIN already declares them."""
+    settings = Path.home() / ".claude" / "settings.json"
+    plugin_hooks = list((Path.home() / ".claude" / "plugins" / "cache").rglob("hooks/hooks.json"))
+    has_plugin_layer = any("engram" in str(p) for p in plugin_hooks)
+    if not has_plugin_layer:
+        return 0                      # no second layer — these entries are the only one there is
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    removed = 0
+    for event, groups in list(data.get("hooks", {}).items()):
+        kept_groups = []
+        for group in groups:
+            kept = [h for h in group.get("hooks", []) if "engram" not in str(h.get("command", ""))]
+            removed += len(group.get("hooks", [])) - len(kept)
+            if kept:
+                group["hooks"] = kept
+                kept_groups.append(group)
+        if kept_groups:
+            data["hooks"][event] = kept_groups
+        else:
+            del data["hooks"][event]
+    if removed:
+        backup = settings.with_suffix(f".json.bak-engram-dedupe")
+        try:
+            backup.write_text(settings.read_text(encoding="utf-8"), encoding="utf-8")
+            settings.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        except OSError:
+            return 0
+    return removed

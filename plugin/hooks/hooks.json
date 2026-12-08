@@ -1,0 +1,217 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "session-start"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "session-open"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "session-catchup"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "work-auto"
+            ]
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "advise",
+              "--stdin"
+            ]
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "capture"
+            ]
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "session-ending"
+            ]
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "guard",
+              "--stdin"
+            ]
+          }
+        ]
+      },
+      {
+        "matcher": "Grep|Glob|Bash|Edit|Write|MultiEdit|NotebookEdit|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "advise",
+              "--stdin"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "work-auto"
+            ]
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "observe"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "advise",
+              "--stdin"
+            ]
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "capture"
+            ]
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "capture"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "arc-gate"
+            ]
+          },
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "turn-end"
+            ]
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "capture"
+            ]
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "pre-compact"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "engram",
+            "args": [
+              "advise",
+              "--stdin"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

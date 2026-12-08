@@ -1,0 +1,667 @@
+"""THE THREE LANES — one process, three cadences, per-lane liveness. ·."""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+FAST, WORK, SLOW = "fast", "work", "slow"
+LANES = (FAST, WORK, SLOW)
+
+#: A lane's own record of when it last FINISHED. Machine-local: it describes this box's daemon, not
+#: the store's knowledge, so it never syncs ('s distinction — warmth is a fact about this box).
+STATE_FILE = "lane_state.json"
+
+
+STATE_DIR = "lane_state"
+
+
+def _state_dir() -> Path:
+    from engram import paths
+    return paths.private_home() / STATE_DIR
+
+
+def _lane_path(lane: str) -> Path:
+    return _state_dir() / f"{lane}.json"
+
+
+def _legacy_state_path() -> Path:
+    from engram import paths
+    return paths.private_home() / STATE_FILE
+
+
+def load_state() -> dict:
+    """Every lane's stamp, merged. Reads the per-lane files; falls back to the legacy single file."""
+    out: dict = {}
+    try:
+        legacy = json.loads(_legacy_state_path().read_text(encoding="utf-8"))
+        if isinstance(legacy, dict):
+            out.update({k: v for k, v in legacy.items() if isinstance(v, dict)})
+    except (OSError, ValueError):
+        pass
+    for lane in LANES:
+        try:
+            entry = json.loads(_lane_path(lane).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue                      # absent, or being replaced this instant — the rename is atomic
+        if isinstance(entry, dict):
+            out[lane] = entry
+    return out
+
+
+def _backlog_key(backlog: int, backlog_ids: "list[str] | None") -> str:
+    """What must CHANGE for the backlog to count as having moved."""
+    if backlog_ids is None:
+        return f"n:{backlog}"
+    import hashlib
+    joined = "\u0000".join(sorted(backlog_ids))
+    return "h:" + hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
+
+
+#: The lane states that mean HEALTHY — the ONE home. `running` joined `ok`: a lane inside a cycle is doing
+#: its work. Every surface that judges health asks this set, so a new state cannot be a warning on one surface and
+#: healthy on another (`diagnostic`'s deny-list was the defect `_OK` replaced).
+HEALTHY_STATES = frozenset({"ok", "running"})
+
+
+def _record_pid(lane: str, pid: int) -> None:
+    """the running cycle's pid, written AFTER the spawn (the start stamp is written before it). A cycle
+    that already finished has cleared `running_since`, and a pid without it is ignored by
+    `reap_overdue`.
+    """
+    try:
+        entry = _read_lane(lane)
+        since = entry.get("running_since")
+        if since:
+            from engram import procs as _procs
+            entry["running_pid"], entry["running_started"] = int(pid), _procs.started_at(int(pid))
+            _write_lane(lane, entry)
+    except Exception as exc:                          # a status stamp may never stop the cycle it describes
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"stamping the pid of a {lane} cycle", exc, advisory=True)
+
+
+def record_draining(lane: str, what: str) -> None:
+    """stamp the record this cycle is draining NOW (`<type> <id8>`), so a kill names what it interrupted."""
+    try:
+        entry = _read_lane(lane)
+        entry["running_record"] = what
+        _write_lane(lane, entry)
+    except Exception as exc:                          # a status stamp may never stop the cycle it describes
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"stamping the record a {lane} cycle drains", exc, advisory=True)
+
+
+def record_start(lane: str, pid: int | None = None) -> None:
+    """Stamp that a cycle of `lane` STARTED —. `record_completion` clears it, a kill included."""
+    try:
+        entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
+        entry["running_since"] = time.time()
+        if pid:
+            from engram import procs as _procs
+            entry["running_pid"], entry["running_started"] = int(pid), _procs.started_at(int(pid))
+        _write_lane(lane, entry)
+    except Exception as exc:                          # a status stamp may never stop the cycle it describes
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"stamping the start of a {lane} cycle", exc, advisory=True)
+
+
+def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int | None = None,
+                      backlog_ids: "list[str] | None" = None, skipped: str = "") -> None:
+    """Stamp that `lane` FINISHED a cycle. The stamp is the evidence `state` is derived from."""
+    entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
+    now = time.time()
+    entry.pop("running_since", None)                   # the cycle in flight is over, however it ended
+    entry.pop("running_pid", None)
+    entry.pop("running_record", None)
+    entry.pop("running_started", None)
+    if backlog is not None:
+        key = _backlog_key(backlog, backlog_ids)
+        if entry.get("backlog_key", entry.get("backlog")) != key:
+            entry["backlog_since"] = now
+        entry["backlog"], entry["backlog_key"] = backlog, key
+        entry.setdefault("backlog_since", now)
+    if error:
+        errs = [t for t in entry.get("errors", []) if now - t < 86400]
+        errs.append(now)
+        entry["errors"] = errs
+        entry["last_error"] = error[:200]
+        # (a2): WHEN it failed, so `derive_state` can ask whether the lane is failing
+        # NOW rather than whether it ever failed. Without this the alarm is immortal — one
+        # ENOSPC would report a full disk forever, which is 's defect in another hat.
+        entry["last_error_at"] = now
+    else:
+        entry["last_completed"] = now
+        entry["last_duration_ms"] = duration_ms
+        if skipped:
+            entry["skipped"] = skipped                 # WHY this cycle moved nothing — the fault's words
+        else:
+            entry.pop("skipped", None)                 # a cycle that did its work clears it
+    try:
+        _write_lane(lane, entry)
+    except Exception as exc:
+        # 🚨 ERROR, never advisory. A lane whose stamp cannot be
+        # written looks STALLED FOREVER to `derive_state`, and the operator would be left to infer
+        # a disk/permission fault from a health alarm about something else entirely.
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"recording {lane} completion", exc, advisory=False)
+
+
+def _read_lane(lane: str) -> dict:
+    try:
+        entry = json.loads(_lane_path(lane).read_text(encoding="utf-8"))
+        return entry if isinstance(entry, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_lane(lane: str, entry: dict) -> None:
+    """Replace this lane's file ATOMICALLY — a reader sees the old bytes or the new, never a mix."""
+    import os
+
+    from engram import paths
+    d = _state_dir()
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = d / f".{lane}.{os.getpid()}.tmp"
+    with paths.open_private_write(tmp) as fh:
+        fh.write(json.dumps(entry, indent=1))
+    os.replace(tmp, _lane_path(lane))     # atomic within the filesystem
+
+
+def period_for(lane: str, cfg) -> float:
+    return {FAST: float(getattr(cfg, "daemon_fast_interval_s", 60)),
+            WORK: float(getattr(cfg, "daemon_work_interval_s", 300)),
+            SLOW: float(getattr(cfg, "daemon_interval", 3600))}[lane]
+
+
+def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
+    """One lane's live health. **Derived**, never stored — applied to the daemon."""
+    st = load_state() if st is None else st
+    entry = st.get(lane) or {}
+    period = period_for(lane, cfg)
+    last = entry.get("last_completed")
+    now = time.time()
+    stall_after = period * max(1, int(getattr(cfg, "lane_stall_periods", 2)))
+
+    if not last:
+        state, missed, age = "unknown", 0, None
+    else:
+        age = now - float(last)
+        missed = int(age // period) if period else 0
+        state = "ok" if age <= period else ("stalled" if age >= stall_after else "late")
+        backlog, since = entry.get("backlog"), entry.get("backlog_since")
+        if state == "ok" and backlog and since and (now - float(since)) >= stall_after:
+            state = "wedged"
+    # A CYCLE IN FLIGHT IS `running`, not `late`. The timing states above ask only when a cycle last
+    # FINISHED, so a lane inside one long cycle read `late` and then `stalled` — what a dead lane reads.
+    # Bounded by the ceiling: a cycle older than its lane's `ceiling_s` was killed or hung, and reads `stalled`.
+    running_s = None
+    if entry.get("running_since"):
+        running_s = round(now - float(entry["running_since"]), 1)
+        state = "running" if running_s < ceiling_s(lane) else "stalled"
+    fault = None
+    _err_at, _last = entry.get("last_error_at"), entry.get("last_completed")
+    if _err_at and (not _last or float(_err_at) > float(_last)):
+        from engram import disk as _disk
+        if _disk.is_out_of_space(entry.get("last_error", "")):
+            fault = "ENOSPC"
+            state = "stalled"          # a lane that cannot write is not merely behind
+    if fault is None and state not in HEALTHY_STATES and entry.get("skipped"):
+        fault = entry["skipped"]       # a lane that cannot move its work says WHY
+    return {"state": state, "fault": fault,
+            "last_completed": (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last)) if last else None),
+            "age_s": None if age is None else round(age, 1),
+            "period_s": period,
+            "missed": missed,
+            "last_duration_ms": entry.get("last_duration_ms"),
+            "running_s": running_s,
+            "backlog_unmoved_s": (None if not entry.get("backlog_since")
+                                  else round(now - float(entry["backlog_since"]), 1)),
+            "errors_24h": len([t for t in entry.get("errors", []) if now - t < 86400])}
+
+
+def per_cycle_budget(cfg) -> int:
+    """`llm_tokens_per_day x (work_interval_s / 86400)` —"""
+    per_day = int(getattr(cfg, "llm_tokens_per_day", 0))
+    if per_day <= 0:
+        return 0
+    return max(1, int(per_day * (period_for(WORK, cfg) / 86400.0)))
+
+
+def may_spend_tokens(root: Path, cfg) -> bool:
+    """May the LLM lane spend right now? **Only the budget that measures spend decides**."""
+    if per_cycle_budget(cfg) <= 0:
+        return False
+    try:
+        from engram import spend as _spend
+        if _spend.remaining(root, cfg) <= 0:
+            return False
+    except Exception:      # silent-ok: fails CLOSED — cannot read the ledger means do not spend
+        return False
+    return True
+
+
+def status(root: Path, cfg) -> dict:
+    """Every lane's block, for `daemon_status.json`, `engram stats` and the MCP tool — ONE derivation."""
+    from engram import queue as _queue
+    st = load_state()
+    out = {lane: derive_state(lane, cfg, st) for lane in LANES}
+    out[FAST]["backlog"] = len(_queue.pending(_queue.RAW))
+    out[WORK]["backlog"] = len(_queue.pending(_queue.READY))
+    out[WORK]["tokens_budget_per_day"] = int(getattr(cfg, "llm_tokens_per_day", 0))
+    out[WORK]["tokens_budget_per_cycle"] = per_cycle_budget(cfg)
+    out[WORK]["llm"] = _llm_health(root)
+    return out
+
+
+def _llm_health(root: Path) -> dict:
+    """LLM reachability, **checked LAZILY and never polled**."""
+    why = "no call has been made yet"
+    try:
+        from engram import llm
+        st = llm.last_call_status(root) if hasattr(llm, "last_call_status") else None
+    except Exception as exc:
+        from engram import logs as _logs
+        _logs.swallowed("lanes", "reading last LLM call status", exc)
+        st = None
+        # ⚠️ Both branches answer `unknown`, but they are NOT the same fact and must not read as one.
+        # "never called" is a healthy fresh install; "could not read the status" is a broken one, and
+        # reporting the first when the second happened is the wrong value that reads as legitimate.
+        why = f"could not read call status ({type(exc).__name__})"
+    if not st:
+        return {"reachable": "unknown", "checked": None, "why": why}
+
+    from engram import llm as _llm
+    recent = list(st.get("recent") or ([st.get("reachable")] if st.get("reachable") else []))
+    tail = recent[-_llm.FAILURES_BEFORE_FAILED:]
+    failed = (len(tail) >= _llm.FAILURES_BEFORE_FAILED
+              and all(r == "failed" for r in tail))
+    n_failed = sum(1 for r in recent if r == "failed")
+
+    if st.get("reachable") == "failed" and st.get("transient") is False:
+        out = dict(st)
+        out["reachable"] = "failed"
+        return out
+
+    out = dict(st)
+    out["reachable"] = "failed" if failed else "ok"
+    if n_failed:
+        # The COUNT, not just the verdict: it is what tells a reader whether they are looking at a
+        # blip under load or an endpoint that is gone.
+        out["why"] = (f"{n_failed} of the last {len(recent)} recent call(s) failed"
+                      + (f" — latest: {st.get('why')}" if st.get("why") else ""))
+    return out
+
+
+def stalled(root: Path, cfg) -> list[str]:
+    """Lanes that are `stalled` — what makes `engram stats` a CHECK rather than prose."""
+    return [lane for lane, blk in status(root, cfg).items()
+            if blk["state"] in ("stalled", "wedged")]
+
+
+# ── THE CYCLES ────────────────────────────────────────────────────────────────────────────────────
+
+
+def project_of_session(root, session_id: str) -> str:
+    """The project a session belongs to, from the sealed session chain — `""` when unknown."""
+    try:
+        from engram.chain import Chain
+        from engram.store import Store
+        from engram import session as _session
+        for s in _session.sessions_from(Chain(Store(root).chain_path("session"))):
+            if s.id == session_id:
+                return s.project or ""
+    except Exception:                  # silent-ok: an unreadable chain is `doctor`'s store check
+        return ""
+    return ""
+
+
+def fast_cycle(root: Path) -> dict:
+    """Enrich every pending `raw/` record, GROUPED BY SESSION so each trace is read once."""
+    from engram import queue as _queue, trace as _trace
+    started = time.perf_counter()
+    out = {"sessions": 0, "promoted": 0}
+    try:
+        out["swept"] = _queue.sweep_promotable()
+        # 🔑 THE DAEMON CLOSES A SESSION: the SessionEnd hook only wrote a request (a terminal kills it at
+        # ≈ 1.4–1.7 s); here every requested session that is OVER is torn down, plus the owner-death backstop.
+        try:
+            from engram import endings as _endings
+            out["endings"] = _endings.drain(root)
+        except Exception as exc:                 # noqa: BLE001 — the rest of the cycle still runs
+            from engram import logs as _logs
+            _logs.swallowed("lanes", "draining the session-end requests", exc, advisory=False)
+        # snapshot BEFORE the loop — the records whose reachability we are about to decide.
+        _pending_asks = [r for r in _queue.pending(_queue.RAW)
+                         if _queue.needs_enrichment(r.get("type", ""))]
+        _seen: set[str] = set()
+        _traces_read = 0
+        d = _trace.trace_dir()
+        sessions = sorted(p.stem for p in d.glob("*.jsonl")) if d.exists() else []
+        from engram import commands as _commands
+        out["mined"] = 0
+        _needed = {r.get("session") for r in _pending_asks if r.get("session")}
+        _legacy = any(not r.get("session") for r in _pending_asks)
+        _traces_read += len(_needed - set(sessions))
+        for sid in sessions:
+            out["sessions"] += 1
+            if not (_legacy or sid in _needed):
+                events = None                      # nobody waits on this session: do not open it
+            else:
+                # 🔑 ONE read, TWO consumers. Q7 calls the grouping load-bearing — *"500 pending records for one
+                # session must read that trace ONCE, not 500 times"*.
+                events = _trace.read(sid)
+                out["promoted"] += _queue.correct(sid, events=events)
+                for _rec in _pending_asks:
+                    _p = (_rec.get("problem") or "").strip()
+                    if _p and _p not in _seen and _queue._index_of(events, _p) is not None:
+                        _seen.add(_p)
+                _traces_read += 1
+            mine_traj = _commands.fold_outcomes(root, sid)
+            if mine_traj is not None:
+                # the project the lane ALREADY knows — see `project_of_session`
+                _proj = project_of_session(root, sid)
+                if not _proj:
+                    out.setdefault("unattributed", []).append(sid[:8])
+                else:
+                    out["mined"] += _commands.mine_trajectories(root, mine_traj, project=_proj)
+        _waiting = [r for r in _queue.pending(_queue.RAW) if not _queue.awaits_session_end(r, seen=_seen)]
+        record_completion(FAST, int((time.perf_counter() - started) * 1000),
+                          backlog=len(_waiting),
+                          backlog_ids=[str(r.get("id", "")) for r in _waiting])
+    except Exception as exc:
+        record_completion(FAST, int((time.perf_counter() - started) * 1000), error=repr(exc))
+        from engram import logs as _logs
+        _logs.swallowed("lanes", "fast cycle", exc, advisory=False)
+    else:
+        out["retired_unreachable"] = _queue.retire_unreachable(
+            root, _seen, traces_read=_traces_read)
+    # the ONE health verdict, published every fast cycle for the hooks to read.
+    from engram import health as _health
+    _health.publish(root)
+    return out
+
+
+def _skip_reason(root: Path, cfg) -> str:
+    """why the work lane cannot spend, in words a reader can act on."""
+    per_day = int(getattr(cfg, "llm_tokens_per_day", 0))
+    if per_cycle_budget(cfg) <= 0:
+        return "no token budget (`llm_tokens_per_day = 0`)"
+    try:
+        from engram import spend as _spend
+        spent = per_day - int(_spend.remaining(root, cfg))
+    except Exception as exc:                          # noqa: BLE001 — the reason may never stop the cycle
+        from engram import logs as _logs
+        _logs.swallowed("lanes", "reading today's spend for the skip reason", exc, advisory=True)
+        return "the day's token budget is spent — it resumes when the day turns, or raise `llm_tokens_per_day`"
+    return (f"the day's token budget is spent ({spent:,} of {per_day:,}) — it resumes when the day turns, "
+            f"or raise `llm_tokens_per_day`")
+
+
+def _work_backlog(cfg) -> dict:
+    """the `ready` records the work lane could move, stamped on EVERY completion (a skipped one included),
+    so `derive_state` can see them NOT moving: `work_cycle` never passed it, `wedged` could never fire
+    for this lane, and doctor printed `work=ok` over 17 days of skipped cycles. ⚖️ Only with a budget:
+    `llm_tokens_per_day = 0` is a deliberate "spend nothing", and calling that wedged would cry wolf on
+    a correct configuration.
+    """
+    if per_cycle_budget(cfg) <= 0:
+        return {}
+    try:
+        from engram import queue as _queue
+        ready = _queue.pending(_queue.READY)
+    except Exception as exc:                          # noqa: BLE001 — a status stamp may never stop the cycle
+        from engram import logs as _logs
+        _logs.swallowed("lanes", "counting the work lane's backlog", exc, advisory=True)
+        return {}
+    return {"backlog": len(ready), "backlog_ids": [str(r.get("id", "")) for r in ready]}
+
+
+def work_cycle(root: Path, cfg, drain=None, propose=None, llm_fn=None) -> dict:
+    """Drain `ready/` in PRIORITY order until this cycle's token budget is spent, or it is empty."""
+    started = time.perf_counter()
+    # the cycle's DEADLINE, fixed once: past it no record is claimed and no model call is started
+    # inside a framing job. `time.monotonic`, because a deadline must not move when the wall clock is set.
+    deadline = time.monotonic() + WORK_CLAIM_DEADLINE_S
+    out = {"claimed": 0, "completed": 0, "budget": per_cycle_budget(cfg), "spent": 0, "skipped": ""}
+    try:
+        from engram import queue as _queue
+        try:
+            from engram import arc as _arc_mod, projects as _projects_mod
+            for _proj in _projects_mod.known(root):
+                _touched = _arc_mod.backfill_derived_links(root, _proj)
+                if _touched:
+                    out["backfilled"] = out.get("backfilled", 0) + len(_touched)
+        except Exception as exc:                      # noqa: BLE001
+            from engram import logs as _logs
+            _logs.swallowed("arc", "backfilling derived links onto older arcs", exc)
+
+        if not may_spend_tokens(root, cfg):
+            out["skipped"] = "no budget" if per_cycle_budget(cfg) <= 0 else "the day's budget is spent"
+            record_completion(WORK, int((time.perf_counter() - started) * 1000), **_work_backlog(cfg),
+                              skipped=_skip_reason(root, cfg))
+            return out
+        for rec in _prioritised(root, _queue.pending(_queue.READY)):
+            if out["spent"] >= out["budget"]:
+                break
+            if time.monotonic() >= deadline:           # a record claimed now could not finish
+                out["deadline"] = True
+                break
+            if not _queue.claim(rec["id"]):
+                continue
+            out["claimed"] += 1
+            record_draining(WORK, f"{rec.get('type')} {str(rec.get('id', ''))[:8]}")
+            failure = ""
+            _drain_started = datetime.now().isoformat(timespec="seconds")
+            try:
+                if drain is None:
+                    from engram import miners as _miners
+                    spent, result = _miners.drain(root, rec, propose=propose, llm_fn=llm_fn,
+                                                  deadline=deadline)
+                else:
+                    spent, result = drain(root, rec)
+            except Exception as exc:  # noqa: BLE001 — one record, not the lane
+                spent, result, failure = 0, None, repr(exc)
+                from engram import logs as _logs
+                # ERROR, not advisory: a drain that raises is a defect. It stops repeating on its own
+                # because the attempt below retires the record — the alarm is bounded, not muted.
+                _logs.swallowed("lanes", f"drain of {rec.get('type')} {rec.get('id', '')[:8]}",
+                                exc, advisory=False)
+            out["spent"] += int(spent or 0)
+            if result and result.get("more"):
+                # the job made progress and stopped at the deadline with work left. It YIELDS: back to
+                # `ready/`, no attempt charged, and the next cycle continues it (what it judged is already saved).
+                _queue.released_or_retired(root, rec["id"], reason=result.get("result", "yielded"), count=False)
+                out["yielded"] = out.get("yielded", 0) + 1
+            elif result:
+                _queue.complete(root, rec["id"], by=result.get("by", "drain"),
+                                result=result.get("result", "done"))
+                out["completed"] += 1
+            else:
+                from engram import llm as _llm_outage
+                _outage = _llm_outage.outage_since(root, _drain_started)
+                what = _queue.released_or_retired(
+                    root, rec["id"],
+                    reason=f"{rec.get('type')} drain " + (f"raised {failure}" if failure
+                                                          else "returned no result"),
+                    count=not _outage)
+                out[what] = out.get(what, 0) + 1
+
+        record_completion(WORK, int((time.perf_counter() - started) * 1000), **_work_backlog(cfg))
+    except Exception as exc:
+        record_completion(WORK, int((time.perf_counter() - started) * 1000), error=repr(exc))
+        from engram import logs as _logs
+        _logs.swallowed("lanes", "work cycle", exc, advisory=False)
+    return out
+
+
+def _prioritised(root: Path, records: list[dict]) -> list[dict]:
+    """Most-repeated failure first — rule: **priority, never a floor.**"""
+    from engram import context as _ctx
+    nodes = {c.id: c for c in _ctx.all_contexts(root)}
+
+    from engram import queue as _q
+    _COST = {_q.DISPUTE: 0, _q.COMMAND_CANDIDATE: 1, _q.FAILED_ASK: 2,
+             _q.SESSION_TO_FRAME: 3, _q.FRAME_CANDIDATE: 3, _q.FRAME_DISTIL: 3, _q.SESSION_CHECKPOINT: 3,
+             _q.DELETION: 4}
+
+    def weight(rec: dict) -> tuple:
+        node = nodes.get((rec.get("subject") or {}).get("id", ""))
+        repeats = len(node.interpretations) if node else 0
+        attempts = len(node.attempts) if node else 0
+        cost = _COST.get(rec.get("type"), 1)
+        return (cost, -repeats, attempts, rec.get("at", ""))   # cheapest, most repeated, least tried
+    return sorted(records, key=weight)
+
+
+#: The child's per-lane verb. `slow` reuses the existing `tick`; the other two get one entrypoint each,
+#: so the child is always a REAL product command a human can run by hand — never a private hook.
+_CYCLE_VERB = {FAST: ("lane-run", FAST), WORK: ("lane-run", WORK), SLOW: ("tick", "--daily")}
+
+
+def cycle_argv(lane: str, root) -> list[str]:
+    """The exact command a fresh cycle runs. Split out so a test can assert the SHAPE without spawning."""
+    import sys as _sys
+    return [_sys.executable, "-m", "engram.cli", "--store", str(root), *_CYCLE_VERB[lane]]
+
+
+CEILING_S = {FAST: 900.0, WORK: 10_800.0, SLOW: 10_800.0}
+
+#: no record is CLAIMED after this many seconds of a work cycle, so a cycle still ends soon after; the value it
+#: always had (`ceiling − CALL_RESERVE_S`). Its own constant: derived from a hang backstop it would grow to hours.
+WORK_CLAIM_DEADLINE_S = 540.0
+
+
+def ceiling_s(lane: str) -> float:
+    return CEILING_S[lane]
+
+CALL_RESERVE_S = 360.0
+
+
+_CHILD_LEVEL = __import__("re").compile(r"\s(WARNING|ERROR|CRITICAL)\s")
+
+
+def _forward_child_warnings(lane: str, err) -> None:
+    """Re-log a lane child's WARNING / ERROR / CRITICAL lines through the daemon's logger."""
+    if not err:
+        return
+    from engram import logs as _logs
+    log = _logs.get("daemon")
+    for line in (err.decode(errors="replace") if isinstance(err, bytes) else str(err)).splitlines():
+        m = _CHILD_LEVEL.search(line)
+        if m:
+            log.log(getattr(__import__("logging"), m.group(1)), "%s cycle: %s", lane, line.strip())
+
+
+def run_cycle_fresh(lane: str, root, stop=None) -> dict:
+    """Run ONE cycle of `lane` in a fresh process. Returns `{pid, rc, error}`, or `{pid, detached}`."""
+    import subprocess
+    argv = cycle_argv(lane, root)
+    record_start(lane)
+    err_path = _state_dir() / f"{lane}.stderr"
+    try:
+        _state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(err_path, "wb") as err_fh:
+            p = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=err_fh)
+    except OSError as exc:
+        return {"pid": 0, "rc": -1, "error": f"could not spawn a fresh {lane} cycle: {exc}"}
+    _record_pid(lane, p.pid)                           # so a cycle detached across a re-exec is still known
+    limit = time.monotonic() + ceiling_s(lane)
+    while True:
+        try:
+            p.wait(timeout=_CHILD_POLL_S)
+            break
+        except subprocess.TimeoutExpired:
+            if stop is not None and stop.is_set():
+                return {"pid": p.pid, "rc": None, "error": "", "detached": p.pid}
+            if time.monotonic() >= limit:
+                p.kill()
+                p.wait()
+                _forward_child_warnings(lane, _read_err(err_path))
+                what = _read_lane(lane).get("running_record")             # name what was interrupted
+                return {"pid": p.pid, "rc": -1,
+                        "error": f"{lane} cycle exceeded {ceiling_s(lane):.0f}s and was killed"
+                                 + (f" while draining {what}" if what else "")}
+    err = _read_err(err_path)
+    _forward_child_warnings(lane, err)                 # after EVERY cycle, not only a failed one
+    if p.returncode != 0:
+        tail = (err or b"").decode(errors="replace").strip().splitlines()[-3:]
+        from engram import exits as _exits
+        return {"pid": p.pid, "rc": p.returncode,
+                "error": f"{lane} cycle exited {_exits.describe(p.returncode)}"
+                         f"{': ' + ' / '.join(tail)[:300] if tail else ''}"}
+    return {"pid": p.pid, "rc": 0, "error": ""}
+
+
+#: How often a lane thread looks up from its running child — to notice a re-exec (`stop`) or a hang.
+_CHILD_POLL_S = 5.0
+
+
+def _read_err(path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"reading a cycle's stderr ({path.name})", exc, advisory=True)
+        return b""
+
+
+def _cycle_running(entry: dict) -> bool:
+    """Is the cycle this lane recorded still THAT process — `(pid, started)` through `procs`, the ONE
+    answer: a recycled pid is never the cycle, and a zombie (a detached child its re-exec'd parent never
+    waited on) is over.
+    """
+    pid = entry.get("running_pid")
+    if not pid:
+        return False
+    from engram import procs as _procs
+    started = entry.get("running_started")
+    return _procs.still_running(int(pid), int(started)) if started is not None else _procs.pid_exists(int(pid))
+
+
+def _collect(pid: int) -> None:
+    """Reap a finished child of THIS process (a cycle detached by the re-exec that this process became), so
+    it does not stay a zombie; a pid that is not our child is not ours to reap.
+    """
+    import os
+    try:
+        os.waitpid(int(pid), os.WNOHANG)
+    except ChildProcessError:
+        pass                                             # silent-ok: not our child — another process reaps it
+
+
+def reap_overdue(lane: str) -> bool:
+    """the hang backstop for a cycle no thread is waiting on (one detached across a re-exec). Past its
+    lane's `ceiling_s` it is killed and recorded; a recorded cycle whose process is gone without
+    recording is closed as an error. Returns whether it acted.
+    """
+    import os
+    import signal
+    entry = _read_lane(lane)
+    pid, since = entry.get("running_pid"), entry.get("running_since")
+    if not pid or not since:
+        return False
+    if not _cycle_running(entry):
+        _collect(pid)
+        record_completion(lane, 0, error=f"{lane} cycle (pid {pid}) ended without recording its completion")
+        return True
+    if time.time() - float(since) < ceiling_s(lane):
+        return False
+    try:
+        os.kill(int(pid), signal.SIGKILL)
+    except OSError as exc:
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"killing an overdue {lane} cycle (pid {pid})", exc, advisory=False)
+    record_completion(lane, 0, error=f"{lane} cycle exceeded {ceiling_s(lane):.0f}s and was killed")
+    return True
+
+def is_due(lane: str, cfg) -> bool:
+    """Is this lane DUE for a cycle? **Scheduling, never health** ( follow-on)."""
+    if _cycle_running(_read_lane(lane)):
+        return False                   # a cycle is running (perhaps detached across a re-exec) — never two
+    d = derive_state(lane, cfg)
+    age, period = d.get("age_s"), d.get("period_s") or 0.0
+    if age is None:
+        return True                    # never ran: the deadlock a health check would create
+    return period <= 0 or float(age) >= float(period)
