@@ -140,13 +140,21 @@ def probe_task(tmp: Path) -> None:
         return
     pyw = Path(sys.executable).with_name("pythonw.exe")
     marker = tmp / "task-ran.txt"
-    tr = f'"{pyw}" -c "open(r\'{marker}\',\'w\').write(\'ok\')"'
-    code, out = run(["schtasks", "/Create", "/SC", "MINUTE", "/MO", "5", "/TN", "engram-probe", "/TR", tr, "/F"])
+    script = tmp / "task.py"
+    script.write_text(f"open({str(marker)!r}, 'w').write('ok')\n", encoding="utf-8")
+    code, out = run(["schtasks", "/Create", "/SC", "MINUTE", "/MO", "5", "/TN", "engram-probe",
+                     "/TR", f'"{pyw}" "{script}"', "/F"])
     record("schtasks /Create as this user", code == 0, out)
     if code == 0:
         code, out = run(["schtasks", "/Run", "/TN", "engram-probe"])
-        time.sleep(10)
-        record("the task ran (windowless pythonw)", marker.exists(), out)
+        for _ in range(30):
+            if marker.exists():
+                break
+            time.sleep(1)
+        _, q = run(["schtasks", "/Query", "/TN", "engram-probe", "/V", "/FO", "LIST"])
+        keep = [ln for ln in q.splitlines() if ln.split(":")[0].strip() in
+                ("Status", "Last Result", "Logon Mode", "Run As User", "Last Run Time")]
+        record("the task ran (windowless pythonw)", marker.exists(), out + "\n" + "\n".join(keep))
         run(["schtasks", "/Delete", "/TN", "engram-probe", "/F"])
 
 
@@ -166,6 +174,11 @@ def probe_powershell() -> None:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):              # a cp1252 console cannot print engram's output
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--engram-from", default=PUBLIC)
     ap.add_argument("--report", default="windows_probe_report.json")
