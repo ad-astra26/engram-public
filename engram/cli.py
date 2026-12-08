@@ -4479,6 +4479,12 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout, sys.stderr = _HookOutput(sys.stdout, "stdout"), _HookOutput(sys.stderr, "stderr")
     try:
         return _run(argv)
+    except BrokenPipeError:
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):            # silent-ok: nothing left to write to; the exit below is the answer
+            pass
+        return 0
     except BaseException as exc:
         # ⚖️ RE-RAISED, always. This records; it does not change what the host sees, because whether a
         # crashing hook should exit 0 is a separate decision from whether it should be visible.

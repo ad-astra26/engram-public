@@ -80,5 +80,6 @@ jobs:
           export PATH="$HOME/.local/bin:$LOCALAPPDATA/Programs/engram/bin:$PATH"
           engram --version
           engram save gotcha --trap "a trap" --tell "how you notice it" --fix "what to do"
-          engram ask "how do I notice the trap" | grep -q "a-trap"
+          out="$(engram ask "how do I notice the trap")"; echo "$out"
+          grep -q "a-trap" <<< "$out"
           engram verify-chain
