@@ -7,6 +7,8 @@ import sys
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    from engram import portable
+    portable.utf8_stdio()                       # before anything prints: a legacy console must degrade, not crash
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["session-ending"]:
         from engram import endings

@@ -4468,6 +4468,8 @@ def main(argv: list[str] | None = None) -> int:
     path, including the early returns and the exception handlers, rather than on the ones somebody
     remembered. A guard you have to opt into is the guard that is missing when it matters.
     """
+    from engram import portable as _portable_io
+    _portable_io.utf8_stdio()       # a legacy (cp1252) console degrades a character, never crashes the command
     from engram.store import declare_product_run
     declare_product_run()           # this IS the product; the guard stands down
     _reach_the_user()               # before ANY command prints: a blocked ceremony is not silent

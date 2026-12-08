@@ -21,3 +21,15 @@ def fchmod(fd: int, mode: int) -> None:
 def getuid() -> int | None:
     """This process's user id on POSIX; `None` on Windows, which has no numeric uid."""
     return os.getuid() if hasattr(os, "getuid") else None
+
+
+def utf8_stdio() -> None:
+    """Make stdout/stderr UTF-8 with replacement where they are not already UTF-8."""
+    import sys
+    for stream in (sys.stdout, sys.stderr):
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        if enc != "utf8" and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):        # silent-ok: a stream that cannot be reconfigured keeps its encoding
+                pass

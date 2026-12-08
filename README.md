@@ -1,14 +1,36 @@
-# Engram
+<p align="center">
+  <img src="assets/banner.png" alt="Engram — a memory that compounds. A private, cross-project memory for AI coding agents." width="100%">
+</p>
 
-**A private, cross-project memory for AI coding agents.** Engram captures what you and your agent learn
-— traps, fixes, decisions and the reasons behind them — as small, linked Markdown pages, and brings the
-right one back at the moment it applies. Knowledge compounds instead of being rediscovered every session.
+<p align="center">
+  <a href="https://github.com/ad-astra26/engram-public/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fad-astra26%2Fengram-public%2Fmain%2Fpyproject.toml&query=%24.project.version&label=version&color=e0a441" alt="Version"></a>
+  <a href="https://github.com/ad-astra26/engram-public/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ad-astra26/engram-public/ci.yml?branch=main&label=CI" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-7eb8f4" alt="Platforms: Linux, macOS, Windows">
+  <img src="https://img.shields.io/badge/python-3.11.4%2B-7eb8f4" alt="Python 3.11.4+">
+  <img src="https://img.shields.io/badge/works%20with-Claude%20Code-e0a441" alt="Works with Claude Code">
+  <img src="https://img.shields.io/badge/model-not%20required-8fca7e" alt="No model required">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-8fca7e" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <b>A private, cross-project memory for AI coding agents.</b><br>
+  Engram captures what you and your agent learn — traps, fixes, decisions and the reasons behind them —<br>
+  and brings the right one back at the moment it applies.
+</p>
+
+<p align="center">
+  <a href="https://engram.is">Website</a> &bull;
+  <a href="docs/index.md">Docs</a> &bull;
+  <a href="docs/getting-started.md">Install</a> &bull;
+  <a href="CHANGELOG.md">Changelog</a> &bull;
+  <a href="docs/lineage.md">Where it comes from</a>
+</p>
+
+---
 
 - **Works in Claude Code** on Linux, macOS and Windows.
 - **Needs no AI model and no API key** for capture, recall and integrity. A model is an opt-in extra.
 - **No plaintext of your store ever leaves your machine.** The engine is open source (Apache-2.0); your pages are not.
-
-📖 Docs: **[engram.is](https://engram.is)** · the same pages are in [`docs/`](docs/index.md).
 
 ---
 

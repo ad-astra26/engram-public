@@ -446,8 +446,8 @@ def _row_pass_expensive(root: Path) -> "Fault | None":
             name="row-pass-expensive", count=int(median),
             detail=(f"the last {len(costs)} {where} index rebuilds cost a median {median:.0f} ms of "
                     f"CPU over {n_rows} rows, against a {budget:.0f} ms budget (ratified at 1.30 s "
-                    f"for 1,476 rows, measured on the write path). Exact incremental row recomputation — "
-                    f"exact superset row recomputation — was left OPEN *while a full row pass costs "
+                    f"for 1,476 rows, measured on the write path). Exact incremental row recomputation "
+                    f"was left OPEN *while a full row pass costs "
                     f"1.3 s*. That condition has now flipped: build it, or re-ratify the budget with "
                     f"the new measurement. ⚖️ Other pass kinds are judged separately or declared "
                     f"un-budgeted; this verdict is about {where} alone."))
