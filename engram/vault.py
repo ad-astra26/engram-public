@@ -9,6 +9,7 @@ import hmac
 import os
 import secrets
 import shutil
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -198,7 +199,8 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
             enc = osslcompat.Encryptor(key.read_bytes(), _sink)
             try:
                 with _chains_quiesced(store_root):
-                    with tarfile.open(fileobj=enc, mode="w|gz", compresslevel=6) as tar:
+                    _level = {"compresslevel": 6} if sys.version_info >= (3, 12) else {}
+                    with tarfile.open(fileobj=enc, mode="w|gz", **_level) as tar:
                         tar.add(store_root, arcname="store")
             finally:
                 enc.close()                 # PKCS#7 padding and the final block
