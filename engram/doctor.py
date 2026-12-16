@@ -15,7 +15,7 @@ OK, BAD, UNKNOWN = "✅", "❌", "⚠️"
 
 def _run(*cmd: str, timeout: float = 20.0) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except (OSError, subprocess.SubprocessError):
         return 127, ""

@@ -52,7 +52,7 @@ def _default_falsifier_runner(claim_id: str) -> bool:
     if proof is None:
         return False
     r = subprocess.run([sys.executable, "-m", "pytest", proof, "-x", "-q", "--no-header",
-                        "-p", "no:cacheprovider"], cwd=repo, capture_output=True, text=True)
+                        "-p", "no:cacheprovider"], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode == 0
 
 

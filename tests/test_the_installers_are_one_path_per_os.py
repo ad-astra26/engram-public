@@ -85,3 +85,14 @@ def test_uninstall_runs_engram_uninstall_and_keeps_the_store(path):
     text = path.read_text(encoding="utf-8")
     assert "uninstall" in _code(path) and "store" in text.lower()
     assert "--delete-all" not in _code(path), "deleting the store is the user's own explicit command, never the script's"
+
+
+@pytest.mark.parametrize("path", [SH, PS], ids=lambda p: p.name)
+def test_an_installer_never_hides_an_interactive_step(path):
+    """`engram init` asks a question when a person is there. It must run with its output live."""
+    code = _code(path)
+    assert "engram init" in code or "$engram init" in code
+    for ln in code.splitlines():
+        if "init" in ln and ("engram" in ln):
+            assert "$(" not in ln and "2>&1 |" not in ln and "| ForEach-Object" not in ln, \
+                f"{path.name} captures init's output, hiding its question: {ln.strip()}"

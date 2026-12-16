@@ -1391,7 +1391,7 @@ def _commit_reverted(sha: str) -> bool:
         return False
     try:
         out = subprocess.run(["git", "log", "--format=%H", f"--grep=This reverts commit {sha}"],
-                             capture_output=True, text=True, timeout=15)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         return bool(out.returncode == 0 and out.stdout.strip())
     except (OSError, subprocess.SubprocessError):
         return False
@@ -2276,7 +2276,7 @@ def cmd_work_auto(root: Path, sid: str | None, project: str | None, at: str | No
         chain.append("work-claim", p, work.encode_claim(sid, project, label), ts)
     if fp.source == "git":
         import subprocess as _sp
-        _h = _sp.run(["git", "-C", base, "rev-parse", "HEAD"], capture_output=True, text=True)
+        _h = _sp.run(["git", "-C", base, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if _h.returncode == 0:
             work.record_head(chain, sid, project, base, _h.stdout.strip(), ts)
     released = sorted(mine - touched) if fp.complete else []
@@ -2722,7 +2722,7 @@ def _detach(root: Path) -> "list[str]":
         for args, what in ((["mcp", "remove", "engram", "-s", "user"], "removed the MCP server from Claude Code"),
                            (["plugin", "uninstall", "engram@engram", "-s", "user"], "removed the Claude Code plugin"),
                            (["plugin", "marketplace", "remove", "engram"], "removed the engram plugin marketplace")):
-            r = subprocess.run([shutil.which("claude"), *args], capture_output=True, text=True)
+            r = subprocess.run([shutil.which("claude"), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode == 0:
                 done.append(what)
     return done

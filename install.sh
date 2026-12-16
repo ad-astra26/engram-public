@@ -94,7 +94,13 @@ _ver="$("$BIN_DIR/engram" --version 2>/dev/null)" || die "\`engram\` was install
 ok "engine: $_ver ($BIN_DIR/engram)"
 
 # ── 4 · the store ────────────────────────────────────────────────────────────────────────────────
-_init_out="$(engram init 2>&1)" || { printf '%s\n' "$_init_out" >&2; die "\`engram init\` failed (above). Fix that, then re-run the installer."; }
+# LIVE, never captured: `init` asks one question when a person is at the terminal, and a captured prompt is invisible —
+# the install looks hung. Piped into `sh`, stdin is this script, so the answer comes from the terminal when there is one.
+if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+  engram init </dev/tty || die "\`engram init\` failed (above). Fix that, then re-run the installer."
+else
+  engram init </dev/null || die "\`engram init\` failed (above). Fix that, then re-run the installer."
+fi
 ok "store: $(engram store-path)"
 
 if command -v claude >/dev/null 2>&1; then

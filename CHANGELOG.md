@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — fixes from the first real Windows install
+
+- **The installer no longer looks hung.** `engram init` asks one question when you are at the terminal (how to tell
+  your projects apart); the installer hid its output, so the question was invisible. It now runs live, on Windows,
+  macOS and Linux.
+- **`engram doctor` works on non-English Windows.** Output from other programs (such as `claude mcp list`) was read in
+  the system code page (cp1250 on a Czech Windows) and crashed on UTF-8; every such read now decodes UTF-8.
+- Update with `engram update`.
+
 ## 0.3.0 — Windows, and upgrades that keep your store safe
 
 - **Windows works end to end:** the background worker and the advisor (pages offered while you work) now run on

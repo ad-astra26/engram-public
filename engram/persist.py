@@ -132,12 +132,12 @@ def has_systemd_user() -> bool:
 def _read_crontab() -> str:
     if not shutil.which("crontab"):
         return ""          # no cron on this host (common beside systemd — reads it there): nothing to read
-    r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    r = subprocess.run(["crontab", "-l"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else ""
 
 
 def _write_crontab(text: str) -> None:
-    subprocess.run(["crontab", "-"], input=text, text=True, check=True)
+    subprocess.run(["crontab", "-"], input=text, text=True, encoding="utf-8", errors="replace", check=True)
 
 
 def _default_unit_dir() -> Path:
@@ -309,10 +309,10 @@ def _install_windows_task(root: Path, interp: str | None, *, run=None) -> Instal
         with os.fdopen(fd, "w", encoding="utf-16") as fh:            # the scheduler reads UTF-16
             fh.write(xml)
         r = run(["schtasks", "/Create", "/TN", windows_task_name(), "/XML", tmp, "/F"],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise RuntimeError(f"schtasks could not create the watchdog task: {(r.stdout or '') + (r.stderr or '')}".strip())
-        run(["schtasks", "/Run", "/TN", windows_task_name()], capture_output=True, text=True)   # start it now
+        run(["schtasks", "/Run", "/TN", windows_task_name()], capture_output=True, text=True, encoding="utf-8", errors="replace")   # start it now
     finally:
         os.unlink(tmp)
     return InstallResult(method="Windows Scheduled Task (every 5 min)", target=windows_task_name(), notes=[])
@@ -334,16 +334,16 @@ def uninstall(root: Path, *, run=None, read_crontab=None, write_crontab=None, un
     done: list[str] = []
     if os.name == "nt":
         if windows_task_installed(run):
-            run(["schtasks", "/Delete", "/TN", windows_task_name(), "/F"], capture_output=True, text=True)
+            run(["schtasks", "/Delete", "/TN", windows_task_name(), "/F"], capture_output=True, text=True, encoding="utf-8", errors="replace")
             done.append(f"removed the Scheduled Task {windows_task_name()}")
         return done
     unit = (unit_dir or _default_unit_dir()) / "engram.service"
     if unit.exists():
         if shutil.which("systemctl"):
-            run(["systemctl", "--user", "disable", "--now", "engram.service"], capture_output=True, text=True)
+            run(["systemctl", "--user", "disable", "--now", "engram.service"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         unit.unlink()
         if shutil.which("systemctl"):
-            run(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True)
+            run(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         done.append(f"stopped and removed the systemd user unit {unit}")
     text = (read_crontab or _read_crontab)()
     if any(WATCHDOG_MARKER in ln for ln in text.splitlines()):

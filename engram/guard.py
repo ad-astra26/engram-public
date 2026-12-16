@@ -25,7 +25,7 @@ def _dirty(cwd: Path, paths: list[str]) -> list[str]:
     """Which of `paths` hold uncommitted changes. when it cannot tell — the fail-open answer."""
     try:
         out = subprocess.run(["git", "-C", str(cwd), "status", "--porcelain", "--", *paths],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.SubprocessError):
         return []                       # git missing or hung ⇒ cannot tell ⇒ allow
     if out.returncode != 0:

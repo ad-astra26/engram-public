@@ -92,7 +92,7 @@ def footprint(base: str, hook: dict | None = None) -> Footprint:
 
     root = _P(base)
     r = subprocess.run(["git", "-C", base, "status", "--porcelain"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode == 0:
         from engram.cli import _git_touched_paths
         return Footprint(frozenset(_git_touched_paths(r.stdout)), "git", True)
@@ -214,7 +214,7 @@ def moved_under(work_chain: Chain, sid: str, open_sessions: dict[str, str],
         if not was or was == theirs:
             continue
         r = subprocess.run(["git", "-C", repo, "diff", "--name-only", f"{was}..{theirs}"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             continue                    # silent-ok: a repo we cannot read is not a finding
         touched = {p.strip() for p in r.stdout.splitlines() if p.strip()}
@@ -372,7 +372,7 @@ def _committed_subsystems(base: str, since_iso: str) -> set[str]:
     """Paths touched by commits in `base` since `since_iso` — the COMMIT BOUNDARY, not git's presence."""
     import subprocess
     r = subprocess.run(["git", "-C", base, "log", "--since", since_iso, "--name-only",
-                        "--pretty=format:"], capture_output=True, text=True)
+                        "--pretty=format:"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         return set()                      # not a repo, or git absent — the ladder falls through
     return {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
@@ -399,7 +399,7 @@ def seal_commit(root, sid: str, project: str, base: str, command: str) -> "WorkD
     from engram.store import Store
     if not sid or not ran_commit(command):
         return None
-    r = subprocess.run(["git", "-C", base, "log", "-1", "--format=%H%x1f%ct%x1f%s"], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", base, "log", "-1", "--format=%H%x1f%ct%x1f%s"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     parts = r.stdout.strip().split("\x1f") if r.returncode == 0 else []
     if len(parts) != 3 or not parts[1].isdigit():
         return None                       # not a repo, no commit yet, or git absent — nothing landed here

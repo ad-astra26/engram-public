@@ -43,7 +43,7 @@ def _systemctl(manager: str, args: list[str]) -> str:
     if manager == "user":
         cmd.append("--user")
         env.update(_user_bus_env(env))
-    r = subprocess.run(cmd + args, capture_output=True, text=True, timeout=10, env=env)
+    r = subprocess.run(cmd + args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, env=env)
     if r.returncode != 0 and not r.stdout.strip():
         raise ManagerUnreadable(f"{manager} manager: {(r.stderr or '').strip()[:160] or f'exit {r.returncode}'}")
     return r.stdout

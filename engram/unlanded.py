@@ -15,7 +15,7 @@ _MAX_BRANCHES = 3
 
 def _git(root: Path, *args: str) -> str:
     try:
-        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                              timeout=_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return ""

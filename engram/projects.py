@@ -69,7 +69,7 @@ def _git(cwd: Path, *args: str) -> str:
     """One `git` call, or `""`. Never raises: this runs inside hooks."""
     try:
         out = subprocess.run(("git", *args), cwd=str(cwd), capture_output=True,
-                             text=True, timeout=GIT_TIMEOUT_S)
+                             text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S)
         return out.stdout.strip() if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""            # silent-ok: git absent or not a repo is a NORMAL state, not a failure

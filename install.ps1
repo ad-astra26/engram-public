@@ -124,8 +124,9 @@ function Install-Engram {
   OK "engine: $ver ($engram)"
 
   # 3. the store, its self-test, and the background worker ------------------------------------------
-  $initOut = & $engram init 2>&1 | ForEach-Object { "$_" }
-  if ($LASTEXITCODE -ne 0) { $initOut | ForEach-Object { Write-Host "   $_" }; Die "'engram init' failed (above)." }
+  # LIVE, never captured: `init` asks one question when a person is at the console (how to tell projects apart), and a
+  & $engram init
+  if ($LASTEXITCODE -ne 0) { Die "'engram init' failed (above)." }
   OK "store: $(& $engram store-path)"
 
   # 4. Claude Code: the MCP server (user scope, the bare name `engram`) and the plugin ---------------

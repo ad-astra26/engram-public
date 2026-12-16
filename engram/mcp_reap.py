@@ -21,7 +21,7 @@ def _default_processes() -> list[ProcessRow]:
     take the caller down is worse than one that reports nothing.
     """
     try:
-        out = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True, text=True,
+        out = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True, text=True, encoding="utf-8", errors="replace",
                              timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return []

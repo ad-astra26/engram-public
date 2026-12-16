@@ -65,7 +65,7 @@ def _ps_start(pid: int) -> int | None:
     import subprocess
     import time
     try:
-        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                              env={**os.environ, "LC_ALL": "C"}).stdout.strip()
         return int(time.mktime(time.strptime(" ".join(out.split()), "%a %b %d %H:%M:%S %Y"))) if out else None
     except (OSError, ValueError, subprocess.SubprocessError):

@@ -479,7 +479,7 @@ def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
     env["PYTHONPATH"] = os.pathsep.join([pkg_parent, env["PYTHONPATH"]]) if env.get("PYTHONPATH") else pkg_parent
     cmd = [sys.executable, "-m", "engram.cli", "--store", str(root), *argv]
     try:
-        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=_child_budget_s(), env=env)
     except subprocess.TimeoutExpired:
         return (f"TIMED OUT after {_CALL_TIMEOUT_S}s: `engram {' '.join(argv)}`. ⚠️ The work MAY HAVE "
@@ -540,7 +540,7 @@ def _delegate_call(root: Path, name: str, args: dict) -> tuple[str, bool]:
                           "params": {"name": name, "arguments": args}})
     try:
         proc = subprocess.run([sys.executable, "-m", "engram.cli", "--store", str(root), "mcp"],
-                              input=request + "\n", capture_output=True, text=True,
+                              input=request + "\n", capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=_child_budget_s(), env=env)
     except subprocess.TimeoutExpired:
         return f"FAILED (timeout after {_child_budget_s():.0f}s): {name}", True
