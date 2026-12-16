@@ -52,3 +52,22 @@ def popen_detached(cmd, **kw):
         return subprocess.Popen(cmd, creationflags=_DETACHED_PROCESS | _NEW_GROUP | _BREAKAWAY, **kw)
     except PermissionError:                     # the job forbids breakaway: still detached from the console
         return subprocess.Popen(cmd, creationflags=_DETACHED_PROCESS | _NEW_GROUP, **kw)
+
+
+def replace(src, dst) -> None:
+    """Rename `src` over `dst`, atomically — the ONE rename-over in engram."""
+    if os.name != "nt":
+        os.replace(src, dst)
+        return
+    import time
+    delay, waited = 0.01, 0.0
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if waited >= 2.0:
+                raise
+            time.sleep(delay)
+            waited += delay
+            delay = min(delay * 2, 0.25)

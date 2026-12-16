@@ -5,6 +5,8 @@ never rotates; `summary` reads them from there.
 """
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -41,7 +43,7 @@ def _rotate_if_needed(store) -> None:
     from engram.store import partial_path
     tmp = partial_path(path)                          # per-writer staging, never a shared name
     tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    _portable_rename.replace(tmp, path)
 
 
 LOCK_WAIT_S = 0.25

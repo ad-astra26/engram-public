@@ -1,6 +1,8 @@
 """Discussion digest — extract a session transcript into a `discussion` page."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 from engram import naming
 from engram.naming import slug
 
@@ -680,7 +682,7 @@ def repair_capture(root, session_id: str, *, apply: bool = False) -> dict:
     turns = _span_turns(spans)
     result = {"verdict": "repaired", "reappended": late, "before": before, "after": len(turns)}
     if apply:
-        os.replace(_rewrite(page, turns=turns, stamp=("capture_check", f"repaired {date.today().isoformat()}")), page)
+        _portable_rename.replace(_rewrite(page, turns=turns, stamp=("capture_check", f"repaired {date.today().isoformat()}")), page)
     return result
 
 
@@ -852,7 +854,7 @@ def rebuild_capture(root, session_id: str, *, apply: bool = False, also_from: "P
         if after["copies"] or after["page_only"] or after["source_only"]:
             return {"verdict": "refused", "added": 0, "removed": 0, "after": after}
         if apply:
-            os.replace(staged, page)            # proven faithful, THEN swapped — atomic, same directory
+            _portable_rename.replace(staged, page)            # proven faithful, THEN swapped — atomic, same directory
     finally:
         Path(staged).unlink(missing_ok=True)
     return {"verdict": "rebuilt", "added": added, "removed": removed}
@@ -883,7 +885,7 @@ def dedupe_capture(root, session_id: str, *, apply: bool = False) -> dict:
     result = {"verdict": "deduplicated" if drop else "clean", "copies": len(drop),
               "page_only": cmp["page_only"], "source_only": cmp["source_only"]}
     if apply and drop:
-        os.replace(_rewrite(page, drop=drop, stamp=("capture_dedupe",
+        _portable_rename.replace(_rewrite(page, drop=drop, stamp=("capture_dedupe",
                                                     f"deduplicated {date.today().isoformat()} ({len(drop)} copies)")), page)
     elif apply and not _frames_field(front, "capture_dedupe"):
         _frames.stamp_metadata(page, "capture_dedupe", f"clean {date.today().isoformat()}")

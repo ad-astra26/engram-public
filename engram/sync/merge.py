@@ -1,6 +1,8 @@
 """The reconciliation LADDER — a sync may never silently discard an edit."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import hashlib
 import shutil
 import subprocess
@@ -32,7 +34,7 @@ def base_set(store_root: Path, rel: str, content: bytes) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".{p.name}.tmp")
     tmp.write_bytes(content)
-    tmp.replace(p)
+    _portable_rename.replace(tmp, p)
 
 
 # ── frontmatter ──────────────────────────────────────────────────────────────────────────────────

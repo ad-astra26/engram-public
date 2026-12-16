@@ -1,6 +1,8 @@
 """Encrypted backups — an off-box-safe snapshot of the store."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 from engram import portable as _portable
 import contextlib
 import hashlib
@@ -178,6 +180,13 @@ def _chains_quiesced(store_root: Path):
         yield
 
 
+def _no_lock_files(info: "tarfile.TarInfo") -> "tarfile.TarInfo | None":
+    """Leave lock files out of a snapshot. On Linux and macOS `flock` is advisory, which is why only
+    Windows showed it.
+    """
+    return None if info.name.endswith(".lock") else info
+
+
 def backup(store_root: Path, out_path: Path | None = None, key: Path | None = None) -> Path:
     """Encrypt the store into a DATED snapshot for this store, then point `latest` at it."""
     store_root, key = Path(store_root), key or key_path()
@@ -201,13 +210,13 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
                 with _chains_quiesced(store_root):
                     _level = {"compresslevel": 6} if sys.version_info >= (3, 12) else {}
                     with tarfile.open(fileobj=enc, mode="w|gz", **_level) as tar:
-                        tar.add(store_root, arcname="store")
+                        tar.add(store_root, arcname="store", filter=_no_lock_files)
             finally:
                 enc.close()                 # PKCS#7 padding and the final block
             sf.flush()
             sf.seek(0)
             sf.write(_MAGIC + mac.digest())   # Encrypt-then-MAC: the MAC covers the ciphertext
-        os.replace(staged, out_path)          # atomic: it is a snapshot only once complete
+        _portable_rename.replace(staged, out_path)          # atomic: it is a snapshot only once complete
     finally:
         staged.unlink(missing_ok=True)
 
@@ -239,7 +248,7 @@ def _point_latest_at(snapshot: Path, latest: Path) -> None:
             tmp.unlink(missing_ok=True)
             with open(snapshot, "rb") as src, os.fdopen(_open_private(tmp), "wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)   # streamed: never the whole snapshot in memory
-        os.replace(tmp, latest)
+        _portable_rename.replace(tmp, latest)
     finally:
         tmp.unlink(missing_ok=True)
 

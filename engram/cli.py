@@ -122,8 +122,11 @@ def _ask_project_strategy() -> str:
     print("  1) repo      — one project per git repository (fixes worktrees)   [default]")
     print("  2) folder    — one project per directory (choose this if you are not using git)")
     print("  3) declared  — you list which repos/paths form each project, in config.toml")
+    # The prompt on its OWN line, flushed before the wait: through a pipe (the installer shows init via Out-Host) an
+    # unfinished line is held back, and the answer appeared above its own prompt.
+    print("choice [1] — press Enter for 1:", flush=True)
     try:
-        answer = input("choice [1]: ").strip()
+        answer = input().strip()
     except (EOFError, KeyboardInterrupt):
         return _projects.REPO
     return {"2": _projects.FOLDER, "3": _projects.DECLARED}.get(answer, _projects.REPO)

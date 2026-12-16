@@ -1,6 +1,8 @@
 """THE THREE LANES — one process, three cadences, per-lane liveness. ·."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 from engram import portable as _portable
 import json
 import time
@@ -167,7 +169,7 @@ def _write_lane(lane: str, entry: dict) -> None:
     tmp = d / f".{lane}.{os.getpid()}.tmp"
     with paths.open_private_write(tmp) as fh:
         fh.write(json.dumps(entry, indent=1))
-    os.replace(tmp, _lane_path(lane))     # atomic within the filesystem
+    _portable_rename.replace(tmp, _lane_path(lane))     # atomic within the filesystem
 
 
 def period_for(lane: str, cfg) -> float:

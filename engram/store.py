@@ -1,6 +1,8 @@
 """The page store — the substrate and its DERIVED index."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import math
 import os
 from uuid import uuid4
@@ -47,7 +49,7 @@ def atomic_write_stream(path: Path, chunks, *, private: bool = False) -> None:
         with (_paths.open_private_write(tmp, binary=True) if private else tmp.open("wb")) as fh:
             for chunk in chunks:
                 fh.write(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
-        os.replace(tmp, path)
+        _portable_rename.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

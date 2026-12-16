@@ -6,6 +6,10 @@ function Install-Engram {
   # INSIDE A FUNCTION, everything a program prints is the function's RETURN VALUE unless it is sent to the host: init's
   # whose output a person must see is piped to Out-Host; Python is unbuffered so its lines appear as they happen.
   $env:PYTHONUNBUFFERED = '1'
+  # engram prints UTF-8; through Out-Host PowerShell decodes it with the console's code page (OEM 852 on a Czech
+  # Windows), which garbled every dash and mark. UTF-8 for the length of the install; the user's setting comes back.
+  $script:EngramPrevEncoding = [Console]::OutputEncoding
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
   function Say  ($m) { Write-Host "-> $m" }
   function OK   ($m) { Write-Host "   ok  $m" -ForegroundColor Green }
   function Warn ($m) { Write-Host "   !   $m" -ForegroundColor Yellow }
@@ -161,6 +165,6 @@ function Install-Engram {
 }
 
 $ok = $false
-try { $ok = Install-Engram } catch { Write-Host "   x   $($_.Exception.Message -replace '^ENGRAM-INSTALL: ', '')" -ForegroundColor Red }
+try { $ok = Install-Engram } catch { Write-Host "   x   $($_.Exception.Message -replace '^ENGRAM-INSTALL: ', '')" -ForegroundColor Red } finally { if ($script:EngramPrevEncoding) { [Console]::OutputEncoding = $script:EngramPrevEncoding } }
 # Only a run from a FILE sets an exit code (CI). Piped into `iex`, `exit` would close the user's window.
 if ($PSCommandPath) { if ($ok) { exit 0 } else { exit 1 } }

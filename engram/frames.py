@@ -1,6 +1,8 @@
 """SESSION FRAMES — a transcript becomes a GRAPH of closed subarcs."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 from engram import ids as _ids
 
 import re as _re
@@ -924,6 +926,6 @@ def retire_over_bound(root, *, apply: bool = False) -> list[str]:
         if apply:
             dst = Path(root) / RETIRED_DIR / p.name
             dst.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(p, dst)
+            _portable_rename.replace(p, dst)
     return out
 

@@ -1,6 +1,8 @@
 """Renaming a page — append the change, never rewrite the past."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import itertools
 import os
 import pathlib
@@ -186,7 +188,7 @@ def _write_lines(path: Path, chunks, only_if=None) -> bool:
         atomic_write_stream(probe, _encoded(), private=True)
         if not only_if():
             return False
-        os.replace(probe, path)                   # same directory: atomic, and the scratch dir is removed after
+        _portable_rename.replace(probe, path)                   # same directory: atomic, and the scratch dir is removed after
     return True
 
 

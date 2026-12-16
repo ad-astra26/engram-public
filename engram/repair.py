@@ -1,6 +1,8 @@
 """`engram repair` — quarantine what a failed write left, seal the fact, never delete a byte."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import hashlib
 import os
 from dataclasses import dataclass
@@ -96,7 +98,7 @@ def apply(store: Store, actions: list[Action]) -> int:
             Chain._CACHE.pop(a.path, None); Chain._TORN.pop(a.path, None)
             store.chain_for(a.chain).append(TORN_TAIL_KIND, str(a.path.relative_to(store.root)), digest)
         else:
-            os.replace(a.path, sidecar)
+            _portable_rename.replace(a.path, sidecar)
             log = store.chain_for("log")
             log._device_dir().mkdir(parents=True, exist_ok=True)
             log.append(PAGE_KIND, a.path.stem, digest)

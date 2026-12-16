@@ -1,6 +1,8 @@
 """The local hash-linked event log — the first continuity chain."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import contextlib
 import contextvars
 import hashlib
@@ -287,7 +289,7 @@ class Chain:
                 f"Refusing to merge or discard either: the log is append-only, so a wrong guess here "
                 f"cannot be undone. Inspect both and move one aside by hand.")
         mine.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(self.path, mine)
+        _portable_rename.replace(self.path, mine)
         return mine
 
     @staticmethod

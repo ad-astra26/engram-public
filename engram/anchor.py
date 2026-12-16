@@ -1,6 +1,8 @@
 """the daily genesis block + Bitcoin anchor."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import hashlib
 
 from engram.chain import GENESIS, Chain
@@ -236,7 +238,7 @@ def upgrade_pending(store: Store) -> dict:
             tmp = partial_path(path)          # per-writer staging, never a shared name
             tmp.write_bytes(ctx.getbytes())
             import os
-            os.replace(tmp, path)
+            _portable_rename.replace(tmp, path)
             report["upgraded"] += 1
     return report
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.3 — Windows: the background worker and backups
+
+- **Daily backups work on Windows.** The backup holds the store's locks while it reads, and Windows locks are
+  mandatory, so reading the lock files themselves failed ("Permission denied"). Lock files hold no data and are no
+  longer archived.
+- **The background worker no longer trips over a file another program is reading.** Windows refuses to replace a file
+  that is open elsewhere, even for a moment; engram now retries briefly instead of failing.
+- **The installer's text is readable on non-English Windows**, and `init`'s question no longer prints after your
+  answer.
+
 ## 0.3.2 — Windows: re-installing and updating
 
 - **`engram init` no longer crashes on a second run on Windows** ("bad escape \U"). A path written into engram's

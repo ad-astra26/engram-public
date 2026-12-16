@@ -1,6 +1,8 @@
 """The private Engram directory, and the safe ways to open a file inside it."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 from engram import portable as _portable
 import os
 import sys
@@ -56,7 +58,7 @@ def write_private_atomic(path: "Path", text: str) -> None:
     try:
         with open_private_write(tmp) as fh:
             fh.write(text)
-        os.replace(tmp, path)
+        _portable_rename.replace(tmp, path)
     except BaseException:
         # a failed write leaves NOTHING: not a truncated target (untouched until the
         # rename) and not a `.partial` the next sweep has to explain.

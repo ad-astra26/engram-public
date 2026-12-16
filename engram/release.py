@@ -1,6 +1,8 @@
 """The box runs a RELEASE, never the working tree."""
 from __future__ import annotations
 
+from engram import portable as _portable_rename
+
 import io
 import os
 import subprocess
@@ -65,7 +67,7 @@ def point_current(home: Path | None, name: str) -> Path:
     tmp = d / f"current.tmp-{os.getpid()}"
     tmp.unlink(missing_ok=True)
     os.symlink(name, tmp)                        # relative: the releases directory can move as a whole
-    os.replace(tmp, d / "current")
+    _portable_rename.replace(tmp, d / "current")
     return d / "current"
 
 
@@ -89,7 +91,7 @@ def make(repo: Path, commit: str = "main", home: Path | None = None) -> Path:
         archive = _git(repo, "archive", "--format=tar", sha, "engram", binary=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(tmp, filter="data")
-        os.replace(tmp, dest)
+        _portable_rename.replace(tmp, dest)
     source = dest / SOURCE                       # where it came from, so `doctor` can compare it with main
     if not source.exists():
         import json
@@ -171,7 +173,7 @@ def install_shim(path: Path, python: str, home: Path | None = None) -> Path:
     tmp.write_text(SHIM.format(python=python, current=str(releases_dir(home_dir) / "current"),
                                log=str(home_dir / "hooks.log")), encoding="utf-8")
     tmp.chmod(0o755)
-    os.replace(tmp, path)                        # also replaces a symlink IN PLACE — the old editable link
+    _portable_rename.replace(tmp, path)                        # also replaces a symlink IN PLACE — the old editable link
     return path
 
 
@@ -204,7 +206,7 @@ def install_post_commit(repo: Path, python: str, home: Path | None = None) -> Pa
     tmp.write_text(POST_COMMIT.format(mark=POST_COMMIT_MARK, python=python, log=str(home_dir / "hooks.log")),
                    encoding="utf-8")
     tmp.chmod(0o755)
-    os.replace(tmp, path)
+    _portable_rename.replace(tmp, path)
     return path
 
 
