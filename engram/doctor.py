@@ -544,7 +544,14 @@ def store_format(root: Path) -> tuple[str, str]:
                      f"defect: reinstall with the installer, and report it")
     if fmt is None:
         return UNKNOWN, "no store yet"
+    sealed_fmt, sealed_mig = storefmt.sealed(root)
+    if sealed_fmt is not None and sealed_fmt != fmt:
+        return BAD, (f"FORMAT says {fmt} but the sealed record says {sealed_fmt} — the file was changed outside engram; "
+                     f"restore it, or the store from its pre-upgrade backup")
     last = storefmt.last_migration(root)
+    if last and "from" in last and sealed_mig != f"format-{last.get('from')}-to-{last.get('to')}":
+        return BAD, (f"the migrations log says {last.get('from')} -> {last.get('to')} but the sealed record says "
+                     f"{sealed_mig} — the log was changed outside engram")
     tail = (f"; last migrated {last.get('at', '?')} ({last.get('from')} -> {last.get('to')}), backup {last.get('backup')}"
             if last and "from" in last else "; never migrated")
     if fmt == storefmt.STORE_FORMAT:

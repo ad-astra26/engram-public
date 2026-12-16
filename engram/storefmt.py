@@ -183,3 +183,22 @@ def last_migration(root: Path) -> dict | None:
         return json.loads(lines[-1]) if lines else None
     except ValueError:
         return {"error": f"{log} has an unreadable last line"}
+
+
+def sealed(root: Path) -> tuple[int | None, str | None]:
+    """`(the format last SEALED, the last migration SEALED)` from the `store` chain — what the plain files
+    are checked against: a FORMAT file or a migrations log that disagrees with its seal was changed
+    outside engram.
+    """
+    import re
+    from engram import store as _store
+    from engram.chain import Chain
+    fmt, migrated = None, None
+    # No `exists` test: a chain is stored per DEVICE beside its legacy path, so `chain_path` itself never exists —
+    # `Chain` reads whatever is there and answers for a chain with no events.
+    for e in Chain(_store.Store(root).chain_path("store")).events():
+        if e.kind == "store-format" and (m := re.fullmatch(r"format-(\d+)", e.page)):
+            fmt = int(m.group(1))
+        elif e.kind == "store-migrated":
+            migrated = e.page
+    return fmt, migrated

@@ -139,3 +139,26 @@ def test_a_new_store_verifies_at_once_and_a_deleted_chain_still_does_not(store, 
     assert cli.main(["--store", str(store), "verify-chain"]) == 0, capsys.readouterr().out
     shutil.rmtree(Store(store).chains_dir)
     assert cli.main(["--store", str(store), "verify-chain"]) == 1, "a store whose chains were deleted verified clean"
+
+
+def test_doctor_catches_a_format_file_changed_outside_engram(store):
+    """The sealed `store-format` record is READ: a FORMAT file edited by hand disagrees with its seal, and
+    doctor says so.
+    """
+    from engram import doctor
+    assert doctor.store_format(store)[0] == doctor.OK
+    (store / storefmt.FORMAT_FILE).write_text("7\n", encoding="utf-8")       # not through engram: unsealed
+    mark, text = doctor.store_format(store)
+    assert mark == doctor.BAD and "changed outside engram" in text, text
+
+
+def test_doctor_catches_a_migrations_log_changed_outside_engram(store, monkeypatch):
+    from engram import doctor
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
+    monkeypatch.setattr(storefmt, "FINGERPRINTS", {1: "x", 2: storefmt.fingerprint()})
+    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "x"})
+    assert cli.main(["--store", str(store), "migrate"]) == 0
+    log = store / storefmt.MIGRATIONS_LOG
+    log.write_text(log.read_text().replace('"to": 2', '"to": 5'), encoding="utf-8")
+    mark, text = doctor.store_format(store)
+    assert mark == doctor.BAD and "migrations log" in text, text
