@@ -574,7 +574,7 @@ def stamped_head(head: str, key: str, value: str) -> str | None:
     """
     line = f"{key}: {' '.join(str(value).split())}"
     pat = re.compile(rf"^{re.escape(key)}:.*$", re.M)
-    new_head = pat.sub(line, head, count=1) if pat.search(head) else head + "\n" + line
+    new_head = pat.sub(lambda _m: line, head, count=1) if pat.search(head) else head + "\n" + line
     return None if new_head == head else new_head
 
 

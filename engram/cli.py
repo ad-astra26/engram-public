@@ -135,7 +135,7 @@ def _upsert_flat_key(text: str, key: str, value: str) -> str:
     pat = re.compile(rf"(?m)^\s*{re.escape(key)}\s*=.*$")
     if pat.search(text.split("\n[", 1)[0] if "\n[" in text else text):
         head, sep, tail = text.partition("\n[")
-        return pat.sub(f"{key} = {value}", head, count=1) + sep + tail
+        return pat.sub(lambda _m: f"{key} = {value}", head, count=1) + sep + tail
     m = re.search(r"(?m)^\[", text)
     line = f"{key} = {value}\n"
     if not m:

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 — Windows: re-installing and updating
+
+- **`engram init` no longer crashes on a second run on Windows** ("bad escape \U"). A path written into engram's
+  config was read as a pattern; text is now always inserted literally.
+- **The machine config is valid TOML on Windows.** A store path like `C:\Users\...` was written unescaped, so the file
+  could not be read and engram fell back to the default store location without saying so.
+- **The Windows installer shows everything you need to see:** `init`'s question and `engram doctor`'s report were
+  collected silently instead of displayed.
+
 ## 0.3.1 — fixes from the first real Windows install
 
 - **The installer no longer looks hung.** `engram init` asks one question when you are at the terminal (how to tell

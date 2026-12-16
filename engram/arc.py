@@ -258,7 +258,7 @@ def _merge_links(path: Path, names: list[str]) -> "Path | None":
     if merged == have:
         return None                                    # already current — do not rewrite the file
     line = "links: [" + ", ".join(merged) + "]"
-    head = (re.sub(r"^links:\s*\[.*?\]\s*$", line, head, count=1, flags=re.M)
+    head = (re.sub(r"^links:\s*\[.*?\]\s*$", lambda _m: line, head, count=1, flags=re.M)
             if existing else head.rstrip("\n") + "\n" + line)
     from engram.store import atomic_write
     atomic_write(path, head + sep + body)

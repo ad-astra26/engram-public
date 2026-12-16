@@ -140,7 +140,7 @@ def set_machine_value(key: str, value: object) -> Path:
         "# engram machine config — WHERE the store is, and how THIS BOX is wired. See docs/CONFIG.md.\n"
     line = f"{key} = {_toml_scalar(value)}"
     if re.search(rf"(?m)^\s*{re.escape(key)}\s*=", text):
-        text = re.sub(rf"(?m)^\s*{re.escape(key)}\s*=.*$", line, text)
+        text = re.sub(rf"(?m)^\s*{re.escape(key)}\s*=.*$", lambda _m: line, text)
     else:
         text = text.rstrip("\n") + "\n" + line + "\n"
     with open_private_write(path) as f:
@@ -165,7 +165,7 @@ def set_machine_secret(table: str, key: str, value: str) -> Path:
         end = start + (nxt.start() if nxt else len(text) - start)
         body = text[start:end]
         if re.search(rf"(?m)^[^\S\n]*{re.escape(key)}[^\S\n]*=", body):
-            body = re.sub(rf"(?m)^[^\S\n]*{re.escape(key)}[^\S\n]*=.*$", line, body)
+            body = re.sub(rf"(?m)^[^\S\n]*{re.escape(key)}[^\S\n]*=.*$", lambda _m: line, body)
         else:
             body = body.rstrip("\n") + "\n" + line + "\n"
         text = text[:start] + body + text[end:]
@@ -206,9 +206,9 @@ def set_configured_store(root: Path, path: Path | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.parent.chmod(0o700)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    line = f'store = "{root}"'
+    line = f"store = {_toml_scalar(str(root))}"     # TOML-escaped: `"C:\Users"` is an escape sequence in TOML
     if re.search(r"(?m)^\s*store\s*=", text):
-        text = re.sub(r"(?m)^\s*store\s*=.*$", line, text)
+        text = re.sub(r"(?m)^\s*store\s*=.*$", lambda _m: line, text)
     else:
         text = (text.rstrip("\n") + "\n" if text.strip() else
                 "# engram machine config — WHERE the store is. See docs/CONFIG.md.\n") + line + "\n"

@@ -779,7 +779,7 @@ def _rewrite(page: Path, *, turns=None, drop=frozenset(), stamp: tuple[str, str]
         new = [(u, 1, i, 0, 0, said, 0) for i, (u, said) in enumerate(sorted(turns, key=lambda x: x[0]))]
         order = sorted(kept + new, key=lambda x: (x[0] or _utc("1970-01-01T00:00:00Z"), x[1], x[2]))
         total = len(order)
-        head = re.sub(r"\*\*\d+\*\* recorded events", f"**{total}** recorded events", head, count=1)
+        head = re.sub(r"\*\*\d+\*\* recorded events", lambda _m: f"**{total}** recorded events", head, count=1)
     else:                                       # the copy removal subtracts what it removed from the page's own count
         order = kept
         head = re.sub(r"\*\*(\d+)\*\* recorded events",
