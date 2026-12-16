@@ -3,6 +3,9 @@ $ErrorActionPreference = 'Continue'
 $EngramPublicRepo = 'git+https://github.com/ad-astra26/engram-public.git'
 
 function Install-Engram {
+  # INSIDE A FUNCTION, everything a program prints is the function's RETURN VALUE unless it is sent to the host: init's
+  # whose output a person must see is piped to Out-Host; Python is unbuffered so its lines appear as they happen.
+  $env:PYTHONUNBUFFERED = '1'
   function Say  ($m) { Write-Host "-> $m" }
   function OK   ($m) { Write-Host "   ok  $m" -ForegroundColor Green }
   function Warn ($m) { Write-Host "   !   $m" -ForegroundColor Yellow }
@@ -71,7 +74,7 @@ function Install-Engram {
   if ($LASTEXITCODE -ne 0) { Die "could not create a venv at $Venv" }
   $vpy = Join-Path $Venv 'Scripts\python.exe'
   & $vpy -m pip install --quiet --disable-pip-version-check --upgrade pip 2>$null | Out-Null
-  & $vpy -m pip install --quiet --disable-pip-version-check $Spec
+  & $vpy -m pip install --quiet --disable-pip-version-check $Spec | Out-Host
   if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die "pip could not install the engine (output above)." }
   $exe = Join-Path $Venv 'Scripts\engram.exe'
   if (-not (Test-Path $exe)) { Die 'the package installed but produced no engram.exe.' }
@@ -81,7 +84,7 @@ function Install-Engram {
   if ($store -and (Test-Path $store)) {
     & $exe migrate --help *> $null
     if ($LASTEXITCODE -eq 0) {
-      & $exe migrate --pre-upgrade
+      & $exe migrate --pre-upgrade | Out-Host
       if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die 'the store could not be backed up or migrated (above) - nothing was changed; your engram is as it was.' }
     } else {
       # An engram from before the store format existed has no `migrate`: install it only over a format-1 store.
@@ -125,7 +128,7 @@ function Install-Engram {
 
   # 3. the store, its self-test, and the background worker ------------------------------------------
   # LIVE, never captured: `init` asks one question when a person is at the console (how to tell projects apart), and a
-  & $engram init
+  & $engram init | Out-Host
   if ($LASTEXITCODE -ne 0) { Die "'engram init' failed (above)." }
   OK "store: $(& $engram store-path)"
 
@@ -149,7 +152,7 @@ function Install-Engram {
   }
 
   Write-Host ''
-  & $engram doctor
+  & $engram doctor | Out-Host
   $global:LASTEXITCODE = 0   # doctor's red rows are not an install failure (no Claude Code yet, say); failures throw above
   Write-Host ''
   Write-Host 'Installed. Now fully quit and reopen Claude Code: its tools and hooks load when it starts.'

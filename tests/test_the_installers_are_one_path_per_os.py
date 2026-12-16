@@ -96,3 +96,14 @@ def test_an_installer_never_hides_an_interactive_step(path):
         if "init" in ln and ("engram" in ln):
             assert "$(" not in ln and "2>&1 |" not in ln and "| ForEach-Object" not in ln, \
                 f"{path.name} captures init's output, hiding its question: {ln.strip()}"
+
+
+def test_the_windows_installer_sends_every_program_a_person_must_see_to_the_host():
+    """A call is either shown (`| Out-Host`) or explicitly discarded (`*> $null`, `| Out-Null`) — never
+    silently captured.
+    """
+    import re
+    for ln in _code(PS).splitlines():
+        if re.match(r"\s*& \$(engram|exe|vpy)\b", ln):
+            assert re.search(r"\| Out-Host\b|\*> \$null|\| Out-Null\b", ln), \
+                f"install.ps1 neither shows nor discards this program's output: {ln.strip()}"
