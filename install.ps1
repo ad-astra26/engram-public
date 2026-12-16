@@ -8,7 +8,17 @@ function Install-Engram {
   function Warn ($m) { Write-Host "   !   $m" -ForegroundColor Yellow }
   function Die  ($m) { throw "ENGRAM-INSTALL: $m" }
 
-  $Repo   = if ($env:ENGRAM_REPO_URL) { $env:ENGRAM_REPO_URL } else { $EngramPublicRepo }
+  # Which RELEASE: a tagged release, never the default branch. ENGRAM_VERSION=vX.Y.Z pins one (and is how you roll
+  # back); otherwise the latest. If it cannot be resolved, stop. ENGRAM_REPO_URL is for CI and development only.
+  if ($env:ENGRAM_REPO_URL) { $Repo = $env:ENGRAM_REPO_URL } else {
+    $Version = $env:ENGRAM_VERSION
+    if (-not $Version) {
+      try { $Version = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/ad-astra26/engram-public/releases/latest').tag_name } catch { $Version = $null }
+    }
+    if (-not $Version) { Die 'could not find the latest engram release (no network, or GitHub unreachable). Retry, or pin one: $env:ENGRAM_VERSION = "v0.2.0"' }
+    $Repo = "$EngramPublicRepo@$Version"
+    OK "release: $Version"
+  }
   $Root   = if ($env:ENGRAM_INSTALL_DIR) { $env:ENGRAM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\engram' }
   $BinDir = Join-Path $Root 'bin'
 
@@ -65,6 +75,21 @@ function Install-Engram {
   if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die "pip could not install the engine (output above)." }
   $exe = Join-Path $Venv 'Scripts\engram.exe'
   if (-not (Test-Path $exe)) { Die 'the package installed but produced no engram.exe.' }
+  # The upgrade cannot half-happen: on a machine with a store, the NEW engine takes a verified backup and migrates the
+  # store BEFORE it becomes current. Any failure: the new venv is deleted; the old engine and the store are untouched.
+  $store = (& $exe store-path 2>$null | Select-Object -First 1)
+  if ($store -and (Test-Path $store)) {
+    & $exe migrate --help *> $null
+    if ($LASTEXITCODE -eq 0) {
+      & $exe migrate --pre-upgrade
+      if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die 'the store could not be backed up or migrated (above) - nothing was changed; your engram is as it was.' }
+    } else {
+      # An engram from before the store format existed has no `migrate`: install it only over a format-1 store.
+      $fmtFile = Join-Path $store 'FORMAT'
+      $fmt = if (Test-Path $fmtFile) { (Get-Content $fmtFile -Raw).Trim() } else { '1' }
+      if ($fmt -ne '1') { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die "this engram is older than your store's format ($fmt) - it would misread it. Nothing was changed." }
+    }
+  }
   New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
   $engram = Join-Path $BinDir 'engram.exe'
   # A running engram.exe cannot be overwritten but CAN be renamed: move it aside, then place the new one.
@@ -124,6 +149,7 @@ function Install-Engram {
 
   Write-Host ''
   & $engram doctor
+  $global:LASTEXITCODE = 0   # doctor's red rows are not an install failure (no Claude Code yet, say); failures throw above
   Write-Host ''
   Write-Host 'Installed. Now fully quit and reopen Claude Code: its tools and hooks load when it starts.'
   Write-Host 'Check health any time with: engram doctor    Remove it with: irm https://engram.is/uninstall.ps1 | iex'

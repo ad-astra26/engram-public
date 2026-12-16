@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="${ENGRAM_REPO_URL:-git+https://github.com/ad-astra26/engram-public.git}"
+PUBLIC="https://github.com/ad-astra26/engram-public"
 BOLD=''; DIM=''; RED=''; GRN=''; OFF=''
 if [ -t 1 ]; then BOLD=$(printf '\033[1m'); DIM=$(printf '\033[2m'); RED=$(printf '\033[31m'); GRN=$(printf '\033[32m'); OFF=$(printf '\033[0m'); fi
 say()  { printf '%s→%s %s\n' "$BOLD" "$OFF" "$1"; }
@@ -28,6 +28,18 @@ ok "python: $(command -v "$PY") ($("$PY" -V 2>&1))"
 
 say "Installing the engram engine…"
 
+if [ -n "${ENGRAM_REPO_URL:-}" ]; then
+  REPO="$ENGRAM_REPO_URL"
+else
+  VERSION="${ENGRAM_VERSION:-}"
+  if [ -z "$VERSION" ]; then
+    VERSION="$(curl -fsSL https://api.github.com/repos/ad-astra26/engram-public/releases/latest 2>/dev/null \
+               | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+  fi
+  [ -n "$VERSION" ] || die "could not find the latest engram release (no network, or GitHub unreachable). Retry, or pin one: ENGRAM_VERSION=v0.2.0"
+  REPO="git+$PUBLIC.git@$VERSION"
+  ok "release: $VERSION"
+fi
 case "$REPO" in
   *://*) SPEC="engram-ai-memory[sync,secrets] @ $REPO" ;;
   *)     SPEC="$REPO[sync,secrets]" ;;
@@ -46,6 +58,19 @@ if ! err="$("$VENV/bin/python" -m pip install --quiet --disable-pip-version-chec
   die "install into the venv failed (pip output above). Retry with: $VENV/bin/python -m pip install '$SPEC'"
 fi
 [ -x "$VENV/bin/engram" ] || die "the package installed but produced no \`engram\` console script."
+# ── the upgrade cannot half-happen ── on a machine with a store, the NEW engine takes a verified
+# backup and migrates the store BEFORE it becomes current. Any failure: the new venv is deleted and the old engine
+# and the store stay exactly as they were.
+_store="$("$VENV/bin/engram" store-path 2>/dev/null || true)"
+if [ -n "$_store" ] && [ -d "$_store" ]; then
+  if "$VENV/bin/engram" migrate --help >/dev/null 2>&1; then
+    "$VENV/bin/engram" migrate --pre-upgrade || { rm -rf "$VENV"; die "the store could not be backed up or migrated (above) — nothing was changed; your engram is as it was."; }
+  else
+    # An engram from before has no `migrate` and no format check: install it only over a format-1 store.
+    _fmt="$(cat "$_store/FORMAT" 2>/dev/null || echo 1)"
+    [ "$_fmt" = "1" ] || { rm -rf "$VENV"; die "this engram is older than your store's format ($_fmt) — it would misread it. Nothing was changed. Restore the pre-upgrade backup first to go back."; }
+  fi
+fi
 ln -sfn "$VENV/bin/engram" "$BIN_DIR/engram"
 for old in "$ROOT"/venv "$ROOT"/venv-*; do [ -d "$old" ] && [ "$old" != "$VENV" ] && rm -rf "$old"; done
 PATH="$BIN_DIR:$PATH"; export PATH

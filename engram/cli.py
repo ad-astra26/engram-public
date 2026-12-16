@@ -149,8 +149,14 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
     install must FAIL LOUDLY, not look fine. Prints the remaining setup (hooks, persistence).
     """
     import re
+    from engram import storefmt as _storefmt
     store = Store(root)
+    existed = store.pages_dir.exists()
     store.pages_dir.mkdir(parents=True, exist_ok=True)
+    if not (Path(root) / _storefmt.FORMAT_FILE).exists():
+        # a NEW store is this engram's format; one that predates the FORMAT file is format 1 by definition —
+        # never stamped current, which would skip the migrations it owes.
+        _storefmt.write(root, 1 if existed else _storefmt.STORE_FORMAT)
     cfg = root / "config.toml"
     text = cfg.read_text(encoding="utf-8") if cfg.exists() else (
         "# engram config — see docs/CONFIG.md. Only known keys apply; an unknown key warns.\n"
@@ -2742,37 +2748,119 @@ def _stop_engram_processes(root: Path) -> "list[str]":
     return done
 
 
-#: Where `engram update --check` reads the newest published version — only when asked; nothing checks in the background.
-LATEST_VERSION_URL = "https://raw.githubusercontent.com/ad-astra26/engram-public/main/pyproject.toml"
+def cmd_migrate(root: Path, *, pre_upgrade: bool = False) -> int:
+    """`engram migrate`. With `--pre-upgrade` — the installer's call, made with the NEW engine before it
+    becomes current — the store's worker and advisor are stopped first, so nothing writes while the
+    backup is taken and the steps run.
+    """
+    from engram import storefmt
+    if pre_upgrade:
+        for line in _stop_engram_processes(root):
+            print(f"  ✓ {line}")
+    return storefmt.migrate(root, pre_upgrade=pre_upgrade)
 
 
-def cmd_update(root: Path, *, check: bool = False) -> int:
-    """`engram update` — re-run the ONE published installer for this OS, so updating and installing are the
-    same tested path. `--check` only compares versions.
+#: The public repository's API and raw files. `engram update` reads them only when run — nothing checks in the background.
+RELEASES_API = "https://api.github.com/repos/ad-astra26/engram-public/releases/latest"
+RAW = "https://raw.githubusercontent.com/ad-astra26/engram-public/{tag}/{path}"
+
+
+def _semver(v: str) -> tuple[int, ...]:
+    import re
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", v.strip())
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+
+def _fetch(url: str) -> str:
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return r.read().decode("utf-8")
+
+
+def _changes_between(changelog: str, here: str, target: str) -> list[str]:
+    """The CHANGELOG sections newer than `here`, up to and including `target`, newest first."""
+    import re
+    out, keep = [], False
+    for line in changelog.splitlines():
+        m = re.match(r"^## +v?(\d+\.\d+\.\d+)", line)
+        if m:
+            v = _semver(m.group(1))
+            keep = _semver(here) < v <= _semver(target)
+        if keep:
+            out.append(line)
+    return out
+
+
+def _release_format(tag: str) -> int:
+    """The store format a release declares. A release from before has no `engram/storefmt.py` (404): format
+    1.
     """
     import re
-    import urllib.request
-    from engram import doctor as _doctor
+    import urllib.error
+    try:
+        src = _fetch(RAW.format(tag=tag, path="engram/storefmt.py"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return 1
+        raise
+    m = re.search(r"^STORE_FORMAT\s*=\s*(\d+)", src, re.M)
+    return int(m.group(1)) if m else 1
+
+
+def cmd_update(root: Path, *, check: bool = False, to: str | None = None, yes: bool = False) -> int:
+    """`engram update` — re-run the ONE installer for this OS, pinned to a release."""
+    import json as _json
+    import re
+    import subprocess
+    from engram import storefmt
     here = _installed_version()
     try:
-        with urllib.request.urlopen(LATEST_VERSION_URL, timeout=15) as r:
-            latest = re.search(r'^version\s*=\s*"([^"]+)"', r.read().decode("utf-8"), re.M).group(1)
-    except Exception as exc:                              # noqa: BLE001 — said, never silent
-        print(f"engram update: could not read the newest version ({exc}).")
-        latest = None
-    print(f"engram update: installed {here} · newest published {latest or 'unknown'}")
+        target = to or _json.loads(_fetch(RELEASES_API))["tag_name"]
+    except Exception as exc:                              # silent-ok: said, and the exit code reports it
+        print(f"engram update: could not find the latest release ({exc}). Retry, or pin one: engram update --to v0.2.0")
+        return 1
+    print(f"engram update: installed {here} · {'target' if to else 'latest release'} {target}")
     if check:
+        if _semver(target) > _semver(here):
+            print(f"  a newer release is available — `engram update` installs it")
+        else:
+            print("  up to date")
         return 0
+    if _semver(target) == _semver(here) and not to:
+        print("  up to date — nothing to do")
+        return 0
+    try:
+        notes = _changes_between(_fetch(RAW.format(tag=target, path="CHANGELOG.md")), here, target)
+        their_format = _release_format(target)
+    except Exception as exc:                              # silent-ok: said, and the exit code reports it
+        print(f"engram update: could not read {target}'s changelog ({exc}); nothing was changed.")
+        return 1
+    print("\n".join(notes) if notes else f"  (no changelog entries between {here} and {target})")
+    if their_format > storefmt.STORE_FORMAT:
+        print(f"\n  ⚠ {target} MIGRATES YOUR STORE (format {storefmt.STORE_FORMAT} → {their_format}). A verified backup is "
+              f"taken first, and the upgrade is undone if anything fails.")
+    elif their_format < storefmt.STORE_FORMAT:
+        print(f"\n  ⚠ {target} is OLDER than your store's format and would refuse it. To go back, restore the "
+              f"pre-upgrade backup after installing it.")
+    if not yes:
+        if not sys.stdin.isatty():
+            print("engram update: not run — confirm with --yes when there is no terminal to ask in.")
+            return 2
+        if input(f"\nUpdate to {target}? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("engram update: nothing was changed.")
+            return 0
     for line in _stop_engram_processes(root):
         print(f"  ✓ {line}")
-    import subprocess
+    env = {**os.environ, "ENGRAM_VERSION": target}
     if os.name == "nt":
         subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                          "irm https://engram.is/install.ps1 | iex; Read-Host 'Done - press Enter to close'"],
+                          f"$env:ENGRAM_VERSION = '{target}'; irm https://engram.is/install.ps1 | iex; "
+                          f"Read-Host 'Done - press Enter to close'"], env=env,
                          creationflags=0x00000010)        # CREATE_NEW_CONSOLE: the user watches it in its own window
         print("engram update: the installer is running in a new window — follow it there, then restart Claude Code.")
         return 0
-    return subprocess.run(["sh", "-c", _doctor.INSTALL_COMMAND]).returncode
+    from engram import doctor as _doctor
+    return subprocess.run(["sh", "-c", _doctor.INSTALL_COMMAND], env=env).returncode
 
 
 def cmd_uninstall(root: Path, *, delete_all: bool = False, confirm: str = "",
@@ -4886,9 +4974,15 @@ def build_parser() -> argparse.ArgumentParser:
                          help="machine-readable, for scripts and dashboards")
     # the CLI door out. `--delete-all` is the destructive flag and `--confirm`
     # is the deliberation; neither alone does anything.
+    p_mg = sub.add_parser("migrate", help="bring the store to this engram's format — a verified backup first, then "
+                                          "each registered step, sealed")
+    p_mg.add_argument("--pre-upgrade", action="store_true",
+                      help="what the installer runs: always take the verified backup, stop the worker first, then migrate")
     p_up = sub.add_parser("update", help="update engram: re-run the installer for this system (--check only compares "
                                          "versions)")
     p_up.add_argument("--check", action="store_true", help="only say whether a newer version is published")
+    p_up.add_argument("--to", default=None, help="install this release (vX.Y.Z) — also how to roll back")
+    p_up.add_argument("--yes", action="store_true", help="do not ask (for scripts); the changes are still shown")
     p_un = sub.add_parser("uninstall", help="detach engram from this machine (background task, Claude Code "
                                             "registration and plugin); your store is kept")
     p_un.add_argument("--delete-all", action="store_true",
@@ -5105,6 +5199,14 @@ def _run(argv: list[str] | None = None) -> int:
     refused = _refuse_an_absent_store(getattr(args, "cmd", None), args.store)   # 2: before ANY command runs
     if refused is not None:
         return refused
+    from engram import storefmt as _storefmt
+    why = _storefmt.refusal(args.store, getattr(args, "cmd", None))   # the store's FORMAT, before ANY command
+    if why:
+        if args.cmd in HOOK_SUBCOMMANDS:          # a hook says it in hooks.log and never blocks the session
+            _log_hook_failure(args.cmd, RuntimeError(why))
+            return 0
+        print(why, file=sys.stderr)
+        return 3
 
     try:
         if args.cmd == "init":
@@ -5269,8 +5371,10 @@ def _run(argv: list[str] | None = None) -> int:
             return cmd_oracle(args.store, args.kind, args.limit)
         if args.cmd == "stats":
             return cmd_stats(args.store, args.as_json)
+        if args.cmd == "migrate":
+            return cmd_migrate(args.store, pre_upgrade=args.pre_upgrade)
         if args.cmd == "update":
-            return cmd_update(args.store, check=args.check)
+            return cmd_update(args.store, check=args.check, to=args.to, yes=args.yes)
         if args.cmd == "uninstall":
             return cmd_uninstall(args.store, delete_all=args.delete_all, confirm=args.confirm)
         if args.cmd == "sync-push":

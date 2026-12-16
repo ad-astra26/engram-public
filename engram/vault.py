@@ -9,10 +9,8 @@ import hmac
 import os
 import secrets
 import shutil
-import subprocess
 import tarfile
 import tempfile
-import threading
 from pathlib import Path
 
 _MAGIC = b"ENGRMAC1"
@@ -181,8 +179,6 @@ def _chains_quiesced(store_root: Path):
 
 def backup(store_root: Path, out_path: Path | None = None, key: Path | None = None) -> Path:
     """Encrypt the store into a DATED snapshot for this store, then point `latest` at it."""
-    from engram.preflight import require_binary
-    require_binary("openssl")   # actionable message, not a raw FileNotFoundError, if absent
     store_root, key = Path(store_root), key or key_path()
     out_path = Path(out_path) if out_path else default_out(store_root)
     _private_dir(out_path.parent)         # the perimeter is owner-only before anything lands
@@ -192,34 +188,20 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
     header_len = len(_MAGIC) + mac.digest_size
     try:
         with os.fdopen(_open_private(staged), "wb") as sf:
-            sf.write(b"\0" * header_len)   # reserved; the real header needs the whole ciphertext first
-            proc = subprocess.Popen(
-                ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-salt", "-pass", f"file:{key}"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            sf.write(b"\0" * header_len)
+            from engram import osslcompat
 
-            # A reader thread is not optional: openssl blocks once its stdout pipe fills, and we would
-            # then block writing its stdin — a deadlock on any store bigger than a pipe buffer (64 KB),
-            # i.e. every real one. Draining concurrently is what makes streaming work at all.
-            def _drain() -> None:
-                for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
-                    mac.update(chunk)
-                    sf.write(chunk)
+            def _sink(chunk: bytes) -> None:
+                mac.update(chunk)
+                sf.write(chunk)
 
-            reader = threading.Thread(target=_drain, name="engram-backup-ct")
-            reader.start()
+            enc = osslcompat.Encryptor(key.read_bytes(), _sink)
             try:
                 with _chains_quiesced(store_root):
-                    with tarfile.open(fileobj=proc.stdin, mode="w|gz", compresslevel=6) as tar:
+                    with tarfile.open(fileobj=enc, mode="w|gz", compresslevel=6) as tar:
                         tar.add(store_root, arcname="store")
             finally:
-                proc.stdin.close()          # EOF ⇒ openssl finalises and exits
-                reader.join()
-                stderr = proc.stderr.read()
-                proc.stdout.close()
-                proc.stderr.close()
-                rc = proc.wait()
-            if rc != 0:
-                raise subprocess.CalledProcessError(rc, "openssl enc", stderr=stderr)
+                enc.close()                 # PKCS#7 padding and the final block
             sf.flush()
             sf.seek(0)
             sf.write(_MAGIC + mac.digest())   # Encrypt-then-MAC: the MAC covers the ciphertext
@@ -279,8 +261,6 @@ def verify(enc_path: Path, key: Path | None = None) -> dict:
 
 def restore(enc_path: Path, dest: Path, key: Path | None = None) -> Path:
     """Decrypt an encrypted snapshot and extract it under `dest`."""
-    from engram.preflight import require_binary
-    require_binary("openssl")   # actionable message, not a raw FileNotFoundError, if absent
     enc_path, dest, key = Path(enc_path), Path(dest), key or key_path()
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -295,34 +275,8 @@ def restore(enc_path: Path, dest: Path, key: Path | None = None) -> Path:
         raise ValueError(f"{enc_path}: integrity check FAILED — the backup is corrupt or tampered "
                          f"(or the key is wrong); refusing to restore")
 
-    # decrypt STRAIGHT INTO the extractor. The previous version wrote the decrypted tar — a
-    # full plaintext copy of the store — to the shared temp dir with `delete=False`. Streaming means
-    # the only plaintext that touches disk is the extraction the caller asked for, under `dest`.
-    proc = subprocess.Popen(
-        ["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-pass", f"file:{key}"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-    # Symmetric to `backup`: feed on a thread, extract on this one, or a ciphertext larger than a pipe
-    # buffer deadlocks. The ciphertext is already wholly in memory — it was needed to check the MAC.
-    def _feed() -> None:
-        try:
-            proc.stdin.write(ciphertext)
-        except BrokenPipeError:            # openssl died; `rc` below is the real report
-            pass
-        finally:
-            proc.stdin.close()
-
-    writer = threading.Thread(target=_feed, name="engram-restore-ct")
-    writer.start()
-    try:
-        with tarfile.open(fileobj=proc.stdout, mode="r|*") as tar:
-            tar.extractall(dest, filter="data")
-    finally:
-        writer.join()
-        stderr = proc.stderr.read()
-        proc.stdout.close()
-        proc.stderr.close()
-        rc = proc.wait()
-    if rc != 0:
-        raise subprocess.CalledProcessError(rc, "openssl enc -d", stderr=stderr)
+    from engram import osslcompat
+    plain = osslcompat.DecryptReader(key.read_bytes(), ciphertext)
+    with tarfile.open(fileobj=plain, mode="r|*") as tar:
+        tar.extractall(dest, filter="data")
     return dest

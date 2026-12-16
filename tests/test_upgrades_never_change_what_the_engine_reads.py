@@ -1,0 +1,141 @@
+"""An upgrade replaces the engine and never silently changes what the engine reads."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from engram import cli, storefmt
+
+pytest.importorskip("cryptography", reason="the `secrets` extra is not installed")
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENGRAM_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ENGRAM_PERSIST", "off")
+    root = tmp_path / "store"
+    assert cli.main(["--store", str(root), "init"]) == 0
+    assert cli.main(["--store", str(root), "save", "gotcha", "--trap", "a kept trap", "--tell", "t", "--fix", "f"]) == 0
+    return root
+
+
+def _pages(root):
+    return {p.name: p.read_bytes() for p in (root / "pages").rglob("*.md")}
+
+
+def test_the_format_is_pinned_to_the_page_types():
+    """change a page type's shape without a new format and its migration — this fails."""
+    assert storefmt.fingerprint() == storefmt.FINGERPRINTS[storefmt.STORE_FORMAT], (
+        "the page types changed shape without a format bump: bump STORE_FORMAT, register the migration, pin the new "
+        "fingerprint")
+    assert set(storefmt.FINGERPRINTS) == set(range(1, storefmt.STORE_FORMAT + 1))
+    assert set(storefmt.MIGRATIONS) == set(range(1, storefmt.STORE_FORMAT)), "a format has no migration into it"
+
+
+def test_init_stamps_a_new_store_current_and_an_old_one_format_1(tmp_path, monkeypatch, store):
+    assert storefmt.read(store) == storefmt.STORE_FORMAT
+    (store / storefmt.FORMAT_FILE).unlink()                          # a store from before
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
+    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "nothing to change"})
+    assert cli.main(["--store", str(store), "init"]) == 0
+    assert (store / storefmt.FORMAT_FILE).read_text().strip() == "1", "an existing store was stamped current"
+
+
+def test_a_newer_store_is_refused_and_a_hook_never_blocks(store, capsys):
+    storefmt.write(store, storefmt.STORE_FORMAT + 1)
+    capsys.readouterr()
+    assert cli.main(["--store", str(store), "ask", "kept trap"]) == 3
+    assert "newer engram" in capsys.readouterr().err
+    assert cli.main(["--store", str(store), "session-start"]) == 0, "a hook blocked the session on a format refusal"
+    assert cli.main(["--store", str(store), "doctor"]) in (0, 1), "doctor must always run"
+
+
+def test_an_older_store_is_refused_until_migrated_then_migrated_with_a_backup_sealed_and_logged(store, monkeypatch,
+                                                                                                capsys):
+    before = _pages(store)
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
+    monkeypatch.setattr(storefmt, "FINGERPRINTS", {1: "x", 2: storefmt.fingerprint()})
+    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "nothing to change in pages"})
+    capsys.readouterr()
+    assert cli.main(["--store", str(store), "ask", "kept trap"]) == 3
+    assert "engram migrate" in capsys.readouterr().err
+
+    assert cli.main(["--store", str(store), "migrate"]) == 0
+    assert storefmt.read(store) == 2
+    assert _pages(store) == before, "a migration that declares no page change changed pages"
+    last = storefmt.last_migration(store)
+    assert last["from"] == 1 and last["to"] == 2 and last["backup"]
+    from pathlib import Path
+    assert Path(last["backup"]).exists() and Path(last["backup"]).parent.name == storefmt.PRE_UPGRADE_DIR
+    from engram.chain import Chain
+    from engram.store import Store
+    sealed = [e for e in Chain(Store(store).chain_path("store")).events() if e.kind == "store-migrated"]
+    assert len(sealed) == 1 and sealed[0].page == "format-1-to-2"
+
+    assert cli.main(["--store", str(store), "migrate"]) == 0          # idempotent: current, nothing re-run
+    assert len([e for e in Chain(Store(store).chain_path("store")).events() if e.kind == "store-migrated"]) == 1
+    assert cli.main(["--store", str(store), "ask", "kept trap"]) == 0
+
+
+def test_a_failed_backup_changes_nothing(store, monkeypatch):
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
+    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "x"})
+
+    def _no_backup(root):
+        raise RuntimeError("the disk is full")
+    monkeypatch.setattr(storefmt, "pre_upgrade_backup", _no_backup)
+    assert cli.main(["--store", str(store), "migrate"]) == 1
+    assert storefmt.read(store) == 1 and storefmt.last_migration(store) is None
+
+
+def test_a_failed_step_leaves_the_store_at_the_last_completed_format(store, monkeypatch):
+    def _boom(root):
+        raise RuntimeError("step broke")
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", 3)
+    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "first step", 2: _boom})
+    assert cli.main(["--store", str(store), "migrate"]) == 1
+    assert storefmt.read(store) == 2, "the completed step was lost, or the failed one was recorded"
+
+
+def test_pre_upgrade_backups_are_kept_to_the_last_three(store):
+    for _ in range(5):
+        storefmt.pre_upgrade_backup(store)
+        import time
+        time.sleep(1.05)                                              # names carry the second
+    from engram import vault
+    kept = list((vault.backup_dir(store) / storefmt.PRE_UPGRADE_DIR).glob("*.tar.enc"))
+    assert len(kept) == storefmt.KEEP_PRE_UPGRADE, kept
+    assert not list(vault.backup_dir(store).glob(f"{storefmt.PRE_UPGRADE_PREFIX}*")), \
+        "a pre-upgrade backup landed in the regular rotation"
+
+
+def test_doctor_says_the_format_and_the_last_migration(store, monkeypatch, capsys):
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
+    monkeypatch.setattr(storefmt, "FINGERPRINTS", {1: "x", 2: storefmt.fingerprint()})
+    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "x"})
+    from engram import doctor
+    mark, text = doctor.store_format(store)
+    assert mark == doctor.BAD and "engram migrate" in text
+    assert cli.main(["--store", str(store), "migrate"]) == 0
+    mark, text = doctor.store_format(store)
+    assert mark == doctor.OK and "last migrated" in text and "backup" in text
+
+
+def test_doctor_names_a_build_whose_page_types_do_not_match_its_format(store, monkeypatch):
+    """at run time: an engram whose types changed without a format bump is a build defect."""
+    from engram import doctor
+    monkeypatch.setattr(storefmt, "FINGERPRINTS", {storefmt.STORE_FORMAT: "0000000000000000"})
+    mark, text = doctor.store_format(store)
+    assert mark == doctor.BAD and "build defect" in text, text
+
+
+def test_a_new_store_verifies_at_once_and_a_deleted_chain_still_does_not(store, capsys):
+    """A store is sealed from its first second (its FORMAT is sealed), so `verify-chain` passes on a fresh
+    store instead of reporting zero chains as a fault — and deleting the chains is still caught.
+    """
+    import shutil
+    from engram.store import Store
+    assert cli.main(["--store", str(store), "verify-chain"]) == 0, capsys.readouterr().out
+    shutil.rmtree(Store(store).chains_dir)
+    assert cli.main(["--store", str(store), "verify-chain"]) == 1, "a store whose chains were deleted verified clean"

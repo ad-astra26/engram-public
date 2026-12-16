@@ -51,7 +51,25 @@ def started_at(pid: int) -> int | None:
     if os.name == "nt":
         info = _win_process(pid)
         return None if info is None else info[1]
-    return _field(pid, 22)
+    ticks = _field(pid, 22)
+    return ticks if ticks is not None or os.path.isdir("/proc") else _ps_start(pid)
+
+
+def _ps_start(pid: int) -> int | None:
+    """No `/proc` and not Windows (macOS, the BSDs): the start time from `ps -o lstart=`, in seconds since
+    the epoch. Coarser than clock ticks and still the property that matters — a recycled pid has a
+    different start.
+    """
+    if pid <= 0:
+        return None
+    import subprocess
+    import time
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
+                             env={**os.environ, "LC_ALL": "C"}).stdout.strip()
+        return int(time.mktime(time.strptime(" ".join(out.split()), "%a %b %d %H:%M:%S %Y"))) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None                       # silent-ok: no such process, or no `ps` — the caller reads None as unknown
 
 
 def _win_process(pid: int) -> "tuple[bool, int | None] | None":

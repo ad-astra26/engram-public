@@ -1,7 +1,10 @@
 """`engram uninstall` undoes what `engram init` set up to keep the worker alive — and keeps the store."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+import pytest
 
 from engram import persist
 
@@ -23,6 +26,7 @@ def test_the_windows_task_runs_on_battery_windowless_and_one_at_a_time(tmp_path)
     assert "<RunLevel>LeastPrivilege</RunLevel>" in xml, "never elevated"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the systemd/cron branch; on Windows uninstall removes the Scheduled Task")
 def test_uninstall_removes_the_unit_and_the_cron_line_and_nothing_else(tmp_path):
     units = tmp_path / "units"
     units.mkdir()
@@ -39,6 +43,7 @@ def test_uninstall_removes_the_unit_and_the_cron_line_and_nothing_else(tmp_path)
     assert all(c[0] in ("systemctl",) for c in calls), f"only the injected runner may be called: {calls}"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the systemd/cron branch; on Windows uninstall removes the Scheduled Task")
 def test_uninstall_on_a_machine_with_nothing_installed_says_nothing(tmp_path):
     done = persist.uninstall(tmp_path / "store", run=lambda *a, **k: None, read_crontab=lambda: "",
                              write_crontab=lambda t: None, unit_dir=tmp_path / "none")

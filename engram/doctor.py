@@ -532,6 +532,29 @@ def told(root: Path) -> tuple[str, str]:
     return UNKNOWN, said     # ⚠️, never ❌ — see the docstring
 
 
+def store_format(root: Path) -> tuple[str, str]:
+    """the store's format against this engram's, and the last migration with its backup."""
+    from engram import storefmt
+    try:
+        fmt = storefmt.read(root)
+    except ValueError as exc:
+        return BAD, f"{exc} — restore the store from a backup (`engram restore`)"
+    if storefmt.fingerprint() != storefmt.FINGERPRINTS.get(storefmt.STORE_FORMAT):
+        return BAD, (f"this engram's page types do not match the format it declares ({storefmt.STORE_FORMAT}) — a build "
+                     f"defect: reinstall with the installer, and report it")
+    if fmt is None:
+        return UNKNOWN, "no store yet"
+    last = storefmt.last_migration(root)
+    tail = (f"; last migrated {last.get('at', '?')} ({last.get('from')} -> {last.get('to')}), backup {last.get('backup')}"
+            if last and "from" in last else "; never migrated")
+    if fmt == storefmt.STORE_FORMAT:
+        return OK, f"store format {fmt}, current{tail}"
+    if fmt < storefmt.STORE_FORMAT:
+        return BAD, (f"store format {fmt}, this engram uses {storefmt.STORE_FORMAT} — run `engram migrate` (it takes a "
+                     f"verified backup first){tail}")
+    return BAD, f"store format {fmt} was written by a newer engram (this one: {storefmt.STORE_FORMAT}) — run `engram update`"
+
+
 #: The ONE published install command for this OS — what a broken row tells the reader to run.
 INSTALL_COMMAND = ("irm https://engram.is/install.ps1 | iex" if os.name == "nt"
                    else "curl -fsSL https://engram.is/install.sh | sh")
@@ -542,6 +565,7 @@ def report(root: Path, *, recall_live: bool = False) -> int:
     store_ok, store_msg = (OK, f"{len(list((root / 'pages').glob('*.md')))} pages at {root}") \
         if (root / "pages").exists() else (BAD, f"no store at {root}")
     rows = [("engine", *engine()), ("release", *release_state()), ("store", store_ok, store_msg),
+            ("format", *store_format(root)),             # what the engine may read, and the last migration
             ("disk", *disk(root)),                       # above the daemon, see `disk`
             ("owner", *store_owner(root)),
             ("daemon", *daemon(root)), ("cron", *cron(root)),   # a frozen watchdog line

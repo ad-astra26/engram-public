@@ -1,0 +1,185 @@
+"""The store's FORMAT, who may open it, and the migrations between formats."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from pathlib import Path
+from typing import Callable
+
+#: The format this engine reads and writes. Bump it ONLY with a registered migration (`MIGRATIONS`) and a new pinned
+#: fingerprint (`FINGERPRINTS`) — fails otherwise.
+STORE_FORMAT = 1
+FORMAT_FILE = "FORMAT"
+
+#: the page types' shape (kind, folder, version, required fields) each format was released with.
+#: A change to that shape without a new format is a silent format change, and the build refuses it.
+FINGERPRINTS: dict[int, str] = {1: "a6470121eb5a8c78"}
+
+#: `{N: the step that turns a format-N store into format N+1}`, complete from 1 to STORE_FORMAT − 1.
+#: A step must be idempotent (running it twice equals running it once), so a step killed half-way is simply re-run.
+MIGRATIONS: dict[int, Callable[[Path], str]] = {}
+
+#: Commands that run whatever the store's format is: they report it, protect it, change it or remove engram.
+ALWAYS_ALLOWED = frozenset({"init", "doctor", "backup", "backup-verify", "restore", "migrate", "update", "uninstall",
+                            "store-path", "config", "config-get", "config-set", "release", "dedupe-hooks"})
+
+#: How many pre-upgrade backups are kept.
+KEEP_PRE_UPGRADE = 3
+PRE_UPGRADE_PREFIX = "engram-pre-upgrade-"
+#: Pre-upgrade backups live in their OWN folder: the regular rotation (`vault._prune`, `engram-*.tar.enc`, keep 7)
+#: would otherwise count them, delete them, and could make one the regular `latest`.
+PRE_UPGRADE_DIR = "pre-upgrade"
+#: The details of every migration, one JSON line each; the sealed `store-migrated` event carries the line's hash.
+MIGRATIONS_LOG = "migrations.jsonl"
+
+
+def fingerprint() -> str:
+    """The page types' shape, as one short hash: what a page file holds and where it lives — never help
+    text.
+    """
+    from engram import schema
+    rows = [{"kind": t.kind, "namespace": t.namespace, "version": t.version,
+             "slots": [(s.name, s.required) for s in t.slots]} for t in sorted(schema._TYPES, key=lambda t: t.kind)]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def read(root: Path) -> int | None:
+    """The store's format: `None` when there is no store; 1 when the store predates the FORMAT file (every
+    store that existed before is format 1, by definition).
+    """
+    root = Path(root)
+    if not root.is_dir():
+        return None
+    f = root / FORMAT_FILE
+    if not f.exists():
+        return 1
+    try:
+        return int(f.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{f} is not a store format number: {exc}") from exc
+
+
+def write(root: Path, n: int) -> None:
+    """Record the store's format — and SEAL it (`store-format` in the `store` chain), so the record is
+    tamper-evident and a new store has a verified chain from its first second: `verify-chain` refuses a
+    store with no chain at all, which used to read a brand-new store, before the worker's first cycle,
+    as a FAULT.
+    """
+    from engram import paths
+    from engram import store as _store
+    from engram.chain import Chain
+    paths.write_private_atomic(Path(root) / FORMAT_FILE, f"{n}\n")
+    Chain(_store.Store(root).chain_path("store")).append("store-format", f"format-{n}", json.dumps({"format": n}))
+
+
+def refusal(root: Path, cmd: str | None) -> str | None:
+    """Why `cmd` may not run on this store's format, or `None`. The ONE check, made before any command."""
+    if not cmd or cmd in ALWAYS_ALLOWED:
+        return None
+    try:
+        fmt = read(root)
+    except ValueError as exc:
+        return f"engram: {exc} — refusing `{cmd}`. Restore the store from a backup (`engram restore`)."
+    if fmt is None or fmt == STORE_FORMAT:
+        return None
+    if fmt < STORE_FORMAT:
+        return (f"engram: this store is format {fmt} and this engram uses format {STORE_FORMAT} — refusing `{cmd}` until "
+                f"it is migrated. Run `engram migrate` (it takes a verified backup first).")
+    return (f"engram: this store was written by a newer engram (format {fmt}; this one knows up to {STORE_FORMAT}) — "
+            f"refusing `{cmd}` so nothing is misread. Run `engram update`.")
+
+
+def pending(root: Path) -> list[int]:
+    fmt = read(root)
+    return [] if fmt is None or fmt >= STORE_FORMAT else list(range(fmt, STORE_FORMAT))
+
+
+def _prune_pre_upgrade(backup_dir: Path) -> list[Path]:
+    snaps = sorted(backup_dir.glob(f"{PRE_UPGRADE_PREFIX}*.tar.enc"))
+    old = snaps[:-KEEP_PRE_UPGRADE] if len(snaps) > KEEP_PRE_UPGRADE else []
+    for p in old:
+        p.unlink(missing_ok=True)
+    return old
+
+
+def pre_upgrade_backup(root: Path) -> Path:
+    """A verified backup labelled pre-upgrade. Raises when it cannot be made or does not restore."""
+    from engram import vault
+    out = vault.backup_dir(root) / PRE_UPGRADE_DIR / f"{PRE_UPGRADE_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}.tar.enc"
+    path = vault.backup(Path(root), out)
+    report = vault.verify(path)
+    if not report.get("ok"):
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"the pre-upgrade backup does not restore: {report.get('error')}")
+    _prune_pre_upgrade(path.parent)
+    return path
+
+
+def migrate(root: Path, *, pre_upgrade: bool = False, say: Callable[[str], None] = print) -> int:
+    """`engram migrate` — 0 when the store is current (after migrating it if needed), 1 when a backup or a
+    step failed (the store's FORMAT then still names the last COMPLETED step), 3 when the store is newer
+    than this engine.
+    """
+    root = Path(root)
+    fmt = read(root)
+    if fmt is None:
+        say(f"engram migrate: no store at {root} — nothing to migrate")
+        return 0
+    if fmt > STORE_FORMAT:
+        say(f"engram migrate: this store is format {fmt}, newer than this engram (format {STORE_FORMAT}). Refusing — "
+            f"install the newer engram (`engram update`), or restore the pre-upgrade backup to go back.")
+        return 3
+    steps = pending(root)
+    if not steps and not pre_upgrade:
+        if not (root / FORMAT_FILE).exists():
+            write(root, fmt)
+        say(f"engram migrate: the store is format {fmt}, current — nothing to do")
+        return 0
+    try:
+        backup = pre_upgrade_backup(root)
+    except Exception as exc:                          # silent-ok: said to the user via `say`, and exit 1 reports it
+        say(f"engram migrate: REFUSED — the backup taken before any change failed: {exc}. The store is unchanged.")
+        return 1
+    say(f"engram migrate: verified backup {backup}")
+    from engram import store as _store
+    from engram.chain import Chain
+    chain = Chain(_store.Store(root).chain_path("store"))
+    for n in steps:
+        step = MIGRATIONS.get(n)
+        if step is None:
+            say(f"engram migrate: no registered step from format {n} — this engram cannot migrate this store")
+            return 1
+        try:
+            what = step(root)
+        except Exception as exc:                      # silent-ok: said via `say`, exit 1; FORMAT names the last good step
+            say(f"engram migrate: the step {n} -> {n + 1} FAILED: {exc}. The store is at format {n}; run "
+                f"`engram migrate` again to resume, or restore {backup}.")
+            return 1
+        write(root, n + 1)
+        from engram import paths
+        from engram.cli import _installed_version
+        line = json.dumps({"from": n, "to": n + 1, "engine": _installed_version(), "backup": str(backup),
+                           "did": what, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, sort_keys=True)
+        with paths.open_private_append(root / MIGRATIONS_LOG) as fh:
+            fh.write(line + "\n")
+        chain.append("store-migrated", f"format-{n}-to-{n + 1}", line)   # the chain proves the line, unaltered
+        say(f"engram migrate: format {n} -> {n + 1}: {what}")
+    if not (root / FORMAT_FILE).exists():
+        write(root, STORE_FORMAT)
+    say(f"engram migrate: the store is format {read(root)}, current")
+    return 0
+
+
+def last_migration(root: Path) -> dict | None:
+    """The newest migration, from `migrations.jsonl` (its line is sealed in the `store` chain), for
+    `doctor`.
+    """
+    log = Path(root) / MIGRATIONS_LOG
+    if not log.exists():
+        return None
+    lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    try:
+        return json.loads(lines[-1]) if lines else None
+    except ValueError:
+        return {"error": f"{log} has an unreadable last line"}

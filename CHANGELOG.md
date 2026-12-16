@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 — Windows, and upgrades that keep your store safe
+
+- **Windows works end to end:** the background worker and the advisor (pages offered while you work) now run on
+  Windows, over a private local channel — a free port chosen by Windows, both sides authenticated, every message
+  encrypted. A per-user Scheduled Task keeps the worker running; no admin rights.
+- **One install path per OS**, safe to re-run: each install builds a fresh environment beside the old one, upgrades even
+  while Claude Code is open, offers to install Python if it is missing, and removes an older copy that would shadow it.
+- **`engram update`** shows what changes between your version and the latest release, says if it migrates your store,
+  and asks first. `engram update --check` only compares. Install and update fetch tagged releases, never a branch;
+  `ENGRAM_VERSION=vX.Y.Z` pins one.
+- **Upgrades cannot lose your data:** the store records its format; a verified backup is taken before every upgrade
+  (the last three kept); migrations run one sealed step at a time; an older engram refuses a newer store instead of
+  misreading it.
+- **Uninstall:** `uninstall.sh` / `uninstall.ps1` remove engram and keep your store.
+- **Backups need no `openssl` program** (it was missing on Windows); every existing backup still restores.
+- **`engram doctor`** speaks plain language, and reports the store's format and last migration.
+
 ## 0.2.0 — first public release
 
 - **Capture:** every session becomes a page at its end, and a crashed session is recovered at the next
