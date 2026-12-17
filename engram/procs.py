@@ -43,7 +43,25 @@ def state(pid: int) -> str | None:
         info = _win_process(pid)
         return None if info is None else ("R" if info[0] else "Z")   # an exited process is never running again
     fields = _fields_after_comm(pid)
-    return fields[0] if fields else None
+    if fields:
+        return fields[0]
+    return _ps_state(pid)                 # no `/proc` (macOS, the BSDs): a zombie there read as running
+
+
+def _ps_state(pid: int) -> str | None:
+    """No `/proc` and not Windows: the state letter from `ps -o stat=` (`Z` zombie, `R`, `S`…), or `None`
+    if no such process. Without it every exited-but-unreaped process read as running on macOS, and
+    `engram update` waited out its whole grace for a worker that had already exited cleanly.
+    """
+    if pid <= 0:
+        return None
+    import subprocess
+    try:
+        out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None                       # silent-ok: no `ps` — the caller reads None as unknown, as before
+    return out[:1] or None
 
 
 def started_at(pid: int) -> int | None:

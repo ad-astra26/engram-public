@@ -13,6 +13,8 @@
   who can open the store instead of "cannot tell".
 - **`engram update` handles a slow network**: it retries, says plainly when GitHub cannot be reached, and can continue
   when only the release notes are unreadable.
+- **On macOS, a process that has exited is no longer read as running** while nothing has collected its exit, so
+  `engram update` no longer waits out its whole grace for a worker that has already stopped.
 
 ## 0.3.3 — Windows: the background worker and backups
 
