@@ -1,7 +1,6 @@
 """THE THREE LANES — one process, three cadences, per-lane liveness. ·."""
 from __future__ import annotations
 
-from engram import portable as _portable_rename
 
 from engram import portable as _portable
 import json
@@ -110,14 +109,41 @@ def awake_step(prev: float, now: float) -> float:
     return d if 0 <= d <= SUSPEND_GAP_S else 0.0
 
 
-def _save_awake(lane: str, awake: float, now: float) -> None:
-    """Write a running cycle's awake time and the moment it was last checked, at most every `AWAKE_SAVE_S`."""
+def _awake_path(lane: str) -> Path:
+    """3 — the running cycle's awake time, in its OWN file, written ONLY by the daemon. It lived in the
+    lane file, which the cycle's own process writes its completion into: two processes, one file — the
+    race had removed.
+    """
+    return _state_dir() / f"{lane}.awake.json"
+
+
+def _read_awake(lane: str, entry: dict) -> "tuple[float, float]":
+    """`(awake_s, checked_at)` saved for THIS cycle — matched by `(running_pid, running_since)`, so a file
+    from an earlier cycle is never read as this one's. No match: nothing yet, and the cycle was last
+    seen when it started.
+    """
+    since = float(entry["running_since"])
     try:
-        entry = _read_lane(lane)
-        if not entry.get("running_since") or now - float(entry.get("running_checked_at") or 0.0) < AWAKE_SAVE_S:
+        doc = json.loads(_awake_path(lane).read_text(encoding="utf-8"))
+        if doc.get("pid") == entry.get("running_pid") and float(doc.get("running_since")) == since:
+            return float(doc["awake_s"]), float(doc["checked_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass                                          # silent-ok: no file, or another cycle's — the defaults are honest
+    return 0.0, since
+
+
+def _save_awake(lane: str, awake: float, now: float, entry: "dict | None" = None) -> None:
+    """Write a running cycle's awake time and when it was last checked, at most every `AWAKE_SAVE_S` — to
+    its own file.
+    """
+    try:
+        entry = entry if entry is not None else _read_lane(lane)
+        if not entry.get("running_since") or now - _read_awake(lane, entry)[1] < AWAKE_SAVE_S:
             return
-        entry["running_awake_s"], entry["running_checked_at"] = awake, now
-        _write_lane(lane, entry)
+        from engram import paths
+        paths.atomic_write(_awake_path(lane), json.dumps({"pid": entry.get("running_pid"),
+                                                          "running_since": float(entry["running_since"]),
+                                                          "awake_s": awake, "checked_at": now}), private=True)
     except Exception as exc:                          # accounting may never stop the cycle it measures
         from engram import logs as _logs
         _logs.swallowed("lanes", f"saving the awake time of a {lane} cycle", exc, advisory=True)
@@ -130,38 +156,100 @@ UNWATCHED_S = SUSPEND_GAP_S + AWAKE_SAVE_S
 
 def awake_running_s(lane: str, entry: dict, now: float | None = None, *, save: bool = True) -> float:
     """How long the cycle in flight has run while the machine was AWAKE. Remembered per cycle in this
-    process and saved every `AWAKE_SAVE_S`; a cycle first seen by this process starts from what was
-    saved. A READER (`derive_state`, for doctor) passes `save=False`: it computes, and never writes the
-    daemon's state file.
+    process and saved every `AWAKE_SAVE_S` (to `<lane>.awake.json`); a cycle first seen by this process
+    starts from what was saved. A READER (`derive_state`, for doctor) passes `save=False`: it computes
+    and writes nothing.
     """
     now = time.time() if now is None else now
     since = float(entry["running_since"])
     key = (lane, entry.get("running_pid"), since)
-    awake, last = _AWAKE.get(key, (float(entry.get("running_awake_s", 0.0)),
-                                   float(entry.get("running_checked_at") or since)))
+    awake, last = _AWAKE.get(key) or _read_awake(lane, entry)
     awake += awake_step(last, now)
     if not save:
         return awake
     _AWAKE[key] = (awake, now)
-    if now - float(entry.get("running_checked_at") or 0.0) >= AWAKE_SAVE_S:
-        try:
-            fresh = _read_lane(lane)
-            if fresh.get("running_since") == entry.get("running_since"):
-                fresh["running_awake_s"], fresh["running_checked_at"] = awake, now
-                _write_lane(lane, fresh)
-                entry["running_checked_at"] = now
-        except Exception as exc:                      # accounting may never stop the cycle it measures
-            from engram import logs as _logs
-            _logs.swallowed("lanes", f"saving the awake time of a {lane} cycle", exc, advisory=True)
+    _save_awake(lane, awake, now, entry)
     return awake
+
+
+def last_checked(lane: str, entry: dict) -> float:
+    """When the daemon last checked the cycle in flight (its start, if never) — `derive_state`'s unwatched
+    test.
+    """
+    return _read_awake(lane, entry)[1]
+
+
+def _stage_path(lane: str) -> Path:
+    """1 — where the cycle in flight says which stage it is in. Written ONLY by the cycle's own process."""
+    return _state_dir() / f"{lane}.stage.json"
+
+
+class Stages:
+    """A cycle's named stages: `enter(name)` closes the stage before it and opens `name`; `close` ends the
+    last and returns every stage's milliseconds. Each boundary rewrites `<lane>.stage.json`, so a cycle
+    KILLED mid-stage still says where it was. Keyed by `(pid, running_since)` — a later reader never
+    quotes an earlier cycle's stage.
+    """
+
+    def __init__(self, lane: str, *, pid: "int | None" = None):
+        import os
+        self.lane, self.pid = lane, int(pid if pid is not None else os.getpid())
+        self.since = _read_lane(lane).get("running_since")
+        self.done: dict[str, int] = {}
+        self.current: "str | None" = None
+        self._t0 = 0.0
+        self._at = 0.0
+
+    def enter(self, name: str) -> None:
+        self._end()
+        self.current, self._t0, self._at = name, time.perf_counter(), time.time()
+        self._write()
+
+    def close(self) -> dict[str, int]:
+        self._end()
+        self.current = None
+        self._write()
+        return dict(self.done)
+
+    def _end(self) -> None:
+        if self.current is not None:
+            self.done[self.current] = self.done.get(self.current, 0) + int((time.perf_counter() - self._t0) * 1000)
+
+    def _write(self) -> None:
+        try:
+            from engram import paths
+            paths.atomic_write(_stage_path(self.lane), json.dumps({
+                "pid": self.pid, "running_since": self.since, "stage": self.current, "stage_since": self._at,
+                "done": self.done}), private=True)
+        except Exception as exc:                      # a stage record may never stop the cycle it describes
+            from engram import logs as _logs
+            _logs.swallowed("lanes", f"recording a {self.lane} cycle's stage", exc, advisory=True)
+
+
+def _stage_note(lane: str, entry: dict) -> str:
+    """` in stage X (N s in it; before it: a 1,200 s, b 300 s)` for the cycle `entry` describes — or `""`
+    when its own process never recorded a stage (a record left by another cycle is never quoted).
+    """
+    try:
+        doc = json.loads(_stage_path(lane).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""                                     # silent-ok: this cycle recorded no stage
+    if doc.get("pid") != entry.get("running_pid") or doc.get("running_since") != entry.get("running_since") \
+            or not doc.get("stage"):
+        return ""
+    before = ", ".join(f"{k} {v / 1000:,.0f} s" for k, v in sorted((doc.get("done") or {}).items(),
+                                                                     key=lambda kv: -kv[1]))
+    return (f" in stage {doc['stage']} ({max(0.0, time.time() - float(doc.get('stage_since') or 0)):,.0f} s in it"
+            + (f"; before it: {before}" if before else "") + ")")
 
 
 def record_start(lane: str, pid: int | None = None) -> None:
     """Stamp that a cycle of `lane` STARTED —. `record_completion` clears it, a kill included."""
     try:
         entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
-        entry["running_since"] = entry["running_checked_at"] = time.time()
-        entry["running_awake_s"] = 0.0
+        entry["running_since"] = time.time()
+        entry.pop("running_awake_s", None)             # awake time has its own file; drop an older version's
+        entry.pop("running_checked_at", None)
         if pid:
             from engram import procs as _procs
             entry["running_pid"], entry["running_started"] = int(pid), _procs.started_at(int(pid))
@@ -224,15 +312,12 @@ def _read_lane(lane: str) -> dict:
 
 def _write_lane(lane: str, entry: dict) -> None:
     """Replace this lane's file ATOMICALLY — a reader sees the old bytes or the new, never a mix."""
-    import os
-
     from engram import paths
     d = _state_dir()
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = d / f".{lane}.{os.getpid()}.tmp"
-    with paths.open_private_write(tmp) as fh:
-        fh.write(json.dumps(entry, indent=1))
-    _portable_rename.replace(tmp, _lane_path(lane))     # atomic within the filesystem
+    # the one writer. This named its own `.{lane}.{pid}.tmp` and never removed it on a failure — 3,339 of them
+    # sat in `lane_state/` on the live box, where no sweep looked.
+    paths.atomic_write(_lane_path(lane), json.dumps(entry, indent=1), private=True)
 
 
 def period_for(lane: str, cfg) -> float:
@@ -265,7 +350,7 @@ def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
     running_s = None
     if entry.get("running_since"):
         running_s = round(awake_running_s(lane, entry, now, save=False), 1)   # awake time, read-only
-        unwatched = now - float(entry.get("running_checked_at") or entry["running_since"]) > UNWATCHED_S
+        unwatched = now - last_checked(lane, entry) > UNWATCHED_S
         state = "running" if running_s < ceiling_s(lane) and not unwatched else "stalled"
     fault = None
     _err_at, _last = entry.get("last_error_at"), entry.get("last_completed")
@@ -649,9 +734,11 @@ def run_cycle_fresh(lane: str, root, stop=None) -> dict:
                 p.kill()
                 p.wait()
                 _forward_child_warnings(lane, _read_err(err_path))
-                what = _read_lane(lane).get("running_record")             # name what was interrupted
+                _entry = _read_lane(lane)
+                what = _entry.get("running_record")                       # name what was interrupted
                 return {"pid": p.pid, "rc": -1,
                         "error": f"{lane} cycle exceeded {ceiling_s(lane):.0f}s and was killed"
+                                 + _stage_note(lane, _entry)              # and WHERE it was
                                  + (f" while draining {what}" if what else "")}
     err = _read_err(err_path)
     _forward_child_warnings(lane, err)                 # after EVERY cycle, not only a failed one
@@ -723,7 +810,8 @@ def reap_overdue(lane: str) -> bool:
     except OSError as exc:
         from engram import logs as _logs
         _logs.swallowed("lanes", f"killing an overdue {lane} cycle (pid {pid})", exc, advisory=False)
-    record_completion(lane, 0, error=f"{lane} cycle exceeded {ceiling_s(lane):.0f}s and was killed")
+    record_completion(lane, 0, error=f"{lane} cycle exceeded {ceiling_s(lane):.0f}s and was killed"
+                                     + _stage_note(lane, entry))   # and WHERE it was
     return True
 
 def is_due(lane: str, cfg) -> bool:

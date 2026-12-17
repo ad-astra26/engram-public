@@ -507,6 +507,33 @@ def _sessions_without_page(root: Path) -> "Fault | None":
                  "sessions are over with no discussion page: " + "; ".join(bits) + tail)
 
 
+#: how many tool calls in a day, with no verdict harvested for any, make a starving harvest rather than a quiet day.
+VERDICTS_MIN_CALLS = 20
+VERDICTS_WINDOW_S = 86400.0
+
+
+def _verdicts_not_harvested(root: Path) -> "Fault | None":
+    """Tool calls were recorded in the last day and the `Stop` harvest gave NONE of them a verdict."""
+    import time
+    from engram import trace as _trace
+    now, calls, verdicts = time.time(), 0, 0
+    d = _trace.trace_dir()
+    for p in (d.glob("*.jsonl") if d.is_dir() else ()):
+        try:
+            if now - p.stat().st_mtime > VERDICTS_WINDOW_S:
+                continue
+        except OSError:
+            continue                          # silent-ok: a trace removed while we listed — nothing to count
+        rec = _trace.recorded(p.stem)
+        calls, verdicts = calls + len(rec.tools), verdicts + len(rec.outcomes)
+    if calls < VERDICTS_MIN_CALLS or verdicts:
+        return None
+    return Fault("verdicts-not-harvested", calls,
+                 f"{calls} tool call(s) were recorded in the last 24 h and the transcript harvest gave a verdict to NONE "
+                 f"of them — command mining and command confirmation are starving (check the `Stop` hook in "
+                 f"`~/.engram/hooks.log`)")
+
+
 def faults(root: Path, pages=None) -> list[Fault]:
     """Every corpus-quality fault, cheapest first. Empty list = nothing to report."""
     pages = _pages(root) if pages is None else pages
@@ -525,6 +552,7 @@ def faults(root: Path, pages=None) -> list[Fault]:
               ("row-pass-expensive", lambda: _row_pass_expensive(root)),
               ("op-budget-too-small", lambda: _op_budget_too_small(root)),
               ("op-output-capped", lambda: _op_output_capped(root)),
+              ("verdicts-not-harvested", lambda: _verdicts_not_harvested(root)),
               ("swallowed-errors", lambda: _swallowed_errors(root)))
     for name, check in checks:
         try:

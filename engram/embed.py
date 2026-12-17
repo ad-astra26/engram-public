@@ -37,7 +37,7 @@ def load_cache(store) -> dict[str, list[float]]:
 
 
 def save_cache(store, vectors: dict[str, list[float]]) -> None:
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     path = _cache_path(store)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps(vectors))

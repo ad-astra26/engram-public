@@ -15,7 +15,8 @@ from pathlib import Path
 
 from engram import paths as _paths
 from engram.chain import Chain, content_hash
-from engram.store import Store, atomic_write
+from engram.store import Store
+from engram.paths import atomic_write, partial_path
 from engram import store as _store_mod
 from itertools import chain as _chain
 
@@ -384,7 +385,7 @@ def _write_session_page(store: Store, facts: dict, *, project: str, session_id: 
     prefix = (f"---\nname: {name}\nkind: discussion\nprojects: [{project}]\n"
               f"session: {session_id}\n{_rendered}{_through}fidelity: {facts['fidelity']}\nwriter: producer\n"
               f"digested: {date.today().isoformat()}\n---\n{note}{incomplete}{header}")
-    _store_mod.atomic_write_stream(page, _chain([prefix], turns))
+    _paths.atomic_write_stream(page, _chain([prefix], turns))
     facts["turns_at"] = len(prefix.encode("utf-8"))
     facts["page_bytes"] = page.stat().st_size
     return page
@@ -463,7 +464,7 @@ def _save_render_state(session_id: str, facts: dict, end: int) -> None:
     path = _trace.render_state_path_for(session_id)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _paths.write_private_atomic(path, _json.dumps({**facts, "through": end}))
+        _paths.atomic_write(path, _json.dumps({**facts, "through": end}), private=True)
     except OSError as exc:                     # a state we cannot write costs the next checkpoint a full render
         from engram import logs as _logs
         _logs.swallowed("digest", "writing the checkpoint render state", exc, advisory=True)
@@ -682,7 +683,8 @@ def repair_capture(root, session_id: str, *, apply: bool = False) -> dict:
     turns = _span_turns(spans)
     result = {"verdict": "repaired", "reappended": late, "before": before, "after": len(turns)}
     if apply:
-        _portable_rename.replace(_rewrite(page, turns=turns, stamp=("capture_check", f"repaired {date.today().isoformat()}")), page)
+        _portable_rename.replace(_rewrite(page, turns=turns, stamp=("capture_check", f"repaired {date.today().isoformat()}")),
+                                 page)   # staged-rename: a rewrite written whole by the one writer, swapped over the page
     return result
 
 
@@ -767,7 +769,7 @@ def _rewrite(page: Path, *, turns=None, drop=frozenset(), stamp: tuple[str, str]
     """the page REWRITTEN to a staged file beside it, block by block, never held; returns the staged path."""
     from engram import frames as _frames
     from engram import secrets as _secrets
-    from engram.store import atomic_write_stream
+    from engram.paths import atomic_write_stream
     items = iter_page(page)
     head = next(items)[1]
     kept: list[tuple] = []
@@ -811,7 +813,7 @@ def _rewrite(page: Path, *, turns=None, drop=frozenset(), stamp: tuple[str, str]
                                                      "payload": {"text": said}})).rstrip("\n")
                 yield ("\n" if n else "") + _secrets.redact(block)[0] + "\n"
 
-    staged = Path(page).with_name(Path(page).name + ".staged")
+    staged = partial_path(Path(page))    # the one grammar — a rewrite left by a killed repair is swept
     atomic_write_stream(staged, _chunks())
     return staged
 
@@ -854,7 +856,7 @@ def rebuild_capture(root, session_id: str, *, apply: bool = False, also_from: "P
         if after["copies"] or after["page_only"] or after["source_only"]:
             return {"verdict": "refused", "added": 0, "removed": 0, "after": after}
         if apply:
-            _portable_rename.replace(staged, page)            # proven faithful, THEN swapped — atomic, same directory
+            _portable_rename.replace(staged, page)   # staged-rename: — proven faithful, THEN swapped; atomic, same dir
     finally:
         Path(staged).unlink(missing_ok=True)
     return {"verdict": "rebuilt", "added": added, "removed": removed}
@@ -885,7 +887,7 @@ def dedupe_capture(root, session_id: str, *, apply: bool = False) -> dict:
     result = {"verdict": "deduplicated" if drop else "clean", "copies": len(drop),
               "page_only": cmp["page_only"], "source_only": cmp["source_only"]}
     if apply and drop:
-        _portable_rename.replace(_rewrite(page, drop=drop, stamp=("capture_dedupe",
+        _portable_rename.replace(_rewrite(page, drop=drop, stamp=("capture_dedupe",   # staged-rename: as above
                                                     f"deduplicated {date.today().isoformat()} ({len(drop)} copies)")), page)
     elif apply and not _frames_field(front, "capture_dedupe"):
         _frames.stamp_metadata(page, "capture_dedupe", f"clean {date.today().isoformat()}")

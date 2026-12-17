@@ -268,7 +268,7 @@ def _write_index(root, tree: dict) -> None:
         mark = "*" if n.get("generalised") else " "
         lines.append(f"{mark} {key}\t[[{n['engram']}]]\t{','.join(n.get('projects') or [])}")
     p = index_path(root)
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     atomic_write(p, "\n".join(lines) + "\n")       # concurrent SessionStart hooks both rebuild this
 
 
@@ -435,7 +435,7 @@ def fold_outcomes(root, session_id: str, terminal: str | None = None) -> dict | 
     fold(traj, _as_events(pairs))
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _paths.write_private_atomic(path, _json.dumps({"offset": end, "traj": _to_json(traj), "waiting": waiting}))
+        _paths.atomic_write(path, _json.dumps({"offset": end, "traj": _to_json(traj), "waiting": waiting}), private=True)
     except OSError as exc:                           # a summary we cannot write costs the next read, never an answer
         from engram import logs as _logs
         _logs.swallowed("commands", "writing the mining summary", exc, advisory=True)

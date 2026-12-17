@@ -69,7 +69,7 @@ def write(root: Path, n: int) -> None:
     from engram import paths
     from engram import store as _store
     from engram.chain import Chain
-    paths.write_private_atomic(Path(root) / FORMAT_FILE, f"{n}\n")
+    paths.atomic_write(Path(root) / FORMAT_FILE, f"{n}\n", private=True)
     Chain(_store.Store(root).chain_path("store")).append("store-format", f"format-{n}", json.dumps({"format": n}))
 
 

@@ -289,7 +289,7 @@ class Chain:
                 f"Refusing to merge or discard either: the log is append-only, so a wrong guess here "
                 f"cannot be undone. Inspect both and move one aside by hand.")
         mine.parent.mkdir(parents=True, exist_ok=True)
-        _portable_rename.replace(self.path, mine)
+        _portable_rename.replace(self.path, mine)   # move-ok: the legacy chain file BECOMES the per-device one
         return mine
 
     @staticmethod
@@ -367,7 +367,7 @@ class Chain:
             tail_sha = _sha(data[data.rfind(b"\n", 0, end - 1) + 1:end])
         if (end or not resumed) and not _readonly():
             try:
-                from engram.store import atomic_write   # lazy: `store` imports `chain`
+                from engram.paths import atomic_write   # lazy: `store` imports `chain`
                 atomic_write(Path(checkpoint), json.dumps(
                     {"version": version, "file": str(f), "ino": st.st_ino, "offset": start + end,
                      "tail_sha": tail_sha, "state": state}))

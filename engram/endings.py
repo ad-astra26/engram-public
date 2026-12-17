@@ -1,7 +1,6 @@
 """"""
 from __future__ import annotations
 
-from engram import portable as _portable_rename
 
 import json
 import time
@@ -30,11 +29,8 @@ def write_request(payload: str) -> Path | None:
         d = ending_dir()
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         name = f"{time.time_ns()}-{os.getpid()}"
-        tmp = d / f".{name}.tmp"
         from engram import paths                       # stdlib-only: owner-only from the first byte
-        with paths.open_private_write(tmp) as fh:
-            fh.write(payload or "{}")
-        _portable_rename.replace(tmp, d / f"{name}.json")
+        paths.atomic_write(d / f"{name}.json", payload or "{}", private=True)   # the one writer
         return d / f"{name}.json"
     except Exception as exc:                           # noqa: BLE001 — the promise above; the backstop still closes it
         try:

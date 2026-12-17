@@ -1,6 +1,8 @@
 """Pushing a store to a transport it does not trust."""
 from __future__ import annotations
 
+from engram.paths import atomic_write, atomic_write_stream  # the one writer
+
 import os
 
 import hashlib
@@ -40,7 +42,7 @@ _NEVER = (
     "daemon.log",
     "digest-claims",
 )
-_NEVER_SUFFIXES = (".lock", ".pid", ".tmp", ".torn")   # `.torn`: quarantined bytes are LOCAL evidence
+_NEVER_SUFFIXES = (".lock", ".pid", ".tmp", ".torn", ".partial")   # `.torn`: LOCAL evidence; `.partial`: a write in flight ( 7)
 _NEVER_NAMES = ("daemon.pid", "daemon_status.json", "daily_status.json",
                 "last_daily.json", "last_daily.txt")
 
@@ -77,9 +79,7 @@ def _write_pushed(store_root: Path, rec: dict) -> None:
     p = pushed_path(store_root)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.tmp")
-        tmp.write_text(json.dumps(rec), encoding="utf-8")
-        tmp.replace(p)
+        atomic_write(p, json.dumps(rec))           # the one writer
     except OSError:
         pass
 
@@ -99,9 +99,7 @@ def _write_heads(store_root: Path, heads: dict) -> None:
     p = heads_path(store_root)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.tmp")
-        tmp.write_text(json.dumps(heads), encoding="utf-8")
-        tmp.replace(p)
+        atomic_write(p, json.dumps(heads))         # the one writer
     except OSError:
         pass
 
@@ -380,10 +378,7 @@ def _write(target: Path, content: bytes) -> None:
     """Publish a file atomically. One definition, because a reader must never see a half-written page and a
     second copy of this is how one caller eventually forgets the rename.
     """
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.tmp")
-    tmp.write_bytes(content)
-    tmp.replace(target)
+    atomic_write_stream(target, (content,))        # and that one definition is the engine's one writer
 
 
 def _safe_target(store_root: Path, rel: str) -> Path | None:

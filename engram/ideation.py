@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from engram.chain import Chain, content_hash
-from engram.store import Store, atomic_write
+from engram.store import Store
+from engram.paths import atomic_write
 
 ORIGINS = {"claude", "maker", "joint"}
 

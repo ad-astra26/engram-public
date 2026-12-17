@@ -135,7 +135,7 @@ def run_scheduled(root: Path, origin: "str | None" = None, host: "str | None" = 
                "same": [], "differs": [], "missing": [], "unreachable": []}
     from engram import paths
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    paths.write_private_atomic(p, json.dumps({"at": time.time(), "ok": rep["ok"], "summary": summary(rep)}))
+    paths.atomic_write(p, json.dumps({"at": time.time(), "ok": rep["ok"], "summary": summary(rep)}), private=True)
     return rep
 
 

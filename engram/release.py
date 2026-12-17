@@ -1,6 +1,7 @@
 """The box runs a RELEASE, never the working tree."""
 from __future__ import annotations
 
+from engram import partials as _partials, paths
 from engram import portable as _portable_rename
 
 import io
@@ -64,10 +65,9 @@ def running() -> str:
 def point_current(home: Path | None, name: str) -> Path:
     """Swap `current` to the release `name` — a new link renamed over the old one, so the swap is atomic."""
     d = releases_dir(home)
-    tmp = d / f"current.tmp-{os.getpid()}"
-    tmp.unlink(missing_ok=True)
+    tmp = paths.partial_path(d / "current")      # the one grammar, so a killed swap's link is swept
     os.symlink(name, tmp)                        # relative: the releases directory can move as a whole
-    _portable_rename.replace(tmp, d / "current")
+    _portable_rename.replace(tmp, d / "current")   # staged-rename: a SYMLINK swap, not file content
     return d / "current"
 
 
@@ -87,11 +87,11 @@ def make(repo: Path, commit: str = "main", home: Path | None = None) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     dest = d / sha
     if not dest.is_dir():
-        tmp = d / f"{sha}.tmp-{os.getpid()}"
+        tmp = paths.partial_path(dest)           # a killed extraction is a staging DIRECTORY the sweep removes
         archive = _git(repo, "archive", "--format=tar", sha, "engram", binary=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(tmp, filter="data")
-        _portable_rename.replace(tmp, dest)
+        _portable_rename.replace(tmp, dest)     # staged-rename: a whole DIRECTORY, extracted then published
     source = dest / SOURCE                       # where it came from, so `doctor` can compare it with main
     if not source.exists():
         import json
@@ -123,7 +123,7 @@ def prune(home: Path | None = None, keep: int = KEEP) -> list[Path]:
     d = releases_dir(home)
     link = d / "current"
     target = (d / os.readlink(link)).resolve() if link.is_symlink() else None
-    dirs = sorted((p for p in d.iterdir() if p.is_dir() and not p.is_symlink() and ".tmp-" not in p.name),
+    dirs = sorted((p for p in d.iterdir() if p.is_dir() and not p.is_symlink() and not _partials.is_staging(p.name)),
                   key=lambda p: p.stat().st_mtime, reverse=True)
     for rel in dirs:                             # dead leases go from EVERY release, the current one included
         leased(rel)
@@ -169,11 +169,11 @@ def install_shim(path: Path, python: str, home: Path | None = None) -> Path:
     home_dir = Path(home if home is not None else paths.private_home_path())
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    tmp = paths.partial_path(path)               # the one grammar
     tmp.write_text(SHIM.format(python=python, current=str(releases_dir(home_dir) / "current"),
                                log=str(home_dir / "hooks.log")), encoding="utf-8")
     tmp.chmod(0o755)
-    _portable_rename.replace(tmp, path)                        # also replaces a symlink IN PLACE — the old editable link
+    _portable_rename.replace(tmp, path)   # staged-rename: the exec bit is set BEFORE the swap; also replaces a symlink IN PLACE
     return path
 
 
@@ -202,11 +202,11 @@ def install_post_commit(repo: Path, python: str, home: Path | None = None) -> Pa
     path = hooks / "post-commit"
     if path.exists() and POST_COMMIT_MARK not in path.read_text(encoding="utf-8", errors="replace"):
         raise FileExistsError(f"{path} exists and is not engram's — merge it by hand rather than lose it")
-    tmp = hooks / f".post-commit.tmp-{os.getpid()}"
+    tmp = paths.partial_path(path)               # the one grammar
     tmp.write_text(POST_COMMIT.format(mark=POST_COMMIT_MARK, python=python, log=str(home_dir / "hooks.log")),
                    encoding="utf-8")
     tmp.chmod(0o755)
-    _portable_rename.replace(tmp, path)
+    _portable_rename.replace(tmp, path)          # staged-rename: the exec bit is set BEFORE the swap
     return path
 
 

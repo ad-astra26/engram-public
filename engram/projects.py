@@ -188,7 +188,7 @@ def load_registry(root: Path) -> dict:
 
 def _save_registry(root: Path, reg: dict) -> None:
     """Two writes, because the two halves have different lifetimes and different blast radii."""
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     for path, payload in ((_registry_path(root), {"names": reg["names"]}),
                           (_cache_path(root), {"by_cwd": reg["by_cwd"], "rules": NAMING_RULES_VERSION,
                                                "checked": reg.get("checked", {})})):
@@ -466,7 +466,7 @@ def _new_run_id() -> str:
 
 def _rewrite_projects(page: Path, text: str, m, new_list: "list[str]", run_id: str) -> None:
     """Set a page's `projects:` and stamp, directly under it, what it was and which run changed it."""
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     line = f"projects: [{', '.join(new_list)}]\n{WAS_FIELD}: [{m.group(1)}]{_RUN}{run_id}"
     atomic_write(page, text[:m.start()] + line + text[m.end():])
 
@@ -561,7 +561,7 @@ def restore(root: Path, run_id: str, dry_run: bool = False) -> dict:
             continue
         out["restored"] += 1
         if not dry_run:
-            from engram.store import atomic_write
+            from engram.paths import atomic_write
             atomic_write(page, text[:m.start()] + f"projects: [{m.group(2)}]" + text[m.end():])
     return out
 

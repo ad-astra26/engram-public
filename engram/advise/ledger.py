@@ -314,7 +314,7 @@ def _chain_position(store: Store) -> list:
 def note_offer(store: Store, page: str, session_id: str | None) -> None:
     """Fold ONE offer into this session's record — called by `record_offer`, after the seal."""
     import json as _json
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
 
     path = _offered_path(store, session_id or "")
     if path is None:

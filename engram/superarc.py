@@ -229,7 +229,7 @@ def build(root: Path, project: str) -> Path:
     pages = Path(root) / "pages"
     pages.mkdir(parents=True, exist_ok=True)
     path = pages / f"{page_name(project)}.md"
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     atomic_write(
         path,
         f"---\nname: {page_name(project)}\nkind: superarc\nprojects: [{project}]\n"

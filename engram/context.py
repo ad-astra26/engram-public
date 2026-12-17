@@ -160,7 +160,7 @@ def save(root: Path, ctx: Context) -> Path:
     guard_live_write(root)          # a stray process may not write the live graph
     p = path_for(root, ctx.id, ctx.src)
     p.parent.mkdir(parents=True, exist_ok=True)
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     # the store is owner-only, including this tree — 0600 from the temp file's first byte
     atomic_write(p, json.dumps(ctx.as_dict(), indent=1, ensure_ascii=False), private=True)
     return p
@@ -236,7 +236,7 @@ def update_index_for(root: Path, ctx: "Context") -> None:
             and (ln.split("\t")[1] if "\t" in ln else None) != ctx.id]
     rows = kept + _rows_for(ctx)
     try:
-        from engram.store import atomic_write
+        from engram.paths import atomic_write
         atomic_write(path, (header + "\n" if header else "") + "\n".join(rows) + ("\n" if rows else ""))
     except Exception as exc:                      # noqa: BLE001
         from engram import logs as _logs
@@ -596,7 +596,7 @@ def build_index(root: Path) -> int:
     text += "\n".join(rows) + ("\n" if rows else "")
     p = index_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     atomic_write(p, text, private=True)              # owner-only from the first byte, never chmodded after
     return len(rows)
 

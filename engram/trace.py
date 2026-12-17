@@ -285,8 +285,8 @@ def recorded(session_id: str) -> Recorded:
         return Recorded(frozenset(), frozenset(), frozenset())
     try:
         cur.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        paths.write_private_atomic(cur, json.dumps({"offset": end, "outcomes": sorted(outcomes, key=str),
-                                                    "tools": sorted(tools), "turns": sorted(turns)}))
+        paths.atomic_write(cur, json.dumps({"offset": end, "outcomes": sorted(outcomes, key=str),
+                                                    "tools": sorted(tools), "turns": sorted(turns)}), private=True)
     except OSError as exc:                             # a cursor we cannot write costs the next read, never an answer
         from engram import logs as _logs
         _logs.swallowed("trace", "writing the trace cursor", exc, advisory=True)
@@ -326,7 +326,7 @@ def set_position(transcript, n: int) -> None:
     """
     p = _position_path(transcript)
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    paths.write_private_atomic(p, json.dumps({"path": str(Path(transcript).resolve()), "bytes": int(n)}))
+    paths.atomic_write(p, json.dumps({"path": str(Path(transcript).resolve()), "bytes": int(n)}), private=True)
 
 
 @contextmanager
@@ -352,7 +352,7 @@ def mark_pending(transcript) -> None:
     """A capture was REFUSED this transcript's lock — leave a note for the holder."""
     p = _pending_path(transcript)
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    paths.write_private_atomic(p, "1")
+    paths.atomic_write(p, "1", private=True)
 
 
 def take_pending(transcript) -> bool:

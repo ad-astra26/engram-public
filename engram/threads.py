@@ -8,7 +8,7 @@ from pathlib import Path
 from engram import paths as _paths
 from engram import schema as _schema
 from engram.frames import _CONCRETE, concrete
-from engram.store import atomic_write
+from engram.paths import atomic_write
 
 SETTINGS: tuple[tuple[str, int, str], ...] = (
     ("later_arcs", 5,

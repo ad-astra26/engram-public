@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.5 — an update keeps your answers, nothing is left behind, and the slow cycle says where its time goes
+
+- **An install or `engram update` no longer asks the project question again.** It asked on every run, and pressing Enter
+  replaced an earlier choice with the default. A store that has an answer keeps it; only `--projects` changes it.
+- **A write that is interrupted no longer leaves a file behind forever.** Every file engram writes goes through one
+  writer with one naming rule, and the background worker now cleans up after an interrupted write in engram's own
+  folder and its backups as well as the store — on the machine this was found on, 3,349 such files had piled up.
+- **The background worker's slow cycle records how long each of its steps takes**, and a cycle stopped at its time
+  limit says which step it was in.
+- **Fewer, truer warnings.** The log no longer warns on every command that Claude Code did not report an exit status
+  (results come from the session transcript); a check now speaks only if those results stop arriving. New Claude Code
+  bookkeeping records are recognised instead of being logged as unknown.
+- **The background worker's sleep-aware timing keeps its own file**, so two processes never write the same one.
+
 ## 0.3.4 — laptops that sleep, updates that stop cleanly, and a clear start
 
 - **A laptop that slept is not a broken worker.** A background cycle that was running when the machine went to sleep

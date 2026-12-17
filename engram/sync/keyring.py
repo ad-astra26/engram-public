@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engram.paths import private_home, private_home_path
+from engram.paths import partial_path, private_home, private_home_path
 
 #: The keyring's reserved object "path" — sealed and named like any other object (see `engine`).
 KEYRING = "\x00keyring"
@@ -105,7 +105,9 @@ def device_secret_key() -> bytes:
 
     private_home()
     sk = os.urandom(_KEY_BYTES)
-    tmp = path.parent / f".device.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+    # the one staging grammar — mint-once is `os.link` (first writer wins, never a rename over), so this keeps
+    # its own create, and a killed mint's leftover is one the sweep can read.
+    tmp = partial_path(path)
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, "wb") as f:

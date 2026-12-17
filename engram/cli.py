@@ -28,7 +28,8 @@ from engram.chain import Chain, content_hash
 from engram.linter import Linter
 from engram import projects as _projects
 from engram import paths as _paths
-from engram.store import Store, page_hash, ATTEST_METHODS, atomic_write
+from engram.store import Store, page_hash, ATTEST_METHODS
+from engram.paths import atomic_write
 
 #: the ACT-R content sidechains. `session` is the time-sense chain, handled separately.
 CHAINS = {"proc", "epi", "idea", "mile"}
@@ -168,7 +169,8 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
 
     chosen = projects
     if chosen is None:
-        chosen = _ask_project_strategy()
+        _prior = re.search(r'(?m)^project_strategy\s*=\s*"([a-z]+)"', text)
+        chosen = _prior.group(1) if _prior else _ask_project_strategy()
     text = _upsert_flat_key(text, "project_strategy", f'"{chosen}"')
     # each OWNED section, commented, once, AFTER every flat key — a table must
     # come last, and a flat key appended after one would silently belong to it.
@@ -4106,14 +4108,6 @@ def cmd_observe(root: Path, command: str | None = None, exit_code: int | None = 
                 if isinstance(response, dict) and isinstance(response.get(key), int):
                     exit_code = response[key]
                     break
-            if exit_code is None:
-                from engram import logs as _logs
-                _logs.get("observe").warning(
-                    "no exit status in the PostToolUse payload — tried %s; "
-                    "tool_response keys present: %s; top-level keys: %s",
-                    ("exit_code", "exitCode", "returncode", "status"),
-                    sorted(response.keys()) if isinstance(response, dict) else type(response).__name__,
-                    sorted(hook.keys()) if isinstance(hook, dict) else type(hook).__name__)
     _sid_obs = _hook_session(root, hook) if hooked else session.current(root)
     if hooked and not _sid_obs:
         return 0                                   # (f): the door counted it; nothing session-keyed is written

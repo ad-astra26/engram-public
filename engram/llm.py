@@ -193,7 +193,7 @@ def _read_models(store_root: Path | None) -> dict:
 def _write_models(store_root: Path | None, doc: dict) -> None:
     from engram import paths
     try:
-        paths.write_private_atomic(_models_path(store_root), json.dumps(doc))
+        paths.atomic_write(_models_path(store_root), json.dumps(doc), private=True)
     except OSError as exc:
         from engram import logs as _logs
         _logs.swallowed("llm", "recording the live model list", exc, advisory=True)
@@ -542,9 +542,9 @@ def measure_output_chars(store_root: Path) -> dict:
     from engram import paths
     sizes = {op: int(math.ceil(p90 * OUTPUT_HEADROOM / 1000.0) * 1000)
              for op, (p90, _n) in sorted(_p90_output_chars(store_root).items())}
-    paths.write_private_atomic(Path(store_root) / OUTPUT_SIZES_FILE, json.dumps({
+    paths.atomic_write(Path(store_root) / OUTPUT_SIZES_FILE, json.dumps({
         "measured": datetime.now().isoformat(timespec="seconds"), "window_days": OUTPUT_WINDOW_DAYS,
-        "headroom": OUTPUT_HEADROOM, "sizes": sizes}, sort_keys=True))
+        "headroom": OUTPUT_HEADROOM, "sizes": sizes}, sort_keys=True), private=True)
     return sizes
 
 
@@ -586,7 +586,7 @@ def harness_store(key_source: Path | str | None = None) -> Path:
             continue
         text = source.read_text(encoding="utf-8")
         if not copy.is_file() or copy.read_text(encoding="utf-8") != text:
-            paths.write_private_atomic(copy, text)
+            paths.atomic_write(copy, text, private=True)
     return root
 
 
@@ -605,7 +605,7 @@ def _status_path(store_root: Path | None) -> Path:
             old = home / f"{prefix}{legacy}.json"
             if old.exists():
                 try:
-                    old.replace(path.with_name(path.name.replace("llm_status_", prefix)))
+                    old.replace(path.with_name(path.name.replace("llm_status_", prefix)))   # move-ok: a legacy name adopted
                 except OSError as exc:
                     from engram import logs as _logs
                     _logs.swallowed("llm", f"migrating {old.name} onto the store's identity", exc)

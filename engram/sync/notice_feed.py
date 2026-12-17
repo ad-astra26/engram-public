@@ -1,6 +1,8 @@
 """The client half of the notice feed — pull, dedupe, remember."""
 from __future__ import annotations
 
+from engram.paths import atomic_write  # the one writer
+
 import json
 import time
 import urllib.error
@@ -37,9 +39,7 @@ def _write(store_root: Path, doc: dict) -> None:
     p = feed_path(store_root)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.tmp")
-        tmp.write_text(json.dumps(doc), encoding="utf-8")
-        tmp.replace(p)              # atomic: a reader never sees half a file
+        atomic_write(p, json.dumps(doc))   # the one writer — a reader never sees half a file
     except OSError:
         pass                        # observability must never break the thing it observes
 

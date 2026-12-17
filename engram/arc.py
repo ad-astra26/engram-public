@@ -260,7 +260,7 @@ def _merge_links(path: Path, names: list[str]) -> "Path | None":
     line = "links: [" + ", ".join(merged) + "]"
     head = (re.sub(r"^links:\s*\[.*?\]\s*$", lambda _m: line, head, count=1, flags=re.M)
             if existing else head.rstrip("\n") + "\n" + line)
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     atomic_write(path, head + sep + body)
     return path
 

@@ -45,7 +45,7 @@ def save(root: Path, ptype: str, guard: dict, steps: list, outcome: dict,
     d = patterns_dir(root, ptype)
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{pid}.json"
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     atomic_write(p, json.dumps(rec, indent=1, sort_keys=True))     # the one write-aside home
     return pid
 

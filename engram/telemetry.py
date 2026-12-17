@@ -5,7 +5,6 @@ never rotates; `summary` reads them from there.
 """
 from __future__ import annotations
 
-from engram import portable as _portable_rename
 
 import json
 from datetime import datetime, timedelta
@@ -40,10 +39,8 @@ def _rotate_if_needed(store) -> None:
     stamp = _dt.now().strftime("%Y%m%dT%H%M%S")
     with (store.root / f"telemetry-{stamp}.jsonl").open("a", encoding="utf-8") as f:
         f.write("\n".join(rolled) + "\n")
-    from engram.store import partial_path
-    tmp = partial_path(path)                          # per-writer staging, never a shared name
-    tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
-    _portable_rename.replace(tmp, path)
+    from engram.paths import atomic_write
+    atomic_write(path, "\n".join(keep) + "\n")       # the one writer
 
 
 LOCK_WAIT_S = 0.25

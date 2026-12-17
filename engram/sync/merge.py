@@ -1,7 +1,7 @@
 """The reconciliation LADDER — a sync may never silently discard an edit."""
 from __future__ import annotations
 
-from engram import portable as _portable_rename
+from engram.paths import atomic_write_stream  # the one writer
 
 import hashlib
 import shutil
@@ -32,9 +32,7 @@ def base_set(store_root: Path, rel: str, content: bytes) -> None:
     """Record the reconciled state. Atomic, because a torn ancestor is worse than none."""
     p = base_path(store_root, rel)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.tmp")
-    tmp.write_bytes(content)
-    _portable_rename.replace(tmp, p)
+    atomic_write_stream(p, (content,))               # the one writer
 
 
 # ── frontmatter ──────────────────────────────────────────────────────────────────────────────────

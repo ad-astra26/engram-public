@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from engram.paths import private_home, private_home_path
+from engram.paths import partial_path, private_home, private_home_path
 
 #: 16 bytes. Enough that collision across every machine that will ever run Engram is not a risk worth
 #: modelling, and short enough to read in a path and a log line.
@@ -48,7 +48,9 @@ def device_id() -> str:
 
     private_home()                                    # 0700, unconditionally re-permissioned
     ident = _new_id()
-    tmp = path.parent / f".device.{os.getpid()}.{_new_id()[:8]}.tmp"
+    # the one staging grammar — mint-once is `os.link` (first writer wins, never a rename over), so this keeps
+    # its own create, and a killed mint's leftover is one the sweep can read.
+    tmp = partial_path(path)
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

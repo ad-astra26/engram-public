@@ -281,7 +281,9 @@ class ClaudeCodeAdapter(TerminalAdapter):
     NON_TURN_RECORDS = frozenset({"api-request-blob", "api-request", "api-request-shape", "queue-operation", "system",
                                   "last-prompt", "mode", "permission-mode", "atis-latch", "ai-title", "custom-title",
                                   "agent-name", "frame-link", "artifact-autoreact-ledger", "artifact-comment-monitor",
-                                  "cost-state", "continued-in"})
+                                  "cost-state", "continued-in",
+                                  "call-started", "session-owner", "api-request-route", "data-flow-records",
+                                  "tools-used"})
     _unknown_said: set = set()
 
     def admits(self, record) -> bool:

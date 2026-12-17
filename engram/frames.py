@@ -13,7 +13,8 @@ from pathlib import Path
 
 from engram import naming
 from engram import paths as _paths
-from engram.store import Store, atomic_write, atomic_write_stream
+from engram.store import Store
+from engram.paths import atomic_write, atomic_write_stream
 
 
 #: Mirrors `atomize`'s existing `min_atom_chars`. A guard, explicitly NOT a cap: decision 1c
@@ -926,6 +927,6 @@ def retire_over_bound(root, *, apply: bool = False) -> list[str]:
         if apply:
             dst = Path(root) / RETIRED_DIR / p.name
             dst.parent.mkdir(parents=True, exist_ok=True)
-            _portable_rename.replace(p, dst)
+            _portable_rename.replace(p, dst)   # move-ok: retired, never deleted
     return out
 

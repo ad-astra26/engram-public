@@ -117,7 +117,7 @@ def faults(root: Path) -> list[Fault]:
     try:
         p = _seen_path(root)
         p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        paths.write_private_atomic(p, json.dumps(now))
+        paths.atomic_write(p, json.dumps(now), private=True)
     except OSError as exc:
         from engram import logs as _logs
         _logs.swallowed("units", "remembering the units' restart counts", exc, advisory=False)

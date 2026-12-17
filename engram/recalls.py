@@ -60,7 +60,7 @@ def _backfill_locked(store) -> int:
     p = path(store)
     if p.exists():
         return 0
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     found = _gather(store)
     atomic_write(p, "".join(json.dumps(r) + "\n" for r in found))   # one write: the old state or the whole home
     return len(found)

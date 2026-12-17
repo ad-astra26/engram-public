@@ -51,21 +51,39 @@ def open_private_append(path: Path):
     return os.fdopen(fd, "a", encoding="utf-8")
 
 
-def write_private_atomic(path: "Path", text: str) -> None:
-    """Replace `path` so a reader sees the OLD file or the NEW one — and only the owner sees either."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.partial")
+#: ── THE WRITE-ASIDE: one staging grammar and one writer, for every module ─────────────────────────────
+#: They live HERE, the lowest layer, so no module keeps a second grammar to dodge an import cycle (`paths` had one,
+#: `<name>.<pid>.partial`, which the sweep could not read — its debris was never removed).
+
+def partial_path(path: Path) -> Path:
+    """The staging path for ONE writer of `path` — unique per writer, `.partial` by suffix."""
+    return path.with_name(f"{path.name}.{os.getpid()}-{os.urandom(4).hex()}.partial")   # not `uuid`: +20-35 ms on the session-end signal
+
+
+def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
+    """Write `text` so a concurrent reader sees the OLD file or the NEW one — never half of either."""
+    atomic_write_stream(path, (text,), private=private)
+
+
+def atomic_write_stream(path: Path, chunks, *, private: bool = False) -> None:
+    """`atomic_write`, from an iterable of `str`/`bytes` chunks — so a page is written without ever being
+    held whole (a checkpoint copies the old page's turns in chunks). The ONE home of the write-aside-
+    then-rename shape; `atomic_write` is this with one chunk. 🔑: EVERY write-aside-then-rename comes
+    here — a writer that names its own fixed temp file races a concurrent writer of the same file (one
+    renames it away, the other's `os.replace` raises `FileNotFoundError`). `private=True` creates the
+    temp file owner-only (0600) from its first byte, through `paths.open_private_write`, so the file
+    renamed into place was never readable by anyone else.
+    """
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = partial_path(path)
     try:
-        with open_private_write(tmp) as fh:
-            fh.write(text)
+        with (open_private_write(tmp, binary=True) if private else tmp.open("wb")) as fh:
+            for chunk in chunks:
+                fh.write(chunk.encode("utf-8") if isinstance(chunk, str) else chunk)
         _portable_rename.replace(tmp, path)
     except BaseException:
-        # a failed write leaves NOTHING: not a truncated target (untouched until the
-        # rename) and not a `.partial` the next sweep has to explain.
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:                    # silent-ok: the cleanup of a cleanup is not a new failure
-            pass
+        tmp.unlink(missing_ok=True)
         raise
 
 

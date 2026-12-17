@@ -11,7 +11,8 @@ from pathlib import Path
 from engram import projects as _projects
 
 from engram.chain import Chain, content_hash
-from engram.store import Store, atomic_write
+from engram.store import Store
+from engram.paths import atomic_write
 
 #: The ACT-R sidechains a note may target, and the page `kind` each produces. `idea` is absent on
 #: purpose: it has its own richer entrypoint (`engram idea`) that also records attribution.

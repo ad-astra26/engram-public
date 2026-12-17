@@ -180,7 +180,7 @@ def _carry_captured(survivor: Path, duplicate_text: str) -> None:
     the stamp stays.
     """
     from engram.digest import CHECKPOINT_STAMP
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
     stamp = re.compile(rf"^{re.escape(CHECKPOINT_STAMP)}\s*\n", re.M)
     if stamp.search(duplicate_text.split("\n---\n", 1)[0] + "\n"):
         return
@@ -204,7 +204,7 @@ def unmerge(root: Path, duplicate: str) -> None:
         raise FileNotFoundError(f"{duplicate!r} is not in {RETIRED_DIR}/ — nothing to unmerge")
     if back.exists():
         raise FileExistsError(f"a page named {duplicate!r} exists again — refusing to overwrite it")
-    gone.replace(back)
+    gone.replace(back)   # move-ok: a retired page moved back, never rewritten
     _rename.record(Store(Path(root)), duplicate, duplicate)
 
 

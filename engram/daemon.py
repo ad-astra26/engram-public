@@ -17,7 +17,8 @@ from engram import logs
 from engram import mcp_reap
 from engram.linter import Linter
 from engram.links import suggest_links
-from engram.store import Store, atomic_write, page_hash
+from engram.store import Store, page_hash
+from engram.paths import atomic_write
 
 
 class AlreadyHeld(Exception):
@@ -220,9 +221,18 @@ def tick(root: Path, attest_runner=None) -> dict:
     """One maintenance cycle. Returns the status it also writes to store/daemon_status.json."""
     _slow_started = time.perf_counter()                     # the SLOW lane's real duration
     store = Store(root)
-    store.harden()
+    store.harden()                                          # enforce owner-only perms every tick
+    # every step below runs inside a named stage, so a slow cycle says where its time went and a cycle
+    # killed at its ceiling says which stage it was in. A mark closes the stage before it.
+    from engram import lanes as _lanes_st
+    _stages = _lanes_st.Stages(_lanes_st.SLOW)
+    # 🚨 the daemon reclaims its OWN abandoned claims. It is the actor that claims records,
+    # so it is the actor that owes them a liveness contract — before this, `reclaim` ran only when a
+    # human closed a session, and every daemon restart stranded the drain it was running.
+    _stages.enter("queue-maintenance")
     from engram import queue as _queue_maint
     out_maint = _queue_maint.maintain(root)
+    _stages.enter("session-pages")
     try:
         from engram import cli as _cli_catchup
         out_maint["sessions_paged"] = _cli_catchup.catch_up_sessions(
@@ -231,18 +241,21 @@ def tick(root: Path, attest_runner=None) -> dict:
         from engram import logs as _logs
         _logs.swallowed("daemon", "paging the sessions that are over without a page", exc, advisory=False)
     # a stale FAILED model status is re-checked here, so an idle engram's red can clear (or be renewed).
+    _stages.enter("model-reverify")
     try:
         from engram import llm as _llm_reverify
         out_maint["model_reverified"] = _llm_reverify.reverify(root)
     except Exception as exc:                  # a maintenance extra may never fail the whole tick
         from engram import logs as _logs
         _logs.swallowed("daemon", "re-verifying a stale model failure", exc, advisory=False)
+    _stages.enter("recall-gauge")
     try:
         from engram import doctor as _doctor_recall
         out_maint["recall"] = _doctor_recall.measure_recall(root).get("rate")
     except Exception as exc:                  # a maintenance extra may never fail the whole tick
         from engram import logs as _logs
         _logs.swallowed("daemon", "measuring the recall gauge", exc, advisory=False)
+    _stages.enter("trace-maintenance")
     from engram import trace as _trace_maint
     try:
         out_trace_maint = _trace_maint.maintain(root)
@@ -251,19 +264,29 @@ def tick(root: Path, attest_runner=None) -> dict:
         _logs.swallowed("daemon", "sweeping expired session traces", exc, advisory=False)
         out_trace_maint = {"swept": 0, "bytes": 0}
     # MEASURE what each op writes, so a call's time limit follows the model as it is now. No model call.
+    _stages.enter("op-sizes")
     try:
         from engram import llm as _llm_sizes
         out_maint["op_output_sizes"] = len(_llm_sizes.measure_output_chars(root))
     except Exception as exc:                  # a maintenance extra may never fail the whole tick
         from engram import logs as _logs
         _logs.swallowed("daemon", "measuring each op's output size", exc, advisory=False)
+    _stages.enter("staging-sweep")
     from engram import partials as _partials
-    try:
-        partials_swept = len(_partials.sweep(root))
-    except Exception as exc:                  # a maintenance extra may never fail the whole tick
-        from engram import logs as _logs
-        _logs.swallowed("daemon", "sweeping stale .partial staging files", exc, advisory=False)
-        partials_swept = 0
+    # 5 — AND the private home: `lane_state/`, `queue/`, `releases/` live there, and 3,339 abandoned lane-state
+    # files sat in it because this swept the store alone. Each home separately, so one failing cannot hide the other.
+    from engram import paths as _paths_home
+    partials_swept, legacy_swept = 0, []
+    _priv, _root = _paths_home.private_home_path().resolve(), Path(root).resolve()
+    # A store INSIDE the private home (the Windows default, `~/.engram/store`) is walked once, as part of the home.
+    for _home in ([_priv] if _priv == _root or _priv in _root.parents else [_root, _priv]):
+        try:
+            partials_swept += len(_partials.sweep(_home, legacy=legacy_swept))
+        except Exception as exc:              # a maintenance extra may never fail the whole tick
+            from engram import logs as _logs
+            _logs.swallowed("daemon", f"sweeping abandoned staging files under {_home}", exc, advisory=False)
+    partials_swept -= len(legacy_swept)
+    _stages.enter("framing-top-up")
     try:
         from engram import frames_gate as _frames_gate
         out_maint["framing_queued"] = len(_frames_gate.top_up(root))
@@ -272,14 +295,19 @@ def tick(root: Path, attest_runner=None) -> dict:
     except Exception as exc:                  # a maintenance extra may never fail the whole tick
         from engram import logs as _logs
         _logs.swallowed("daemon", "topping up the framing queue", exc, advisory=False)
+    _stages.enter("build-index")
     chain = Chain(store.log_path)
     auto_atomized: list[str] = []
     merged: list[str] = []
     pages = store.build_index(deep=True)
+    _stages.enter("seal")
     newly_sealed = seal_changed(store, chain)
+    _stages.enter("attestations")
     refuted = run_attestation_checks(store, runner=attest_runner)  # self-check tested attestations
+    _stages.enter("cross-refs")
     cross_refs = derive_cross_refs(store, config.load(root).cross_ref_min_projects)  # link-graph corroboration
 
+    _stages.enter("disputes")
     from engram import context as _context, miners as _miners
     from engram.advise import ledger as _ledger
 
@@ -292,30 +320,39 @@ def tick(root: Path, attest_runner=None) -> dict:
     expired = _context.expire_verdicts(root, config.load(root).dispute_verdict_ttl_days)
     _context.render_disputes(root)
 
+    _stages.enter("patterns")
     from engram.patterns import miners as _pminers
     mined = _pminers.mine_all(root)
 
+    _stages.enter("infra-probes")
     from engram import probes as _probes
     infra = _probes.confirm_infra(store)
+    _stages.enter("commits")
     commits = confirm_commits(store)
     # phase 6 — the DERIVED layers (wiki hubs · arc skeletons · the session brief). Rebuilt
     # every pass so a summary can never disagree with what it summarises; bounded by MAX_WIKI_PAGES
     # because a synthesis that can write unboundedly is how turned 168 pages into 1,120.
+    _stages.enter("synthesis")
     from engram import synthesis as _synth
     derived = _synth.synthesise(store, apply=True)
+    _stages.enter("lint")
     defects = Linter(store).run()
+    _stages.enter("link-suggestions")
     suggestions = suggest_links(store, backend="lexical")
 
     drained = 0
     # control sockets are per-store and named by hash, so a deleted or moved store leaves one
     # behind forever in the user's private dir. Identified by sidecar, never by "nobody answers".
+    _stages.enter("run-dir-sweep")
     from engram.control import sweep_run_dir
     swept = sweep_run_dir(root)
     # keep the semantic row-vector cache warm. Bounded per tick (69 ms/row) so a cold corpus
     # converges over a few ticks instead of turning one into a minute of unrelated work.
+    _stages.enter("embeddings")
     from engram import control as _control, embed as _embed
     _model = _control._warm_model(root)
     embedded = _embed.refresh(store, _model) if _model is not None else 0
+    _stages.enter("status")
     status = {
         "pages": pages,
         "digests_drained": drained,
@@ -342,6 +379,19 @@ def tick(root: Path, attest_runner=None) -> dict:
         "perms_ok": store.perms_ok(),
         "mcp_reaped": len(mcp_reap.reap()),
     }
+    _stages.enter("corpus-faults")
+    _log = logs.get("daemon")
+    try:
+        from engram import health as _health, quality as _quality
+        _corpus_faults = _quality.faults(root)
+        for _f in _corpus_faults:
+            _log.error("corpus fault: %s (%d) — %s", _f.name, _f.count, _f.detail)
+        _health.save_corpus(root, _corpus_faults)       # and to the sessions, not the journal alone
+        from engram import site_check as _site_check
+        _site_check.run_scheduled(root)                 # only where `site_origin` is declared
+    except Exception as _exc:              # noqa: BLE001 — a diagnostic may never kill the tick
+        _log.error("could not compute corpus faults: %s: %s", type(_exc).__name__, _exc)
+    _stages.enter("finish")
     store.root.mkdir(parents=True, exist_ok=True)
     from engram import lanes as _lanes
     _lanes.record_completion(_lanes.SLOW, int((time.perf_counter() - _slow_started) * 1000))
@@ -371,6 +421,7 @@ def tick(root: Path, attest_runner=None) -> dict:
     # field-never-reached-the-file mistake, one key along.
     status["trace_maintenance"] = out_trace_maint
     status["partials_swept"] = partials_swept                  # above the write likewise
+    status["legacy_swept"] = len(legacy_swept)                 # 6: the old names, removed once
     if out_trace_maint.get("swept"):
         logs.get("daemon").info(
             "swept %d session trace(s), %.1f MB — traces whose knowledge is captured or whose "
@@ -380,20 +431,10 @@ def tick(root: Path, attest_runner=None) -> dict:
         logs.get("daemon").warning(
             "reclaimed %d abandoned claim(s) — a worker died mid-drain and nothing else would have "
             "handed them back", out_maint["reclaimed"])
+    status["stage_ms"] = _stages.close()                       # where this cycle's time went
     atomic_write(store.root / "daemon_status.json", json.dumps(status, indent=2))
     from engram import telemetry
-    telemetry.record(store, "tick", status)
-    _log = logs.get("daemon")
-    try:
-        from engram import health as _health, quality as _quality
-        _corpus_faults = _quality.faults(root)
-        for _f in _corpus_faults:
-            _log.error("corpus fault: %s (%d) — %s", _f.name, _f.count, _f.detail)
-        _health.save_corpus(root, _corpus_faults)       # and to the sessions, not the journal alone
-        from engram import site_check as _site_check
-        _site_check.run_scheduled(root)                 # only where `site_origin` is declared
-    except Exception as _exc:              # noqa: BLE001 — a diagnostic may never kill the tick
-        _log.error("could not compute corpus faults: %s: %s", type(_exc).__name__, _exc)
+    telemetry.record(store, "tick", status)   # log the snapshot for the article's real numbers
 
     return status
 

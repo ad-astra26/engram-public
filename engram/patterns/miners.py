@@ -115,8 +115,8 @@ def steps_of(session_id: str) -> list[tuple[str, int]]:
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # verdicts as PAIRS: a `tool_use_id` of None is a key JSON would turn into the string "null"
-        _paths.write_private_atomic(path, json.dumps({"offset": end, "cands": state["cands"],
-                                                      "verdicts": list(state["verdicts"].items())}))
+        _paths.atomic_write(path, json.dumps({"offset": end, "cands": state["cands"],
+                                                      "verdicts": list(state["verdicts"].items())}), private=True)
     except OSError as exc:                         # a summary we cannot write costs the next read, never an answer
         from engram import logs as _logs
         _logs.swallowed("patterns.miners", "writing the steps summary", exc, advisory=True)

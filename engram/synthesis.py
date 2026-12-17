@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from engram import grounding
-from engram.store import atomic_write
+from engram.paths import atomic_write
 from datetime import date
 
 #: A cluster must have at least this many atoms to be worth a hub page. Below it the "wiki" page

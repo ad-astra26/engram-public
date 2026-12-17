@@ -1,6 +1,7 @@
 """Encrypted backups — an off-box-safe snapshot of the store."""
 from __future__ import annotations
 
+from engram.paths import partial_path  # the one staging grammar
 from engram import portable as _portable_rename
 
 from engram import portable as _portable
@@ -72,8 +73,8 @@ def _read_store_id(root: Path) -> dict | None:
 
 def _write_store_id(root: Path, ident: str, here: str) -> None:
     try:
-        from engram.paths import write_private_atomic
-        write_private_atomic(Path(root) / STORE_ID_FILE, json.dumps({"id": ident, "path": here}, sort_keys=True))
+        from engram.paths import atomic_write
+        atomic_write(Path(root) / STORE_ID_FILE, json.dumps({"id": ident, "path": here}, sort_keys=True), private=True)
     except Exception as exc:                            # noqa: BLE001 — a store we cannot write still has an identity
         from engram import logs as _logs
         _logs.swallowed("vault", "writing the store's identity", exc)
@@ -193,7 +194,7 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
     out_path = Path(out_path) if out_path else default_out(store_root)
     _private_dir(out_path.parent)         # the perimeter is owner-only before anything lands
     _require_disk_headroom(store_root, out_path.parent)   # never fill a shared disk
-    staged = out_path.with_suffix(out_path.suffix + ".partial")
+    staged = partial_path(out_path)       # the one grammar — per writer, so two backups never share a staging file
     mac = hmac.new(_mac_key(key.read_bytes()), digestmod=hashlib.sha256)
     header_len = len(_MAGIC) + mac.digest_size
     try:
@@ -216,7 +217,7 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
             sf.flush()
             sf.seek(0)
             sf.write(_MAGIC + mac.digest())   # Encrypt-then-MAC: the MAC covers the ciphertext
-        _portable_rename.replace(staged, out_path)          # atomic: it is a snapshot only once complete
+        _portable_rename.replace(staged, out_path)   # staged-rename: the MAC is written by SEEKING back, so not chunks; atomic
     finally:
         staged.unlink(missing_ok=True)
 
@@ -228,15 +229,17 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
         if out_path.resolve() != latest.resolve():
             _point_latest_at(out_path, latest)
         _prune(out_path.parent)
+        # the backup directory is neither the store nor the private home, so the slow tick's sweep never reaches
+        # it — vault owns it, and sweeps it: a backup killed mid-write (or mid-`latest` swap) leaves a staging file whose
+        # writer is gone, and the next backup removes it. `pre-upgrade/` sits inside and is swept with it.
+        from engram import partials as _partials
+        _partials.sweep(out_path.parent)
     return out_path
 
 
 def _point_latest_at(snapshot: Path, latest: Path) -> None:
     """Make `latest` a HARD LINK to `snapshot`, atomically; a copy only where a link is impossible."""
-    tmp = latest.with_name(latest.name + f".tmp-{os.getpid()}")
-    # A run killed between `link` and `replace` leaves `tmp` as a LINK to an older snapshot. It must be
-    # removed, never opened: the copy branch's `O_TRUNC` would truncate that snapshot through it, and
-    # `link` onto a taken name fails with EEXIST and would fall back to a copy for no reason.
+    tmp = partial_path(latest)
     tmp.unlink(missing_ok=True)
     try:
         try:
@@ -248,7 +251,7 @@ def _point_latest_at(snapshot: Path, latest: Path) -> None:
             tmp.unlink(missing_ok=True)
             with open(snapshot, "rb") as src, os.fdopen(_open_private(tmp), "wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)   # streamed: never the whole snapshot in memory
-        _portable_rename.replace(tmp, latest)
+        _portable_rename.replace(tmp, latest)   # staged-rename: a HARD LINK to the snapshot (or its copy), not new content
     finally:
         tmp.unlink(missing_ok=True)
 

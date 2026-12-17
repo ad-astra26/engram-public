@@ -46,7 +46,7 @@ def unavailable_reason() -> str | None:
 
 def _write_endpoint(path: Path, port: int, token: bytes) -> None:
     from engram import paths
-    paths.write_private_atomic(path, f"{port} {token.hex()}\n")
+    paths.atomic_write(path, f"{port} {token.hex()}\n", private=True)
 
 
 def _read_endpoint(path: Path) -> tuple[int, bytes]:

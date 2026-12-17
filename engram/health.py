@@ -33,8 +33,8 @@ def save_corpus(root: Path, faults: "list[Fault]") -> None:
     from engram import paths
     try:
         _dir().mkdir(parents=True, exist_ok=True, mode=0o700)
-        paths.write_private_atomic(_corpus_path(root), json.dumps(
-            {"at": time.time(), "faults": [asdict(f) for f in faults]}))
+        paths.atomic_write(_corpus_path(root), json.dumps(
+            {"at": time.time(), "faults": [asdict(f) for f in faults]}), private=True)
     except Exception as exc:                            # noqa: BLE001 — a diagnostic may never kill the tick
         from engram import logs as _logs
         _logs.swallowed("health", "saving the corpus faults", exc, advisory=False)
@@ -67,7 +67,7 @@ def save_recall(root: Path, score: dict, *, by: str) -> None:
     samples = [x for x in _recall_samples(root) if now - float(x.get("at") or 0) <= _RECALL_KEEP_S]
     samples.append({"at": now, "by": by, **keep})
     _dir().mkdir(parents=True, exist_ok=True, mode=0o700)
-    paths.write_private_atomic(recall_path(root), json.dumps({"samples": samples}))
+    paths.atomic_write(recall_path(root), json.dumps({"samples": samples}), private=True)
 
 
 def read_recall(root: Path) -> dict | None:
@@ -96,7 +96,7 @@ def save_paraphrases(root: Path, score: dict) -> None:
     from engram import paths
     keep = {k: score.get(k) for k in ("asked", "answered", "rate", "present", "total", "none", "partial")}
     _dir().mkdir(parents=True, exist_ok=True, mode=0o700)
-    paths.write_private_atomic(paraphrases_path(root), json.dumps({"at": time.time(), **keep}))
+    paths.atomic_write(paraphrases_path(root), json.dumps({"at": time.time(), **keep}), private=True)
 
 
 def read_paraphrases(root: Path) -> dict | None:
@@ -181,7 +181,7 @@ def publish(root: Path) -> None:
     try:
         faults = verdict(root)
         _dir().mkdir(parents=True, exist_ok=True, mode=0o700)
-        paths.write_private_atomic(_path(root), json.dumps({"at": time.time(), "faults": [asdict(f) for f in faults]}))
+        paths.atomic_write(_path(root), json.dumps({"at": time.time(), "faults": [asdict(f) for f in faults]}), private=True)
     except Exception as exc:                            # noqa: BLE001 — the lane goes on; the STALE file then says so
         from engram import logs as _logs
         _logs.swallowed("health", "publishing the verdict", exc, advisory=False)
@@ -236,7 +236,7 @@ def _remember(path: Path, names: "list[str]") -> None:
     from engram import paths
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        paths.write_private_atomic(path, json.dumps({"names": names, "at": time.time()}))
+        paths.atomic_write(path, json.dumps({"names": names, "at": time.time()}), private=True)
     except Exception as exc:                            # noqa: BLE001 — a notice may never break a prompt
         from engram import logs as _logs
         _logs.swallowed("health", "remembering what a session was told", exc, advisory=True)

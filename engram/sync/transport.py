@@ -1,6 +1,8 @@
 """Where sealed objects go — and the seam that keeps the server REPLACEABLE."""
 from __future__ import annotations
 
+from engram.paths import atomic_write_stream  # the one writer
+
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -90,9 +92,7 @@ class FilesystemTransport:
         """Write one object ATOMICALLY — temp file then `rename`."""
         p = self._path(oid)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.tmp")
-        tmp.write_bytes(blob)
-        tmp.replace(p)
+        atomic_write_stream(p, (blob,))              # the one writer
 
     def get(self, oid: str) -> bytes | None:
         p = self._path(oid)

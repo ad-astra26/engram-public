@@ -78,7 +78,7 @@ def is_current(store) -> bool:
 
 
 def _write_stamp(store) -> None:
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
 
     _dir(store.root).mkdir(parents=True, exist_ok=True)
     atomic_write(_stamp_path(store.root), json.dumps(current_stamp(store)))
@@ -106,7 +106,7 @@ def _load(root: Path, page: str) -> dict:
 def note_event(store, ev) -> None:
     """Fold ONE attest-chain event into the sidecars. Called from `Chain.append`, inside its lock."""
     from engram import attest as _attest
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
 
     if ev.kind not in ("attest", "refute"):
         return
@@ -135,7 +135,7 @@ STAMP_DEPENDS_ON_LOG: dict[str, str] = {
 
 def _touch_half(store, prefix: str) -> None:
     """Advance ONLY the `prefix` half of the stamp, leaving the other half exactly as found."""
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
 
     path = _stamp_path(store.root)
     if not path.exists():
@@ -174,7 +174,7 @@ def note_log_event(store, ev) -> None:
 def rebuild(store, events) -> None:
     """Derive every sidecar from the chain in ONE pass, then stamp. The fallback path's repair."""
     from engram import attest as _attest
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
 
     recs: dict[str, dict] = {}
     _kind = _attest.kind_reader(store.root)
@@ -218,7 +218,7 @@ def rebuild_cocite(store) -> None:
     """Derive the co-citation groups from the log chain in ONE pass. Called by `rebuild`."""
     from engram.chain import Chain
     from engram import cites as _cites, rename as _rename
-    from engram.store import atomic_write
+    from engram.paths import atomic_write
 
     mapping = renames(store.root) or _rename.rename_map(store)
     groups: dict[str, set] = {}

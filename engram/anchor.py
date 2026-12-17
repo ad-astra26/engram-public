@@ -1,7 +1,6 @@
 """the daily genesis block + Bitcoin anchor."""
 from __future__ import annotations
 
-from engram import portable as _portable_rename
 
 import hashlib
 
@@ -234,11 +233,8 @@ def upgrade_pending(store: Store) -> dict:
         if improved:
             ctx = BytesSerializationContext()
             ts.serialize(ctx)
-            from engram.store import partial_path
-            tmp = partial_path(path)          # per-writer staging, never a shared name
-            tmp.write_bytes(ctx.getbytes())
-            import os
-            _portable_rename.replace(tmp, path)
+            from engram.paths import atomic_write_stream
+            atomic_write_stream(path, (ctx.getbytes(),))   # the one writer
             report["upgraded"] += 1
     return report
 

@@ -175,7 +175,7 @@ def _write(rec: dict, state: str) -> bool:
         d = queue_dir(state)
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         p = d / f"{rec['id']}.json"
-        from engram.store import atomic_write
+        from engram.paths import atomic_write
         atomic_write(p, json.dumps(rec, ensure_ascii=False, indent=1), private=True)
         return True
     except Exception as exc:
@@ -220,7 +220,7 @@ def _move(rid: str, frm: str, to: str) -> bool:
     try:
         dst = path_for(rid, to)
         dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        src.replace(dst)
+        src.replace(dst)   # move-ok: a record changes state by moving between state directories
         return True
     except OSError as exc:
         from engram import logs as _logs

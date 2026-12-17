@@ -11,7 +11,8 @@ from pathlib import Path
 from engram import projects as _projects
 
 from engram import schema as _schema
-from engram.store import Store, atomic_write, namespace_of
+from engram.store import Store, namespace_of
+from engram.paths import atomic_write
 
 DUPLICATE_FLOOR = 0.55
 

@@ -8,7 +8,8 @@ import re
 from datetime import date
 
 from engram.chain import Chain, content_hash
-from engram.store import Store, atomic_write
+from engram.store import Store
+from engram.paths import atomic_write
 
 _SECTION = re.compile(r"(?m)^##\s+(.+)$")
 

@@ -1,6 +1,8 @@
 """Change-driven sync — the trigger is the store moving, not the clock."""
 from __future__ import annotations
 
+from engram.paths import atomic_write  # the one writer
+
 import hashlib
 import json
 import time
@@ -88,10 +90,8 @@ def record_status(root: Path, state: State, fingerprint_at_sync: str | None = No
     p = status_path(root)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f".{p.name}.tmp")
-        tmp.write_text(json.dumps({"last_sync": state.last_sync, "last_error": state.last_error,
-                                   "fingerprint": fingerprint_at_sync}), encoding="utf-8")
-        tmp.replace(p)
+        atomic_write(p, json.dumps({"last_sync": state.last_sync, "last_error": state.last_error,
+                                    "fingerprint": fingerprint_at_sync}))
     except OSError:
         pass                       # observability must never break the thing it observes
 

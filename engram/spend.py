@@ -95,7 +95,7 @@ def record(root: Path | None = None, tokens: int = 0, *,
     for old in sorted(data)[:-KEEP_DAYS]:        # keep the file bounded without a sweeper
         data.pop(old, None)
     try:
-        from engram.store import atomic_write
+        from engram.paths import atomic_write
         atomic_write(_path(), json.dumps(data, indent=2, sort_keys=True), private=True)
     except OSError as exc:
         from engram import logs as _logs

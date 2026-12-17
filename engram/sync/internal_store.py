@@ -23,17 +23,17 @@ def read(store_root: Path | str, name: str) -> dict:
 
 def write(store_root: Path | str, name: str, doc: dict) -> Path:
     """Replace the record. Private from the creating syscall, and ATOMIC."""
-    from engram.paths import write_private_atomic
+    from engram.paths import atomic_write
 
     target = path_for(store_root, name)
-    write_private_atomic(target, json.dumps(doc, indent=1))
+    atomic_write(target, json.dumps(doc, indent=1), private=True)
     return target
 
 
 def update(store_root: Path | str, name: str, mutate) -> dict:
     """Read-modify-write the record under an EXCLUSIVE LOCK. The only safe way to change one."""
     from engram.chain import _lock, _unlock
-    from engram.paths import write_private_atomic
+    from engram.paths import atomic_write
 
     target = path_for(store_root, name)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +44,7 @@ def update(store_root: Path | str, name: str, mutate) -> dict:
             doc = read(store_root, name)
             returned = mutate(doc)
             doc = returned if isinstance(returned, dict) else doc
-            write_private_atomic(target, json.dumps(doc, indent=1))
+            atomic_write(target, json.dumps(doc, indent=1), private=True)
             return doc
         finally:
             _unlock(lf)

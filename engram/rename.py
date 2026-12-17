@@ -171,7 +171,7 @@ def _write_lines(path: Path, chunks, only_if=None) -> bool:
     back byte-exact. With `only_if`, the file is replaced only when it answers true once the chunks are
     spent; True when written.
     """
-    from engram.store import atomic_write_stream
+    from engram.paths import atomic_write_stream
     staged: list = []
 
     def _encoded():
@@ -182,13 +182,21 @@ def _write_lines(path: Path, chunks, only_if=None) -> bool:
     if only_if is None:
         atomic_write_stream(path, _encoded(), private=True)
         return True
-    import tempfile
-    with tempfile.TemporaryDirectory(dir=Path(path).parent) as scratch:
-        probe = Path(scratch) / Path(path).name
+    import shutil
+
+    from engram.paths import partial_path
+    # the scratch directory is named by the one grammar — a `tempfile` name here was a `tmpXXXX` directory beside
+    # the pages that a killed run left forever; this one the sweep removes once its writer is gone.
+    scratch = partial_path(Path(path))
+    scratch.mkdir(mode=0o700)
+    try:
+        probe = scratch / Path(path).name
         atomic_write_stream(probe, _encoded(), private=True)
         if not only_if():
             return False
-        _portable_rename.replace(probe, path)                   # same directory: atomic, and the scratch dir is removed after
+        _portable_rename.replace(probe, path)   # staged-rename: published only if `only_if` still holds; same filesystem
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     return True
 
 
@@ -242,7 +250,7 @@ def rename_many(store, pairs, *, into_existing: bool = False) -> dict:
             from engram.frames import RETIRED_DIR
             gone = store.root / RETIRED_DIR / src.name
             gone.parent.mkdir(parents=True, exist_ok=True)
-            src.replace(gone)                     # MOVED, never deleted: `dedupe.unmerge` moves it back
+            src.replace(gone)   # move-ok: MOVED, never deleted: `dedupe.unmerge` moves it back
             retired.add(src)
             renamed += 1
             continue
