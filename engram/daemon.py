@@ -655,7 +655,7 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
         for _lane in _lanes.LANES:
             _spawn(_lane)
     n = 0
-    moved = False
+    moved = stopping = False
     try:
         while max_ticks is None or n < max_ticks:
             if max_ticks is None and _release_moved():
@@ -680,9 +680,11 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
                               sync_state=sync_state)
     except _ReleaseMoved:
         moved = True
+    except _Shutdown:
+        stopping = True               # asked to exit (`engram update`): drain like a release move, then do NOT re-exec
     finally:
         lane_stop.set()               # ask the lane threads to finish their current wait and exit
-        if moved:
+        if moved or stopping:
             _drain_lanes(list(lane_threads.values()))
         if server is not None:
             server.close()
@@ -772,6 +774,12 @@ def _run_due_lanes(root: Path) -> None:
         _logs.swallowed("daemon", "running due lanes", exc)
 
 
+class _Shutdown(Exception):
+    """`engram update` asked the daemon to exit (the `shutdown` op): it drains its lanes and exits, so a
+    cycle in flight is never killed by an upgrade and never counted as an error.
+    """
+
+
 def _wait_cadence(root: Path, interval: float, store: Store, pending: set,
                   pinned: bool = False, sync_state=None) -> None:
     """Wait out the cadence, running any slow op the control thread scheduled."""
@@ -784,6 +792,10 @@ def _wait_cadence(root: Path, interval: float, store: Store, pending: set,
             return                                  # the loop re-executes on the new release at its top
         if pending:
             op = pending.pop()
+            if op == "shutdown":
+                # OUTSIDE the try below: its `except Exception` keeps one failed op from killing the daemon, and it
+                # caught this too — the first version logged the shutdown as a failed op and kept running.
+                raise _Shutdown()
             try:
                 if op == "config-reload":
                     if not pinned:

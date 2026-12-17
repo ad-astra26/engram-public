@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.4 — laptops that sleep, updates that stop cleanly, and a clear start
+
+- **A laptop that slept is not a broken worker.** A background cycle that was running when the machine went to sleep
+  was killed on waking and reported as an error ("exceeded 900 s"): its running time counted the whole night. Running
+  time now counts only time the machine was awake, and a cycle no one is watching still reads as stalled.
+- **`engram update` stops the background worker by asking it**, waits for it to finish what it is doing, and only then
+  installs. A cycle stopped for an upgrade is never counted as an error.
+- **Every install ends with what to do next** and a link to the getting-started guide, which now has a "right after
+  installing" section. The installer no longer lists the Claude Code steps it has just done.
+- **`engram doctor` is calm on a new store**: "nothing to measure yet" is information, not a warning; on Windows it says
+  who can open the store instead of "cannot tell".
+- **`engram update` handles a slow network**: it retries, says plainly when GitHub cannot be reached, and can continue
+  when only the release notes are unreadable.
+
 ## 0.3.3 — Windows: the background worker and backups
 
 - **Daily backups work on Windows.** The backup holds the store's locks while it reads, and Windows locks are

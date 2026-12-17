@@ -74,7 +74,7 @@ CLIENT_TIMEOUT_S = 2.0
 
 #: Ops that take tens of seconds. They are acknowledged immediately and run by the daemon loop, so a
 #: `tick` request never blocks the socket for other callers (see the module docstring).
-SLOW_OPS = {"tick", "reindex"}
+SLOW_OPS = {"tick", "reindex", "shutdown"}
 
 #: Ops answered INLINE (the caller needs the result) that the main loop must ALSO be told about.
 #: `config-reload` is the case: the reply carries the values now in force, and the loop has to break
@@ -243,6 +243,11 @@ def _op_advisor_down(root: Path, args: dict) -> object:
         _logs.get("daemon").critical("FATAL: cannot restart the advisor: %s: %s",
                                      type(exc).__name__, exc)
         return {"fatal": f"{type(exc).__name__}: {exc}", "reason": reason}
+
+@op("shutdown", "finish the current wait and exit cleanly — an update asks this before it installs")
+def _op_shutdown(root: Path, args: dict) -> object:
+    return {"scheduled": "shutdown"}
+
 
 @op("tick", "run a full maintenance sweep now (~90s on a 1k-page store — scheduled, not awaited)")
 def _op_tick(root: Path, args: dict) -> object:

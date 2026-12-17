@@ -77,3 +77,39 @@ def test_a_release_from_before_store_formats_is_format_1(monkeypatch):
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
     monkeypatch.setattr(cli, "_fetch", fetch)
     assert cli._release_format("v0.2.0") == 1
+
+
+def test_a_slow_handshake_is_retried_not_reported_as_unreachable(monkeypatch):
+    """"""
+    import io
+    calls = {"n": 0}
+
+    def flaky(url, timeout):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise TimeoutError("_ssl.c:993: The handshake operation timed out")
+        return io.BytesIO(b'{"tag_name": "v9.9.9"}')
+    monkeypatch.setattr("urllib.request.urlopen", flaky)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert "v9.9.9" in cli._fetch("https://example.invalid/x") and calls["n"] == 3
+
+
+def test_an_unreachable_github_says_so_and_never_advises_a_downgrade(monkeypatch, tmp_path, capsys):
+    def down(url):
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(cli, "_fetch", down)
+    assert cli.cmd_update(tmp_path, check=True) == 1
+    out = capsys.readouterr().out
+    assert "connection" in out and "--to" not in out, out
+
+
+def test_unreadable_release_notes_never_block_a_confirmed_update(net, tmp_path, capsys, monkeypatch):
+    real = cli._fetch
+
+    def notes_down(url):
+        if url.endswith("CHANGELOG.md"):
+            raise TimeoutError("timed out")
+        return real(url)
+    monkeypatch.setattr(cli, "_fetch", notes_down)
+    assert cli.cmd_update(tmp_path, yes=True) == 0
+    assert "could not read" in capsys.readouterr().out and net.ran, "the update was blocked by its release notes"

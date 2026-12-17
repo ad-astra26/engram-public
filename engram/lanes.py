@@ -96,11 +96,72 @@ def record_draining(lane: str, what: str) -> None:
         _logs.swallowed("lanes", f"stamping the record a {lane} cycle drains", exc, advisory=True)
 
 
+SUSPEND_GAP_S = 120.0
+#: How often a long cycle's awake time is written to its lane file (the backstop's state survives a daemon restart).
+AWAKE_SAVE_S = 30.0
+_AWAKE: dict = {}
+
+
+def awake_step(prev: float, now: float) -> float:
+    """The running time between two checks — 0 for a gap only a suspended machine (or a clock set back)
+    produces.
+    """
+    d = now - prev
+    return d if 0 <= d <= SUSPEND_GAP_S else 0.0
+
+
+def _save_awake(lane: str, awake: float, now: float) -> None:
+    """Write a running cycle's awake time and the moment it was last checked, at most every `AWAKE_SAVE_S`."""
+    try:
+        entry = _read_lane(lane)
+        if not entry.get("running_since") or now - float(entry.get("running_checked_at") or 0.0) < AWAKE_SAVE_S:
+            return
+        entry["running_awake_s"], entry["running_checked_at"] = awake, now
+        _write_lane(lane, entry)
+    except Exception as exc:                          # accounting may never stop the cycle it measures
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"saving the awake time of a {lane} cycle", exc, advisory=True)
+
+
+#: A cycle in flight that nobody has checked for this long is UNWATCHED — its daemon is gone — and reads `stalled`
+#: whatever its awake time says: a sleeping machine's daemon checks again within seconds of waking, a dead one never.
+UNWATCHED_S = SUSPEND_GAP_S + AWAKE_SAVE_S
+
+
+def awake_running_s(lane: str, entry: dict, now: float | None = None, *, save: bool = True) -> float:
+    """How long the cycle in flight has run while the machine was AWAKE. Remembered per cycle in this
+    process and saved every `AWAKE_SAVE_S`; a cycle first seen by this process starts from what was
+    saved. A READER (`derive_state`, for doctor) passes `save=False`: it computes, and never writes the
+    daemon's state file.
+    """
+    now = time.time() if now is None else now
+    since = float(entry["running_since"])
+    key = (lane, entry.get("running_pid"), since)
+    awake, last = _AWAKE.get(key, (float(entry.get("running_awake_s", 0.0)),
+                                   float(entry.get("running_checked_at") or since)))
+    awake += awake_step(last, now)
+    if not save:
+        return awake
+    _AWAKE[key] = (awake, now)
+    if now - float(entry.get("running_checked_at") or 0.0) >= AWAKE_SAVE_S:
+        try:
+            fresh = _read_lane(lane)
+            if fresh.get("running_since") == entry.get("running_since"):
+                fresh["running_awake_s"], fresh["running_checked_at"] = awake, now
+                _write_lane(lane, fresh)
+                entry["running_checked_at"] = now
+        except Exception as exc:                      # accounting may never stop the cycle it measures
+            from engram import logs as _logs
+            _logs.swallowed("lanes", f"saving the awake time of a {lane} cycle", exc, advisory=True)
+    return awake
+
+
 def record_start(lane: str, pid: int | None = None) -> None:
     """Stamp that a cycle of `lane` STARTED —. `record_completion` clears it, a kill included."""
     try:
         entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
-        entry["running_since"] = time.time()
+        entry["running_since"] = entry["running_checked_at"] = time.time()
+        entry["running_awake_s"] = 0.0
         if pid:
             from engram import procs as _procs
             entry["running_pid"], entry["running_started"] = int(pid), _procs.started_at(int(pid))
@@ -119,6 +180,8 @@ def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int
     entry.pop("running_pid", None)
     entry.pop("running_record", None)
     entry.pop("running_started", None)
+    entry.pop("running_awake_s", None)
+    entry.pop("running_checked_at", None)
     if backlog is not None:
         key = _backlog_key(backlog, backlog_ids)
         if entry.get("backlog_key", entry.get("backlog")) != key:
@@ -201,8 +264,9 @@ def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
     # Bounded by the ceiling: a cycle older than its lane's `ceiling_s` was killed or hung, and reads `stalled`.
     running_s = None
     if entry.get("running_since"):
-        running_s = round(now - float(entry["running_since"]), 1)
-        state = "running" if running_s < ceiling_s(lane) else "stalled"
+        running_s = round(awake_running_s(lane, entry, now, save=False), 1)   # awake time, read-only
+        unwatched = now - float(entry.get("running_checked_at") or entry["running_since"]) > UNWATCHED_S
+        state = "running" if running_s < ceiling_s(lane) and not unwatched else "stalled"
     fault = None
     _err_at, _last = entry.get("last_error_at"), entry.get("last_completed")
     if _err_at and (not _last or float(_err_at) > float(_last)):
@@ -570,7 +634,7 @@ def run_cycle_fresh(lane: str, root, stop=None) -> dict:
     except OSError as exc:
         return {"pid": 0, "rc": -1, "error": f"could not spawn a fresh {lane} cycle: {exc}"}
     _record_pid(lane, p.pid)                           # so a cycle detached across a re-exec is still known
-    limit = time.monotonic() + ceiling_s(lane)
+    awake, last = 0.0, time.time()                     # awake time only — a suspended machine is not a hang
     while True:
         try:
             p.wait(timeout=_CHILD_POLL_S)
@@ -578,7 +642,10 @@ def run_cycle_fresh(lane: str, root, stop=None) -> dict:
         except subprocess.TimeoutExpired:
             if stop is not None and stop.is_set():
                 return {"pid": p.pid, "rc": None, "error": "", "detached": p.pid}
-            if time.monotonic() >= limit:
+            now = time.time()
+            awake, last = awake + awake_step(last, now), now
+            _save_awake(lane, awake, now)              # readers tell a watched cycle from one nobody maintains
+            if awake >= ceiling_s(lane):
                 p.kill()
                 p.wait()
                 _forward_child_warnings(lane, _read_err(err_path))
@@ -649,7 +716,7 @@ def reap_overdue(lane: str) -> bool:
         _collect(pid)
         record_completion(lane, 0, error=f"{lane} cycle (pid {pid}) ended without recording its completion")
         return True
-    if time.time() - float(since) < ceiling_s(lane):
+    if awake_running_s(lane, entry) < ceiling_s(lane):     # awake time, never the night a laptop slept
         return False
     try:
         os.kill(int(pid), _portable.SIGKILL)

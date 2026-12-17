@@ -245,11 +245,13 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
     else:
         print("  · persistence: skipped (ENGRAM_PERSIST=off)")
 
-    print("\nnext steps:")
-    print("  · Claude Code: the installer adds the session hooks and the MCP server — or by hand:")
-    print("      claude plugin marketplace add ad-astra26/engram-public && claude plugin install engram@engram -s user")
-    print("      claude mcp add engram -s user -- engram mcp")
-    print("  · then ask:  engram ask \"<your question>\"   ·   check health:  engram doctor")
+    if not os.environ.get("ENGRAM_INSTALLER"):
+        print("\nnext steps:")
+        print("  · Claude Code: the installer adds the session hooks and the MCP server — or by hand:")
+        print("      claude plugin marketplace add ad-astra26/engram-public && claude plugin install engram@engram -s user")
+        print("      claude mcp add engram -s user -- engram mcp")
+        print("  · then ask:  engram ask \"<your question>\"   ·   check health:  engram doctor")
+        print(f"  · getting started: {GETTING_STARTED_URL}")
     print(f"\n{'✅ engram is ready.' if ok else '❌ self-test FAILED — fix the above before using engram.'}")
     return 0 if ok else 1
 
@@ -2731,23 +2733,66 @@ def _detach(root: Path) -> "list[str]":
     return done
 
 
-def _stop_engram_processes(root: Path) -> "list[str]":
-    """Stop this store's background worker and advisor — only a process that is still THE one recorded."""
+def _stop_engram_processes(root: Path, *, grace_s: float = 20.0) -> "list[str]":
+    """Stop this store's background worker, any cycle it has in flight, and the advisor — GRACEFULLY."""
     import signal
-    from engram import advisor_server, procs
+    import time as _time
+    from engram import advisor_server, control, lanes, procs
     done: list[str] = []
-    for name, rec in (("the background worker", Path(root) / "daemon.pid"),
-                      ("the advisor", advisor_server.pid_path(root))):
+
+    def _record(path: Path) -> "tuple[int, int] | None":
         try:
-            pid, started = (int(f) for f in rec.read_text(encoding="utf-8").split()[:2])
+            pid, started = (int(f) for f in path.read_text(encoding="utf-8").split()[:2])
+            return pid, started
         except (OSError, ValueError):
-            continue                                      # silent-ok: no record — nothing of ours is running
-        if procs.still_running(pid, started):
-            try:
-                os.kill(pid, signal.SIGTERM)
-                done.append(f"stopped {name} (pid {pid})")
-            except OSError as exc:
-                done.append(f"could not stop {name} (pid {pid}): {exc}")
+            return None                                   # silent-ok: no record — nothing of ours is running
+
+    def _alive(pid: int, started: "int | None") -> bool:
+        return procs.still_running(pid, started) if started is not None else procs.pid_exists(pid)
+
+    def _gone_within(pid: int, started: "int | None", seconds: float) -> bool:
+        end = _time.time() + seconds
+        while _time.time() < end:
+            if not _alive(pid, started):
+                return True
+            _time.sleep(0.25)
+        return not _alive(pid, started)
+
+    def _stop(pid: int) -> "str | None":
+        try:
+            os.kill(pid, signal.SIGTERM)
+            return None
+        except OSError as exc:
+            return str(exc)
+
+    rec = _record(Path(root) / "daemon.pid")
+    if rec and _alive(*rec):
+        asked = control.call(root, "shutdown", timeout=5.0) is not None
+        if asked and _gone_within(*rec, grace_s):
+            done.append(f"stopped the background worker cleanly (pid {rec[0]})")
+        else:
+            err = _stop(rec[0])
+            done.append(f"could not stop the background worker (pid {rec[0]}): {err}" if err else
+                        f"stopped the background worker (pid {rec[0]}) — it did not answer a clean stop in time")
+    for lane in lanes.LANES:
+        try:
+            entry = lanes._read_lane(lane)
+        except Exception as exc:                          # silent-ok: said below; one unreadable lane never blocks
+            done.append(f"could not read the {lane} lane's state: {exc}")
+            continue
+        pid, started = entry.get("running_pid"), entry.get("running_started")
+        if not (pid and entry.get("running_since") and _alive(int(pid), started)):
+            continue
+        if _gone_within(int(pid), started, grace_s):
+            continue                                      # it finished on its own and recorded itself
+        err = _stop(int(pid))
+        lanes.record_completion(lane, 0, skipped="stopped for an upgrade")
+        done.append(f"could not stop the {lane} cycle in flight (pid {pid}): {err}" if err else
+                    f"stopped the {lane} cycle in flight (pid {pid}) — recorded as stopped for an upgrade, not an error")
+    rec = _record(advisor_server.pid_path(root))
+    if rec and _alive(*rec):                              # the advisor holds no work: stopping it loses nothing
+        err = _stop(rec[0])
+        done.append(f"could not stop the advisor (pid {rec[0]}): {err}" if err else f"stopped the advisor (pid {rec[0]})")
     return done
 
 
@@ -2763,6 +2808,9 @@ def cmd_migrate(root: Path, *, pre_upgrade: bool = False) -> int:
     return storefmt.migrate(root, pre_upgrade=pre_upgrade)
 
 
+#: Where a new user learns what happens next — printed at the end of every install and by `init` run by hand.
+GETTING_STARTED_URL = "https://engram.is/docs/getting-started.html"
+
 #: The public repository's API and raw files. `engram update` reads them only when run — nothing checks in the background.
 RELEASES_API = "https://api.github.com/repos/ad-astra26/engram-public/releases/latest"
 RAW = "https://raw.githubusercontent.com/ad-astra26/engram-public/{tag}/{path}"
@@ -2774,10 +2822,22 @@ def _semver(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
 
 
-def _fetch(url: str) -> str:
+def _fetch(url: str, attempts: int = 3) -> str:
+    """A 404 is an answer, not a failure, and is never retried."""
+    import time as _time
+    import urllib.error
     import urllib.request
-    with urllib.request.urlopen(url, timeout=20) as r:
-        return r.read().decode("utf-8")
+    for n in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                return r.read().decode("utf-8")
+        except urllib.error.HTTPError:
+            raise
+        except Exception:                                 # silent-ok: retried; the last attempt's error is raised
+            if n == attempts - 1:
+                raise
+            _time.sleep(2 * (n + 1))
+    raise RuntimeError("unreachable")
 
 
 def _changes_between(changelog: str, here: str, target: str) -> list[str]:
@@ -2820,7 +2880,8 @@ def cmd_update(root: Path, *, check: bool = False, to: str | None = None, yes: b
     try:
         target = to or _json.loads(_fetch(RELEASES_API))["tag_name"]
     except Exception as exc:                              # silent-ok: said, and the exit code reports it
-        print(f"engram update: could not find the latest release ({exc}). Retry, or pin one: engram update --to v0.2.0")
+        print(f"engram update: could not reach GitHub to find the latest release ({exc}). Check your connection and "
+              f"run `engram update` again. Nothing was changed.")
         return 1
     print(f"engram update: installed {here} · {'target' if to else 'latest release'} {target}")
     if check:
@@ -2835,14 +2896,20 @@ def cmd_update(root: Path, *, check: bool = False, to: str | None = None, yes: b
     try:
         notes = _changes_between(_fetch(RAW.format(tag=target, path="CHANGELOG.md")), here, target)
         their_format = _release_format(target)
-    except Exception as exc:                              # silent-ok: said, and the exit code reports it
-        print(f"engram update: could not read {target}'s changelog ({exc}); nothing was changed.")
-        return 1
-    print("\n".join(notes) if notes else f"  (no changelog entries between {here} and {target})")
-    if their_format > storefmt.STORE_FORMAT:
+    except Exception as exc:                              # silent-ok: said, and the choice is the user's
+        # The notes are information; the SAFETY is the installer's own (a verified backup, a newer store refused), so
+        # an unreadable changelog never blocks an update — it is said, and asked about.
+        notes, their_format = [], None
+        print(f"  ⚠ could not read {target}'s release notes ({exc}). The update itself is still safe: the installer "
+              f"takes a verified backup first and refuses a store it cannot read.")
+    if notes:
+        print("\n".join(notes))
+    elif their_format is not None:
+        print(f"  (no changelog entries between {here} and {target})")
+    if their_format is not None and their_format > storefmt.STORE_FORMAT:
         print(f"\n  ⚠ {target} MIGRATES YOUR STORE (format {storefmt.STORE_FORMAT} → {their_format}). A verified backup is "
               f"taken first, and the upgrade is undone if anything fails.")
-    elif their_format < storefmt.STORE_FORMAT:
+    elif their_format is not None and their_format < storefmt.STORE_FORMAT:
         print(f"\n  ⚠ {target} is OLDER than your store's format and would refuse it. To go back, restore the "
               f"pre-upgrade backup after installing it.")
     if not yes:

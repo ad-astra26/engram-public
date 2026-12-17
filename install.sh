@@ -96,6 +96,7 @@ ok "engine: $_ver ($BIN_DIR/engram)"
 # ── 4 · the store ────────────────────────────────────────────────────────────────────────────────
 # LIVE, never captured: `init` asks one question when a person is at the terminal, and a captured prompt is invisible —
 # the install looks hung. Piped into `sh`, stdin is this script, so the answer comes from the terminal when there is one.
+ENGRAM_INSTALLER=1; export ENGRAM_INSTALLER   # init leaves the Claude Code steps to us, instead of listing them as to-do
 if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
   engram init </dev/tty || die "\`engram init\` failed (above). Fix that, then re-run the installer."
 else
@@ -142,5 +143,6 @@ fi
 
 printf '\n'
 engram doctor || true
-printf '\n%sInstalled.%s %sNow FULLY RESTART Claude Code%s — tools and hooks are registered at session start,\nso a running session will not see them.\n' "$BOLD" "$OFF" "$BOLD" "$OFF"
-printf '%sVerify any time with:%s engram doctor    %sRemove it with:%s curl -fsSL https://engram.is/uninstall.sh | sh\n' "$DIM" "$OFF" "$DIM" "$OFF"
+printf '\n%sInstalled.%s Next: fully quit and reopen Claude Code, then open any project and work as usual -\nengram captures each session and offers what it learned when it applies.\n' "$BOLD" "$OFF"
+printf '%sGetting started:%s https://engram.is/docs/getting-started.html\n' "$BOLD" "$OFF"
+printf '%sCheck health:%s engram doctor    %sUpdate:%s engram update    %sRemove:%s curl -fsSL https://engram.is/uninstall.sh | sh\n' "$DIM" "$OFF" "$DIM" "$OFF" "$DIM" "$OFF"

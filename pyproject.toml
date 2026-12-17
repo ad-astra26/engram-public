@@ -2,7 +2,7 @@
 # PyPI distribution name (`engram` is taken). The IMPORT name (`engram`) and the CLI command
 # (`engram`) are unchanged: `pipx install engram-ai-memory` gives you the `engram` command.
 name = "engram-ai-memory"
-version = "0.3.3"
+version = "0.3.4"
 description = "A private, cross-project knowledge base for AI coding agents: linked, provenance-sealed pages autosearched into every session. The engine is open; your store never leaves your box."
 readme = "README.md"
 requires-python = ">=3.11.4"  # the tarfile extraction filter (path-traversal guard) lands in 3.11.4

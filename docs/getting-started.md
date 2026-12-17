@@ -65,6 +65,17 @@ irm https://engram.is/uninstall.ps1 | iex             # Windows
 
 ---
 
+## Right after installing
+
+1. **Fully quit and reopen Claude Code.** Its tools and hooks load when it starts, so a session that was already open
+   does not see Engram.
+2. **Check that everything is green:** `engram doctor` prints one line per part. Within about five minutes of installing,
+   the `daemon` line reads *capture working · model work working · upkeep working* — the background worker started by
+   itself (a systemd service or a cron line on Linux and macOS, a Scheduled Task on Windows). On a brand-new store a few
+   lines say there is *nothing to measure yet*; that is expected.
+3. **Nothing else is required.** No model, no API key, no configuration. If you want the optional extras — sessions
+   split into pieces of work, threads across days — see [Choosing a model](choosing-a-model.md).
+
 ## Your first session
 
 Open Claude Code in any project and work as usual. Engram runs in the background:

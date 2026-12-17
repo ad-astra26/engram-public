@@ -11,6 +11,11 @@ import time
 from pathlib import Path
 
 OK, BAD, UNKNOWN = "✅", "❌", "⚠️"
+#: Information, never a pass and never a warning: what a NEW store cannot have yet ( still holds —
+#: an empty measurement is said, and on an established store it warns).
+INFO = "ℹ️"
+#: Below this many pages a store is new, and "nothing to measure yet" is the expected state, not a fault.
+FRESH_STORE_PAGES = 25
 
 
 def _run(*cmd: str, timeout: float = 20.0) -> tuple[int, str]:
@@ -272,8 +277,16 @@ def store_owner(root):
     from pathlib import Path
     uid = _current_uid()
     if uid is None:
-        return UNKNOWN, ("cannot tell — this platform has no uid semantics (Windows); run engram as the "
-                      "same user that owns the store")
+        # Windows has no uid; a store inside the user's profile is guarded by the profile's own permissions (the
+        # user, administrators and SYSTEM). Outside it, engram cannot say who else may open it.
+        try:
+            inside = Path(root).resolve().is_relative_to(Path.home().resolve())
+        except (OSError, ValueError):
+            inside = False
+        if inside:
+            return OK, "the store is inside your user profile, which only you (and administrators) can open"
+        return UNKNOWN, ("cannot tell — Windows has no uid, and the store is outside your user profile; make sure only "
+                         "you can open it")
     try:
         owner = Path(root).stat().st_uid
     except OSError as exc:
@@ -387,7 +400,9 @@ def recall_rate(root: Path, sample: int = 25, *, live: bool = False) -> tuple[st
         return UNKNOWN, (f"stale — last measured {when}; the slow lane has not measured it since "
                          f"(`engram doctor --recall` measures it now)")
     if not g.get("asked"):
-        # an empty sweep is not a pass.
+        # an empty sweep is not a pass. On a NEW store it is expected, and said as information.
+        if len(list((Path(root) / "pages").glob("*.md"))) < FRESH_STORE_PAGES:
+            return INFO, "nothing to measure yet — a new store; recall is scored once pages declare their questions"
         return UNKNOWN, "no page declares the question it answers — nothing to score"
     pct = float(g["rate"]) * 100
     # the MARK follows the author-worded rate ('s choice (a)); the paraphrase figure is SHOWN, never alarmed

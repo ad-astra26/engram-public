@@ -132,6 +132,7 @@ function Install-Engram {
 
   # 3. the store, its self-test, and the background worker ------------------------------------------
   # LIVE, never captured: `init` asks one question when a person is at the console (how to tell projects apart), and a
+  $env:ENGRAM_INSTALLER = '1'      # init then leaves the Claude Code steps to us, instead of listing them as to-do
   & $engram init | Out-Host
   if ($LASTEXITCODE -ne 0) { Die "'engram init' failed (above)." }
   OK "store: $(& $engram store-path)"
@@ -159,8 +160,10 @@ function Install-Engram {
   & $engram doctor | Out-Host
   $global:LASTEXITCODE = 0   # doctor's red rows are not an install failure (no Claude Code yet, say); failures throw above
   Write-Host ''
-  Write-Host 'Installed. Now fully quit and reopen Claude Code: its tools and hooks load when it starts.'
-  Write-Host 'Check health any time with: engram doctor    Remove it with: irm https://engram.is/uninstall.ps1 | iex'
+  Write-Host 'Installed. Next: fully quit and reopen Claude Code, then open any project and work as usual -'
+  Write-Host 'engram captures each session and offers what it learned when it applies.'
+  Write-Host 'Getting started: https://engram.is/docs/getting-started.html'
+  Write-Host 'Check health any time with: engram doctor    Update: engram update    Remove: irm https://engram.is/uninstall.ps1 | iex'
   return $true
 }
 

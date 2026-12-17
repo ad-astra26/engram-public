@@ -107,3 +107,16 @@ def test_the_windows_installer_sends_every_program_a_person_must_see_to_the_host
         if re.match(r"\s*& \$(engram|exe|vpy)\b", ln):
             assert re.search(r"\| Out-Host\b|\*> \$null|\| Out-Null\b", ln), \
                 f"install.ps1 neither shows nor discards this program's output: {ln.strip()}"
+
+
+def test_every_install_ends_by_pointing_at_the_getting_started_page():
+    """A new user is told where to learn what happens next — one URL, the same everywhere, to a page the
+    site builds.
+    """
+    from engram import cli
+    url = cli.GETTING_STARTED_URL
+    for path in (SH, PS):
+        assert url in path.read_text(encoding="utf-8"), f"{path.name} does not end by pointing at {url}"
+    docs = REPO / "site" / "docs" if (REPO / "site" / "docs").is_dir() else REPO / "docs"
+    page = url.rsplit("/", 1)[1].replace(".html", ".md")
+    assert (docs / page).exists(), f"{url} points at a page this repository does not build: {page}"
