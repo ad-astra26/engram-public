@@ -484,6 +484,13 @@ def fast_cycle(root: Path) -> dict:
         except Exception as exc:                 # noqa: BLE001 — the rest of the cycle still runs
             from engram import logs as _logs
             _logs.swallowed("lanes", "draining the session-end requests", exc, advisory=False)
+        # 4 — what saves OWE (index, links, context) is done HERE, batched, never on the saver's turn.
+        try:
+            from engram import pending as _pending
+            out["derived"] = _pending.drain(root)
+        except Exception as exc:                 # noqa: BLE001 — the rest of the cycle still runs
+            from engram import logs as _logs
+            _logs.swallowed("lanes", "draining what saves owe", exc, advisory=False)
         # snapshot BEFORE the loop — the records whose reachability we are about to decide.
         _pending_asks = [r for r in _queue.pending(_queue.RAW)
                          if _queue.needs_enrichment(r.get("type", ""))]

@@ -76,7 +76,10 @@ def extend_page(root: Path, page: str, additions: dict[str, str]) -> Path:
 
     atomic_write(path, f"---{fm_block}---{new_body}")
 
-    store.build_index()      # the writer indexes its own page, never a step a caller remembers
+    # written, SEALED (its content changed), its index row owed — recall reads it until the drain.
+    from engram import pending as _pending
+    _pending.seal_now(store, path)
+    _pending.owe_index(root, path.stem)
     return path
 
 def set_title(root: Path, page: str, title: str) -> Path:
@@ -97,7 +100,8 @@ def set_title(root: Path, page: str, title: str) -> Path:
     if not path.exists():
         raise PageNotFound(f"no page named {page!r} — `title` takes the exact page name")
     Chain(st.chain_path("title")).append("title-set", page, title)
-    st.build_index()                 # the writer indexes what it wrote
+    from engram import pending as _pending   # sealed on its own chain above; the index row is owed
+    _pending.owe_index(root, page)
     return path
 
 
@@ -112,7 +116,8 @@ def set_scope(root: Path, page: str, scope: str) -> Path:
     if not path.exists():
         raise PageNotFound(f"no page named {page!r} — `scope` takes the exact page name")
     Chain(st.chain_path("scope")).append("scope-set", page, scope)
-    st.build_index()                 # the writer indexes what it wrote
+    from engram import pending as _pending   # sealed on its own chain above; the index row is owed
+    _pending.owe_index(root, page)
     return path
 
 
@@ -220,7 +225,7 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
                links: list[str] | None = None, force: bool = False,
                context: str = "", context_src: str = "",
                extra: dict | None = None, name: str | None = None,
-               session: str | None = None, *, writer: str) -> Path:
+               session: str | None = None, *, writer: str, receipt: "dict | None" = None) -> Path:
     """Write a typed engram from its judgement slots. Everything else is machine-filled."""
     from datetime import date
 
@@ -300,34 +305,29 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
                               created=date.today().isoformat(), links=links, extra=_extra)
     _refuse_if_lossy(kind, values, _rendered)
     atomic_write(path, _rendered)
+    # 1 — SAVED = WRITTEN + SEALED, before anything else and before the reply.
+    from engram import pending as _pending
+    _seq = _pending.seal_now(store, path)
+    # 3 — everything DERIVED is owed, never waited on: the index row, the arc's links (and with them the
+    # superarc), the context phrases. `pending.drain` does them in a batch; recall reads this page meanwhile.
     from engram import arc as _arc_mod
-    if kind in _arc_mod.LINKED_KINDS and str(_extra.get("session", "")).strip():
-        try:
-            _arc_mod.refresh_links(root, str(_extra["session"]).strip(),
-                                   project or _projects.resolve_here(root))
-        except Exception as exc:                      # noqa: BLE001
-            from engram import logs as _logs
-            _logs.swallowed("authoring", "refreshing the arc's links", exc, advisory=True)
-
-    store.build_index()
+    _ops, _owed = ["index"], {}
+    _sess = str(_extra.get("session", "")).strip()
+    if kind in _arc_mod.LINKED_KINDS and _sess:
+        _ops.append("links")
+        _owed.update(session=_sess, project=project or _projects.resolve_here(root))
+    _ctx: list[dict] = []
     if (_ctx_text := _scrub_context(context)):
-        from engram import context as _context
-        try:
-            _kw = {"src": context_src} if context_src else {}
-            _context.remember(root, _ctx_text, [path.stem], scrub=lambda x: x, **_kw)
-        except Exception as exc:
-            from engram import logs as _logs
-            _logs.swallowed("authoring", "recording the capture context", exc)
-
+        _ctx.append({"text": _ctx_text, "src": context_src or None})
     slot = _schema.get(kind).context_slot
     if slot and (raw := str(values.get(slot) or "").strip()):
-        from engram import context as _context, keys as _keys
-        for phrase in (x.strip() for x in raw.split(_keys.PHRASE_SEP.strip()) if x.strip()):
-            if not (clean := _scrub_context(phrase)):
-                continue
-            try:
-                _context.remember(root, clean, [path.stem], scrub=lambda x: x)
-            except Exception as exc:
-                from engram import logs as _logs
-                _logs.swallowed("authoring", f"seeding context {phrase[:40]!r}", exc)
+        from engram import keys as _keys
+        _ctx += [{"text": c, "src": None}
+                 for c in (_scrub_context(x.strip()) for x in raw.split(_keys.PHRASE_SEP.strip()) if x.strip()) if c]
+    if _ctx:
+        _owed["context"] = _ctx
+    _pending.enqueue(root, path.stem, _ops, **_owed)
+    _pending.kick(root)
+    if receipt is not None:
+        receipt.update(seq=_seq, queued=_ops + (["context"] if _ctx else []))
     return path

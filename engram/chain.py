@@ -512,6 +512,19 @@ def verify_all(store) -> list[dict]:
         except Exception as exc:  # silent-ok: REPORTED in the row — `ok=False` and the exception text in `torn`; a sweep names, never dies
             events, ok, torn = [], False, [(f"{name}: {type(exc).__name__}: {exc}", 0)]
         out.append({"name": name, "ok": ok, "events": len(events), "torn": torn})
+    # A chain the store's OWN records say must exist, and which does not, is a fault — deleting it is not "fewer
+    # chains". The FORMAT file is sealed on `store`; every saved page is sealed on `log` at save.
+    # Before this, deleting `chains/` passed as soon as any other chain survived (found when `log` began to fill at save).
+    names = {r["name"] for r in out}
+    from engram import storefmt as _storefmt
+    expected = []
+    if (Path(store.root) / _storefmt.FORMAT_FILE).exists():
+        expected.append("store")
+    if store.pages_dir.is_dir() and any(store.pages_dir.glob("*.md")):
+        expected.append("log")
+    for name in expected:
+        if name not in names:
+            out.append({"name": name, "ok": False, "events": 0, "torn": [], "missing": True})
     return out
 
 

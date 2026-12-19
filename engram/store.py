@@ -834,6 +834,9 @@ class Store:
             if line.startswith("- [[") and "]] — " in line:
                 name, _, lab = line[4:].partition("]] — ")
                 out[name] = lab
+        # a WRITTEN title is authoritative in its own chain (`titles`) — laid over the derived file so a title
+        # set a second ago is the label at once, before the drain rebuilds `index-labels.md`.
+        out.update(self.titles())
         return out
 
     def open_threads_index_path(self) -> Path:
@@ -876,9 +879,6 @@ class Store:
                     out[name] = rest.split(" · ", 1)[0].strip()
         return out
 
-    def scope_index_path(self) -> Path:
-        """`index-scope.md` — every page whose scope is not `project`."""
-        return self.root / "index-scope.md"
 
     def _latest_per_page(self, chain: str, kind: str, accept) -> dict[str, str]:
         """`{page: value}` from a beside-the-page chain — the latest sealed `kind` event per page wins, renames
@@ -908,17 +908,14 @@ class Store:
         return {k: v for k, v in self._latest_per_page("title", "title-set", lambda v: True).items() if v}
 
     def scopes(self) -> dict[str, str]:
-        """`{page: scope}` for every page that applies beyond its projects — `{}` when the index is absent."""
-        try:
-            text = self.scope_index_path().read_text(encoding="utf-8")
-        except OSError:
-            return {}
-        out: dict[str, str] = {}
-        for line in text.splitlines():
-            m = re.match(r"^- \[\[([^\]]+)\]\] · (\S+)$", line)
-            if m:
-                out[m.group(1)] = m.group(2)
-        return out
+        """`{page: scope}` for every page that applies beyond its projects — read from the SCOPE CHAIN, its
+        authoritative record, as `titles` reads its own: a scope set a second ago applies at once, with no
+        derived file between the write and the advisor. Same rule as the scope index: the latest per page,
+        `project` clears it, only pages that exist. The scope chain is a few dozen events and renames come
+        from the cached map.
+        """
+        return {n: sc for n, sc in self._scope_events().items()
+                if sc != SCOPE_PROJECT and (self.pages_dir / f"{n}.md").exists()}
 
     def sessions_index_path(self) -> Path:
         """`session → its pages` ( stage 2). A DIFFERENT AXIS from the namespace indexes, hence its own file."""
@@ -1624,14 +1621,19 @@ class Store:
                                                      cache.get(fn))
         return out
 
-    def _index_is_current(self, fingerprint: str) -> int | None:
+    def _index_is_current(self, fingerprint: str, *, deep: bool = False) -> int | None:
         """`page count` if the written index already matches `fingerprint`, else `None`."""
         stamp = self.root / self._INDEX_STAMP
         try:
-            recorded, count = stamp.read_text(encoding="utf-8").split("\n", 1)
+            recorded, count, *flags = stamp.read_text(encoding="utf-8").split("\n")
         except (OSError, ValueError):
             return None
         if recorded != fingerprint:
+            return None
+        # a DEEP build may early-out only on a DEEP stamp. Saves drain through quick builds within a minute, so
+        # the slow lane's deep build found the fingerprint current and skipped the deferred keyword indexes (episodes,
+        # secrets) — the live fault `deferred-index-stale`, 2 h behind. A quick build accepts either stamp.
+        if deep and "deep" not in flags:
             return None
         if not all(self.index_path_for(ns).exists() for ns in NAMESPACES):
             return None
@@ -1687,6 +1689,26 @@ class Store:
                                 links=meta.get(m.group(1), []),
                                 commits=[], content="",
                                 path=(self.pages_dir / f"{m.group(1)}.md") if f"{m.group(1)}.md" in on_disk else None))
+        # 5 — a page SAVED but not yet derived is read directly, so EVERY index reader (session start, the
+        # advisor, recall) sees it: the index lagging a save must never read as "no such page". Same lightweight
+        # fields as a row, the evidence axes left empty exactly as above, any stale row replaced.
+        from engram import pending as _pending
+        _names = _pending.pending_pages(self.root)
+        if _names:
+            _want = set(namespaces) if namespaces else None
+            _fresh = []
+            for _n in _names:
+                try:
+                    _pg = parse_page(self.pages_dir / f"{_n}.md")
+                except (OSError, ValueError):
+                    continue                                # silent-ok: renamed or removed since it was queued
+                if _want is not None and namespace_of(_pg.kind) not in _want:
+                    continue
+                _fresh.append(Page(name=_pg.name, kind=_pg.kind, projects=list(_pg.projects), verified="",
+                                   verified_claim="", source_authority="", used=0, summary=_pg.summary, contexts=[],
+                                   links=list(_pg.links), commits=[], content="", path=_pg.path))
+            _have = {x.name for x in _fresh}
+            out = [x for x in out if x.name not in _have] + _fresh
         return out
 
     def pages_of_session(self, session_id: str) -> list[tuple[str, str, list[str]]]:
@@ -1849,7 +1871,7 @@ class Store:
             from engram import logs as _logs
             _logs.swallowed("store", "rebuilding the derived trust axes", exc)
 
-        cached = self._index_is_current(fingerprint)
+        cached = self._index_is_current(fingerprint, deep=deep)
         if cached is not None:
             if stats is not None:
                 stats.update({"incremental": True, "pages_parsed": 0, "early_out": True})
@@ -2016,12 +2038,7 @@ class Store:
                 sess_lines.append(f"- [[{page.name}]] · {page.kind or ''} · {','.join(page.projects)}")
             sess_lines.append("")
         atomic_write(self.sessions_index_path(), "\n".join(sess_lines) + "\n")
-        # the pages that apply BEYOND their projects; the advisor's filter reads this one small file.
-        scope_lines = ["# Page scope — pages that apply beyond their projects", ""]
-        _held = {pg.name for pg in entries}
-        scope_lines += [f"- [[{name}]] · {sc}" for name, sc in sorted(self._scope_events().items())
-                        if sc != SCOPE_PROJECT and name in _held]
-        atomic_write(self.scope_index_path(), "\n".join(scope_lines) + "\n")
+        # scope is read from its OWN chain by `scopes`; no derived scope file is written any more.
         # every page's LABEL (complete, never cut), one small read for every surface that shows a page.
         from engram import naming as _naming
         label_lines = ["# Page labels — what every surface shows, never cut", ""]
@@ -2047,7 +2064,8 @@ class Store:
 
         self._save_ledger(_stamps, entries, _counts, _ctx_keys, _threads, _page_stamps)
         try:
-            (self.root / self._INDEX_STAMP).write_text(f"{fingerprint}\n{len(entries)}", encoding="utf-8")
+            (self.root / self._INDEX_STAMP).write_text(f"{fingerprint}\n{len(entries)}" + ("\ndeep" if deep else ""),
+                                                       encoding="utf-8")
         except OSError as exc:                  # an unwritable stamp costs speed, never correctness
             from engram import logs as _logs
             _logs.swallowed("store", "writing the index freshness stamp", exc)

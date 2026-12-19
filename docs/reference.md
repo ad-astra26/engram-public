@@ -120,6 +120,7 @@ Run `engram <command> -h` for the options on any of them.
 | `arc-refresh` | refresh one session's arc, detached from the Stop that started it |
 | `backfill-prompts` | page every session no page holds from your own prompts in the terminal's log |
 | `dedupe` | absorb near-identical pages into their twin (dry-run by default; every absorbed name still resolves) |
+| `derive-pending` | do the derived work saves queued (index, links, context) — the background drain |
 | `migrate` | bring the store to this engram's format — a verified backup first, then each registered step, sealed |
 | `oracle` | which pages CANNOT be recalled by the question they claim to answer? (accuses only — never certifies) |
 | `reframe` | re-open ONE session for framing, with the reason logged |
@@ -136,4 +137,4 @@ Run `engram <command> -h` for the options on any of them.
 
 ---
 
-*85 commands, generated from `engram.cli.build_parser()`.*
+*86 commands, generated from `engram.cli.build_parser()`.*

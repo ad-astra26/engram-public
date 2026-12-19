@@ -280,6 +280,31 @@ def scope_to_kinds(store: "Store", index_text: str, kinds) -> str:
     return "\n".join(out)
 
 
+def _with_pending_rows(store, index_text: str, kinds=None) -> str:
+    """5 — the pages SAVED but not yet derived (`pending.pending_pages`) are read directly and given their
+    row through the ONE row renderer (`store._index_row`), replacing any stale row for the same page; so
+    the index lagging a save never reads as "nothing on that". A pending page has no keyword (tier-2)
+    row until the drain runs: until then it is found by its lede — stated, not hidden.
+    """
+    from engram import pending as _pending
+    from engram.store import _index_row, parse_page
+    names = _pending.pending_pages(store.root)
+    if not names:
+        return index_text
+    rows = []
+    for n in names:
+        try:
+            page = parse_page(store.pages_dir / f"{n}.md")
+        except (OSError, ValueError):
+            continue                                   # silent-ok: renamed or removed since it was queued
+        if kinds and page.kind not in set(kinds):
+            continue
+        rows.append(_index_row(page))
+    marks = tuple(f"[[{n}]]" for n in names)
+    kept = [l for l in index_text.splitlines() if not any(m in l for m in marks)]
+    return "\n".join(kept + rows)
+
+
 def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -> AskResult:
     """Index-first retrieval, in TWO TIERS: read `index.md`, select, read ONLY the selected pages."""
     store = Store(root)
@@ -289,6 +314,7 @@ def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -
     index_text = "\n".join(store.index_path_for(ns).read_text(encoding="utf-8") for ns in namespaces)
     # narrow WHAT COMPETES before anything is scored or read.
     index_text = scope_to_kinds(store, index_text, kinds)
+    index_text = _with_pending_rows(store, index_text, kinds)
     authority = _authority_for_rows(store, index_text)
     names = select(index_text, query, k, authority, root=root)
 

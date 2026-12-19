@@ -254,7 +254,23 @@ def _overlaps(a: str, b: str) -> bool:
     return short == long[:len(short)]
 
 
-def contention(claims: list[WorkClaim], min_sessions: int = 2) -> list[tuple[str, str, list[str]]]:
+def shared_checkouts(work_chain: Chain, claims: list[WorkClaim]) -> dict[str, str]:
+    """`{session: repo}` for live sessions whose GIT-sourced claims come from a checkout another live
+    session also claims from. In such a checkout `git status` reports every session's changes, so a git
+    claim there cannot be attributed to one session — it is shown once, and it is not contention among
+    them. Repo = each session's last recorded head (`record_head`).
+    """
+    git_label = SOURCE_LABEL["git"]
+    heads = _heads(work_chain)
+    repo_of = {sid: heads[sid][-1][0] for sid in {c.session for c in claims if c.claim == git_label} if heads.get(sid)}
+    by_repo: dict[str, set[str]] = {}
+    for sid, repo in repo_of.items():
+        by_repo.setdefault(repo, set()).add(sid)
+    return {sid: repo for sid, repo in repo_of.items() if len(by_repo[repo]) >= 2}
+
+
+def contention(claims: list[WorkClaim], min_sessions: int = 2,
+               shared: "dict[str, str] | None" = None) -> list[tuple[str, str, list[str]]]:
     """`(project, subsystem, [session_ids])` for every OVERLAPPING subsystem cluster held by ≥2 sessions in
     one project. Subsystems are normalized and matched by path-overlap ( refinement #2), so
     `engram/store.py` contends with `engram/` and with `./engram/store.py/` — the false negatives an
@@ -262,9 +278,14 @@ def contention(claims: list[WorkClaim], min_sessions: int = 2) -> list[tuple[str
     never collide. The displayed subsystem is the shallowest (the shared root), raw for readability.
     """
     out: list[tuple[str, str, list[str]]] = []
-    by_project: dict[str, list[tuple[str, str, str]]] = {}     # project -> [(normalized, raw, session)]
+    by_project: dict[str, list[tuple[str, str, str, str]]] = {}   # project -> [(normalized, raw, session, party)]
+    shared = shared or {}
     for wc in claims:
-        by_project.setdefault(wc.project, []).append((normalize_subsystem(wc.subsystem), wc.subsystem, wc.session))
+        # git claims from one SHARED checkout are one PARTY — git cannot tell those sessions' changes apart.
+        party = (f"checkout:{shared[wc.session]}" if wc.session in shared and wc.claim == SOURCE_LABEL["git"]
+                 else wc.session)
+        by_project.setdefault(wc.project, []).append(
+            (normalize_subsystem(wc.subsystem), wc.subsystem, wc.session, party))
     for project in sorted(by_project):
         items = by_project[project]
         parent = list(range(len(items)))                       # union-find over overlapping claims
@@ -284,13 +305,13 @@ def contention(claims: list[WorkClaim], min_sessions: int = 2) -> list[tuple[str
             clusters.setdefault(find(idx), []).append(idx)
         for members in clusters.values():
             sessions = sorted({items[m][2] for m in members})
-            if len(sessions) >= min_sessions:                  # ≥threshold DISTINCT sessions in one cluster
+            if len({items[m][3] for m in members}) >= min_sessions:   # ≥threshold DISTINCT parties in one cluster
                 root = min(members, key=lambda m: (items[m][0].count("/"), items[m][0]))
                 out.append((project, items[root][1], sessions))
     return sorted(out)
 
 
-__all__ = ["WorkClaim", "Footprint", "encode_claim", "active_claims", "contention",
+__all__ = ["WorkClaim", "Footprint", "encode_claim", "active_claims", "contention", "shared_checkouts",
            "normalize_subsystem", "footprint", "held_by", "claim_verb",
            "has_declared_intent", "needs_scope_nudge", "INTENT_VERBS", "claims_of",
            "HEAD_KIND", "Moved", "record_head", "moved_under", "head_of",

@@ -48,6 +48,8 @@ def record_idea(root: Path, text: str, origin: str, project: str,
     atomic_write(page, "---\n" + "\n".join(fm) + "\n---\n" + body)
 
     Chain(store.chain_path("idea")).append("idea", name, content_hash(f"{origin}:{text}"))
+    from engram import pending as _pending   # 7: an idea was NEVER indexed at write; now its row is owed
+    _pending.owe_index(root, name)
     return page
 
 

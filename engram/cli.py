@@ -108,6 +108,9 @@ def cmd_reindex(root: Path) -> int:
     store = Store(root)
     # `engram reindex` is an EXPLICIT, human-invoked rebuild — it builds everything, transcripts
     # included ( option D defers those only on the automatic write path).
+    # and it makes EVERY derived view current — first what saves still owe (links, context, their rows).
+    from engram import pending as _pending
+    _pending.drain(root)
     n = store.build_index(deep=True)
     print(f"indexed {n} pages -> {store.root}/index-<namespace>.md "
           f"(searched: {', '.join(store.searched_namespaces())})")
@@ -1061,6 +1064,41 @@ def _snip(text: str, limit: int = 150) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(",;:—-") + "…"
 
 
+def _last_session_line(store: Store, project: str, entries, current: str, cwd: str) -> str:
+    """the header line: the project's LAST session (not this one), when its arc ended, and the commits that
+    landed in this repo since. `""` when the project has no earlier arc.
+    """
+    import re as _re
+    import subprocess as _sp
+    arcs = [p for p in entries if p.kind == "arc" and project in (p.projects or []) and p.path]
+    best = None
+    for p in arcs:
+        try:
+            head = p.path.read_text(encoding="utf-8", errors="replace").split("\n---\n", 1)[0]
+        except OSError:
+            continue                                  # silent-ok: an unreadable arc is not the header's to report
+        sid = (_re.search(r"(?m)^session:\s*(\S+)", head) or [None, ""])[1]
+        ended = (_re.search(r"(?m)^ended:\s*(\S+)", head) or [None, ""])[1]
+        if sid and sid != current and ended and (best is None or ended > best[1]):
+            best = (sid, ended)
+    if best is None:
+        return ""
+    sid, ended = best
+    line = f"last session `{sid[:8]}` · ended {ended[:16].replace('T', ' ')} UTC"
+    try:
+        r = _sp.run(["git", "-C", cwd, "rev-list", "--count", f"--since={ended}", "HEAD"], capture_output=True,
+                    text=True, encoding="utf-8", errors="replace", timeout=5)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            line += f" · {r.stdout.strip()} commit(s) here since"
+    except (OSError, _sp.SubprocessError):
+        pass                                          # silent-ok: no git, no repo — the header simply has no commit count
+    return line
+
+
+#: how many work-claim FILES session start lists before a `work-list` handle.
+CLAIM_LINES = 12
+
+
 def cmd_session_start(root: Path, project: str) -> int:
     """Autosearch at session start: surface pages relevant to THIS project + the index."""
     store = Store(root)
@@ -1083,6 +1121,10 @@ def cmd_session_start(root: Path, project: str) -> int:
         grew = _captured_recently(root)
         growth = f" · +{grew} captured this week" if grew else ""
         out = [f"# 🧠 Engram — active · `{project}`{growth}"]
+        # WHERE THE LAST SESSION LEFT OFF, before anything else: which session, when, what landed since.
+        _last = _last_session_line(store, project, _entries, _sid or "", str((_hook or {}).get("cwd") or Path.cwd()))
+        if _last:
+            out.append(_last)
     from engram import disk as _disk_mod
     if (_disk_line := _disk_mod.warning(root)):
         out.insert(0, _disk_line)
@@ -1114,12 +1156,28 @@ def cmd_session_start(root: Path, project: str) -> int:
     _lead: list[str] = []
 
     claims = [c for c in _active_claims(root) if c.project == project]
-    conts = [c for c in work.contention(claims, config.load(root).work_contention_min_sessions)
+    # in a SHARED checkout `git status` reports every session's changes — one party, shown once, no contention.
+    _shared = work.shared_checkouts(Chain(store.chain_path("work")), claims) if claims else {}
+    conts = [c for c in work.contention(claims, config.load(root).work_contention_min_sessions, shared=_shared)
              if c[0] == project]
     if claims:
         out.append(f"## 🔧 Live work claims · {project}")
-        for c in sorted(claims, key=lambda w: (w.subsystem, w.session)):
-            out.append(f"▸ {c.session} — `{c.subsystem}`" + (f" · {c.claim}" if c.claim else ""))
+        _git = work.SOURCE_LABEL["git"]
+        _by_file: dict[str, list] = {}
+        for c in claims:
+            _by_file.setdefault(c.subsystem, []).append(c)
+        _files = sorted(_by_file)
+        for f in _files[:CLAIM_LINES]:
+            cs = _by_file[f]
+            in_shared = [c for c in cs if c.claim == _git and c.session in _shared]
+            others = [c for c in cs if c not in in_shared]
+            parts = []
+            if in_shared:
+                parts.append(f"uncommitted in a shared checkout ({len(in_shared)} live session(s))")
+            parts += [f"{c.session[:8]}" + (f" · {c.claim}" if c.claim else "") for c in others]
+            out.append(f"▸ `{f}` — " + " · ".join(parts))
+        if len(_files) > CLAIM_LINES:
+            out.append(f"  …+{len(_files) - CLAIM_LINES} more file(s) — `engram work-list`")
         if conts:
             out.append("🚨 **CONTENTION** — two live sessions on one subsystem; coordinate before you touch it:")
             for _proj, subsystem, sids in conts:
@@ -1233,8 +1291,29 @@ def cmd_session_start(root: Path, project: str) -> int:
     print(text)
     from engram import telemetry  # record the injection COST (tokens the hook adds) for the ROI math
     telemetry.record(store, "session-start", {"project": project, "relevant": len(relevant),
-                                              "injected_bytes": len(text.encode("utf-8"))})
+                                              "injected_bytes": len(text.encode("utf-8")),
+                                              # WHO, from WHICH fire, and what each section cost — so a
+                                              # start that grows says what grew (it was reconstructed from transcripts).
+                                              "session": _sid or "", "source": (_hook or {}).get("source") or "",
+                                              "sections": _section_bytes(text)})
     return 0
+
+
+def _section_bytes(text: str) -> dict[str, int]:
+    """`{section: bytes}` of an injected text, split at its `## ` headings; `head` is everything before the
+    first. Names drop backticked parts (project names) so a section adds up across projects; the values
+    sum to the text.
+    """
+    import re as _re
+    out: dict[str, int] = {}
+    parts = _re.split(r"(?m)^(?=## )", text)
+    for i, part in enumerate(parts):
+        if i == 0 and not part.startswith("## "):
+            name = "head"
+        else:
+            name = _re.sub(r"`[^`]*`", "", part.splitlines()[0][3:]).strip(" ·—-") or "untitled"
+        out[name] = out.get(name, 0) + len(part.encode("utf-8"))
+    return out
 
 
 def _compaction_frame(root: Path, project: str, hook: dict) -> str | None:
@@ -1246,7 +1325,8 @@ def _compaction_frame(root: Path, project: str, hook: dict) -> str | None:
     try:
         path = Path(root) / "pages" / f"{_superarc.page_name(project)}.md"
         if path.exists():
-            body = path.read_text(encoding="utf-8")
+            # bounded — the head and what is owed in full, every other section a handle; never the whole page.
+            body = _superarc.bounded_frame(path.read_text(encoding="utf-8"), path, project)
     except OSError as exc:        # noqa: BLE001 — the ask below matters more than the frame
         from engram import logs as _logs
         _logs.swallowed("arc", "reading the superarc after a compaction", exc)
@@ -1308,6 +1388,8 @@ def cmd_verify_chain(root: Path, against_anchor: bool = False) -> int:
             where = ", ".join(f"{f}:{ln}" for f, ln in r["torn"][:3])
             print(f"  {r['name']:16} {r['events']:>7} events  TORN line(s) at {where}"
                   f"{' …' if len(r['torn']) > 3 else ''}" + ("" if r["ok"] else "  · linkage BROKEN"))
+        elif r.get("missing"):
+            print(f"  {r['name']:16}       — MISSING — the store's own records say this chain must exist")
         else:
             print(f"  {r['name']:16} {r['events']:>7} events  TAMPERED — hash linkage broken")
     if not all_ok(report):
@@ -2400,7 +2482,8 @@ def cmd_note(root: Path, chain: str, text: str) -> int:
     # A PERSON typed this in their project directory, so ambient resolution is correct here — and
     # requires it to be said at the call site rather than hidden as a writer fallback.
     page = procedural.record_note(root, chain, text, project=_projects.resolve_here(root), writer="operator")
-    Store(root).build_index()          # the page is only recallable once the router's index sees it
+    from engram import pending as _pending   # sealed on its chain; recallable via pending until the drain
+    _pending.owe_index(root, Path(page).stem)
     print(f"noted on {chain} -> {page}")
     return 0
 
@@ -2418,7 +2501,8 @@ def cmd_command(root: Path, command: str, why: str, project: str | None,
         print("   Nothing was written. Re-run with the credential replaced by a placeholder "
               "(e.g. $MY_TOKEN) — the command is still useful, the secret never enters the store.")
         return 2
-    Store(root).build_index()          # recallable only once the router's index sees it
+    from engram import pending as _pending   # sealed on the proc chain; its index row is owed
+    _pending.owe_index(root, Path(page).stem)
     print(f"command recorded -> {page}")
     return 0
 
@@ -3730,9 +3814,9 @@ def _write_arc(root: Path, project: str | None, did: str | None, next_: str | No
                   f"slot you are changing — everything else is carried.", file=sys.stderr)
             return 2
     try:
-        # Derived ONCE and handed to the writer: `ended` defaults to *now* for a still-open session,
-        # so deriving again to print would report a different timestamp than the page carries.
-        derived = _arc.derive(root, session_id, project=project)
+        _existing = _arc.page_of(root, project, session_id)
+        derived = (_arc.carried(_existing, project) if _existing is not None
+                   else _arc.derive(root, session_id, project=project))
         _confirmed = ",".join(s.strip() for s in (confirm or "").split(",") if s.strip()) or None
         _named = ",".join(k for k, v in (("did", did), ("next", next_)) if (v or "").strip())
         if _named or _confirmed:
@@ -3755,14 +3839,22 @@ def _write_arc(root: Path, project: str | None, did: str | None, next_: str | No
     except ValueError as exc:
         print(f"engram arc: {exc}", file=sys.stderr)
         return 1
-    shape = derived["shape"]
-    print(f"arc → {path.name}")
-    print(f"  session {session_id} · ended {derived['ended']} "
-          f"({_arc.elapsed_phrase(derived['ended'])})")
-    print(f"  {shape['instructions']} instructions · {shape['commands']} commands · "
-          f"{shape['events']} events")
-    if derived["touched"]:
-        print(f"  touched: {', '.join(derived['touched'][:5])}")
+    if "_carried" in derived:
+        # an update — the authored slots are WRITTEN and SEALED now; the factual half is re-derived in the
+        # background (`arc.refresh` through the queue). The receipt says exactly that.
+        from engram import pending as _pending
+        _pending.enqueue(root, path.stem, ["arc-derive"], session=session_id, project=project)
+        _pending.kick(root)
+        print(f"arc → {path.name} · saved and sealed · facts re-derived in the background")
+    else:
+        shape = derived["shape"]
+        print(f"arc → {path.name}")
+        print(f"  session {session_id} · ended {derived['ended']} "
+              f"({_arc.elapsed_phrase(derived['ended'])})")
+        print(f"  {shape['instructions']} instructions · {shape['commands']} commands · "
+              f"{shape['events']} events")
+        if derived["touched"]:
+            print(f"  touched: {', '.join(derived['touched'][:5])}")
     from engram import superarc as _superarc
     _sa = Path(root) / "pages" / f"{_superarc.page_name(project)}.md"
     if _sa.exists():
@@ -4071,8 +4163,9 @@ def cmd_save(root: Path, kind: str, values: dict, project: str | None, force: bo
     """`engram save <kind> --slot …` — the fast capture path."""
     from engram import authoring
     try:
+        _receipt: dict = {}
         path = authoring.save_typed(root, kind, values, project=project, force=force,
-                                    context=context, writer=schema.WRITER_OPERATOR)
+                                    context=context, writer=schema.WRITER_OPERATOR, receipt=_receipt)
     except authoring.MissingSlots as exc:
         print(f"engram save {kind}: missing {', '.join(exc.slots)}", file=sys.stderr)
         return 2
@@ -4087,7 +4180,9 @@ def cmd_save(root: Path, kind: str, values: dict, project: str | None, force: bo
         print(f"engram save: {exc}", file=sys.stderr)
         return 2
     _lessons_mod.note_saved(root, path)
-    print(f"saved [[{path.stem}]] ({kind}, provisional)")
+    # 2 — the receipt says exactly what is DURABLE (written + sealed) and what is only queued.
+    print(f"saved [[{path.stem}]] ({kind}, provisional) · sealed seq {_receipt.get('seq')} · "
+          f"queued: {', '.join(_receipt.get('queued') or []) or 'nothing'}")
     return 0
 
 
@@ -4151,8 +4246,11 @@ def _confirm_observed(root: Path, _sid_obs: str, command: str) -> int:
     from engram.advise import ledger as _ledger0
 
     _sid0 = _sid_obs
+    from engram import pending as _pending_obs
+    # 5 — a page saved moments ago is not in the command tree until the drain; it is still checked, by the SAME
+    # exact-match rules below, so running a command right after saving its page confirms it.
     _names = sorted({n for n in ({_candidate} if _candidate else set()) if n}
-                    | _ledger0.offered(store, _sid0))
+                    | _ledger0.offered(store, _sid0) | set(_pending_obs.pending_pages(root)))
     # R0.B — the KIND declares how its claim is observed; this no longer knows any kind
     # by name. Naming one kind inline is why six of seven primitives had no outcome and
     # nothing reported it: 's default standing in for a decision.
@@ -4949,6 +5047,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help="the Stop hook: keep this session's arc current (derived half "
                                  "only — it never authors `did`/`next`)")
     p_gate.add_argument("--project", help="override the project (default: inferred from cwd)")
+    sub.add_parser("derive-pending", help="do the derived work saves queued (index, links, context) — the background drain")
     p_arf = sub.add_parser("arc-refresh", help="refresh one session's arc, detached from the Stop that started it")
     p_arf.add_argument("--session", required=True)
     p_arf.add_argument("--project", required=True)
@@ -5315,6 +5414,10 @@ def _run(argv: list[str] | None = None) -> int:
             return cmd_arc_gate(args.store, args.project)
         if args.cmd == "turn-end":
             return cmd_turn_end(args.store)
+        if args.cmd == "derive-pending":
+            from engram import pending as _pending
+            print(json.dumps(_pending.drain(args.store)))
+            return 0
         if args.cmd == "arc-refresh":
             return cmd_arc_refresh(args.store, args.session, args.project)
         if args.cmd == "pre-compact":

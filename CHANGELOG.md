@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.6 — saving never waits, and every session starts with where the last one left off
+
+- **Saving never makes you wait.** A save returns as soon as the page is written and sealed, and says so — `saved … ·
+  sealed seq N · queued: index, context`. The index, links, the project's cross-session summary and the session arc's
+  facts are brought up to date in the background within about a minute. A page you saved a second ago is still found by
+  search, by session start and by the advisor. Updating the session arc went from about a minute to under a second.
+- **Session start is shorter and says where you left off:** the project, the last session and when it ended, how many
+  commits landed since, then what to do next, what is owed and what is in progress — everything else is one line with a
+  way to open it. After a context compaction it no longer pastes the whole project history.
+- **Several sessions in one checkout no longer flood the start** with the same changed files listed once per session,
+  and are not reported as working against each other.
+- **`engram repair` fixes a record that was written twice** after an interrupted write, so the integrity check comes
+  back clean; and `engram verify-chain` now notices a chain the store requires going missing.
+
 ## 0.3.5 — an update keeps your answers, nothing is left behind, and the slow cycle says where its time goes
 
 - **An install or `engram update` no longer asks the project question again.** It asked on every run, and pressing Enter

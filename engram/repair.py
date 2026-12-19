@@ -12,13 +12,14 @@ from engram.chain import Chain
 from engram.store import Store
 
 TORN_TAIL_KIND = "torn-tail-quarantined"
+FRAGMENT_KIND = "torn-fragment-quarantined"
 PAGE_KIND = "page-quarantined"
 SIDECAR_SUFFIX = ".torn"
 
 
 @dataclass(frozen=True)
 class Action:
-    what: str            # "chain-tail" · "page" · "refuse"
+    what: str            # "chain-tail" · "chain-fragment" · "page" · "refuse"
     chain: str           # chain name, or "" for a page
     path: Path
     line: int            # first torn line (chains), 0 for pages
@@ -30,6 +31,32 @@ def _torn_tail_offset(raw: bytes, first_torn_line: int) -> int:
     """Byte offset where the torn region begins: the start of line `first_torn_line` (1-based)."""
     parts = raw.split(b"\n")
     return sum(len(parts[i]) + 1 for i in range(first_torn_line - 1))
+
+
+def _retried(raw: bytes, torn: list[int]) -> "tuple[bytes, bytes] | None":
+    """if EVERY torn line in `raw` is a retried append, `(the file without them, the fragments)`; else
+    `None`.
+    """
+    from engram.chain import GENESIS, _event_hash, _event_of_line
+    lines = raw.split(b"\n")
+    drop: set[int] = set()
+    for ln in torn:                                   # 1-based
+        frag = lines[ln - 1]
+        nxt = next((i for i in range(ln, len(lines)) if lines[i].strip()), None)
+        if nxt is None or not (lines[nxt].startswith(frag) and len(lines[nxt]) > len(frag)):
+            return None
+        drop.add(ln - 1)
+    kept = [l for i, l in enumerate(lines) if i not in drop]
+    prev, seq = GENESIS, 0
+    for l in kept:
+        if not l.strip():
+            continue
+        ev = _event_of_line(l)
+        if ev is None or ev.seq != seq or ev.prev_hash != prev or ev.this_hash != _event_hash(
+                ev.seq, ev.kind, ev.page, ev.content_hash, ev.ts, prev, ev.hlc):
+            return None
+        prev, seq = ev.this_hash, seq + 1
+    return b"\n".join(kept), b"\n".join(lines[i] for i in sorted(drop))
 
 
 def plan(store: Store) -> list[Action]:
@@ -49,6 +76,11 @@ def plan(store: Store) -> list[Action]:
             complete = [i for i in nonempty if i not in torn]
             last_complete = complete[-1] if complete else 0
             mid = [ln for ln in torn if ln < last_complete]
+            if mid and _retried(raw, mid) is not None:
+                out.append(Action("chain-fragment", name, f, mid[0], _retried(raw, mid)[1],
+                                  f"{len(mid)} torn line(s) MID-file, each followed by the same record written whole "
+                                  f"- a retried append; the file verifies without them"))
+                continue
             if mid:
                 out.append(Action("refuse", name, f, mid[0], b"",
                                   f"torn line MID-file at line {mid[0]} with sealed records after it "
@@ -70,6 +102,9 @@ def describe(a: Action, *, dry: bool) -> str:
     verb = "would " if dry else ""
     if a.what == "refuse":
         return f"repair: REFUSED chain {a.chain} - {a.path.name}: {a.why}"
+    if a.what == "chain-fragment":
+        return (f"repair: chain {a.chain} - {verb}quarantine a retried append at {a.path.name}:{a.line} "
+                f"({len(a.torn)} byte(s)) -> {a.path.name}{SIDECAR_SUFFIX}, and seal `{FRAGMENT_KIND}` on the {a.chain} chain")
     if a.what == "chain-tail":
         return (f"repair: chain {a.chain} - {verb}move {len(a.torn)} torn byte(s) at {a.path.name}:{a.line} "
                 f"-> {a.path.name}{SIDECAR_SUFFIX}, cut the chain at its last complete record, and seal "
@@ -87,6 +122,31 @@ def apply(store: Store, actions: list[Action]) -> int:
             continue
         digest = hashlib.sha256(a.torn).hexdigest()
         sidecar = a.path.with_name(a.path.name + SIDECAR_SUFFIX)
+        if a.what == "chain-fragment":
+            # Under the chain's APPEND lock: an appender cannot land between the read and the replace. Re-checked on
+            # what is read under it — the plan is advice, the bytes decide. The seal is appended AFTER the lock is
+            # released: `append` takes the same lock, and taking it inside would deadlock.
+            chain = store.chain_for(a.chain)
+            with chain._exclusive():
+                raw = a.path.read_bytes()
+                Chain._CACHE.pop(a.path, None); Chain._TORN.pop(a.path, None)
+                chain._read(a.path)
+                torn = sorted(ln for _, ln, _ in Chain._TORN.get(a.path, []))
+                got = _retried(raw, torn) if torn else None
+                if got is None:
+                    refused += 1
+                    continue
+                clean, frags = got
+                digest = hashlib.sha256(frags).hexdigest()
+                with sidecar.open("ab") as fh:
+                    fh.write(f"# quarantined from {a.path.name}:{a.line} sha256={digest} (retried append)\n".encode())
+                    fh.write(frags + b"\n")
+                from engram.paths import atomic_write_stream
+                atomic_write_stream(a.path, (clean if clean.endswith(b"\n") else clean + b"\n",),
+                                    private=True)   # a chain file stays owner-only
+                Chain._CACHE.pop(a.path, None); Chain._TORN.pop(a.path, None)
+            chain.append(FRAGMENT_KIND, str(a.path.relative_to(store.root)), digest)
+            continue
         if a.what == "chain-tail":
             raw = a.path.read_bytes()
             off = _torn_tail_offset(raw, a.line)

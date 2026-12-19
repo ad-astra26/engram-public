@@ -218,6 +218,33 @@ def render(d: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+#: the sections a session-start frame carries IN FULL: where I am and what is owed. Every other section is one
+#: handle line — its count and where to open it — never cut text and never the whole page.
+LEAD_SECTIONS = ("What is owed",)
+
+
+def bounded_frame(text: str, path: Path, project: str) -> str:
+    """The superarc as a session-start frame: the "Where am I" head and `LEAD_SECTIONS` in full; each other
+    `## ` section as ONE line — its item count and how to open it. After a compaction this replaced the
+    whole page (48 KB in one start, 24 KB of it older arcs' promises).
+    """
+    body = text.split("\n---\n", 1)[-1] if text.startswith("---") else text
+    parts = re.split(r"(?m)^(?=## )", body)
+    out = [parts[0].rstrip()] if parts and not parts[0].startswith("## ") else []
+    handles: list[str] = []
+    for part in parts[1:] if out else parts:
+        title = part.splitlines()[0][3:].strip()
+        if any(title.startswith(t) for t in LEAD_SECTIONS):
+            out.append(part.rstrip())
+            continue
+        n = sum(1 for l in part.splitlines() if l.startswith("- "))
+        if n:
+            handles.append(f"- {title}: **{n}** — open `{path}` or `engram ask \"{page_name(project)}\"`")
+    if handles:
+        out.append("## Also in the superarc — open any of them when it matters\n\n" + "\n".join(handles))
+    return "\n\n".join(out) + "\n"
+
+
 def page_name(project: str) -> str:
     """ONE page per project, so a rebuild REPLACES rather than accumulates."""
     return f"superarc-{project}"

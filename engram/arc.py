@@ -902,8 +902,26 @@ def _at_write_line(snapshot: dict) -> str:
     return " · ".join(f"{k}={v}" for k, v in snapshot.items() if v is not None and v != "")
 
 
+#: The frontmatter keys `_frontmatter` renders from a derivation — what `carried` copies forward verbatim.
+DERIVED_KEYS = ("session", "started", "ended", "shape", "produced", "at_write", "completed", "touched", "open")
+
+
+def carried(page: Path, project: str) -> dict:
+    """an UPDATE to an arc that exists carries its derived frontmatter forward VERBATIM instead of deriving
+    it again (`derive` was 22.8 s of a 69 s arc save). The fresh derivation runs in the background
+    (`arc-derive`, drained by `pending.drain` through `refresh`). `_frontmatter` renders this form as it
+    was written.
+    """
+    fm = _frontmatter_values(page)
+    links = [x.strip() for x in fm.get("links", "").strip("[]").split(",") if x.strip()]
+    return {"_carried": {k: fm[k] for k in DERIVED_KEYS if fm.get(k)}, "project": project,
+            "session": fm.get("session", ""), "started": fm.get("started", ""), "decisions": links}
+
+
 def _frontmatter(derived: dict) -> dict:
     """The derived fields as flat frontmatter — rendered, never asked."""
+    if "_carried" in derived:                         # carried forward as written, re-derived in the background
+        return dict(derived["_carried"])
     shape, produced = derived["shape"], derived["produced"]
     out = {
         "session": derived["session"],
@@ -1023,9 +1041,7 @@ def write(root: Path, session_id: str, project: str, did: str | None = None,
                                        **_sources},
                                 name=page_id(derived["project"], derived["started"],
                                              derived["session"]), writer="producer")
-    try:
-        from engram import superarc as _superarc
-        _superarc.build(root, derived["project"])
-    except Exception as exc:      # noqa: BLE001 — a derived view may never cost the authored page
-        _logs.swallowed("arc", "rebuilding the superarc after writing an arc", exc)
+    from engram import pending as _pending
+    _pending.enqueue(root, Path(_page).stem, ["superarc"], project=derived["project"])
+    _pending.kick(root)
     return _page

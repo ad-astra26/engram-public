@@ -534,6 +534,21 @@ def _verdicts_not_harvested(root: Path) -> "Fault | None":
                  f"`~/.engram/hooks.log`)")
 
 
+def _saves_not_derived(root: Path) -> "Fault | None":
+    """6 — what saves OWE (the index row, links, context) has waited longer than `pending.STALE_S`: the
+    fast lane or the detached drain is not running. A queue nobody drains is a failure, never silence —
+    the pages stay findable (recall reads them directly) but the derived views go stale.
+    """
+    from engram import pending as _pending
+    age = _pending.oldest_age_s(root)
+    if age is None or age < _pending.STALE_S:
+        return None
+    n = len(_pending.pending_pages(root))
+    return Fault("saves-not-derived", n,
+                 f"{n} saved page(s) still owe their index row/links/context — the oldest for {age / 60:.0f} min; the "
+                 f"fast lane drains them every cycle (is the daemon running?), or run `engram derive-pending`")
+
+
 def faults(root: Path, pages=None) -> list[Fault]:
     """Every corpus-quality fault, cheapest first. Empty list = nothing to report."""
     pages = _pages(root) if pages is None else pages
@@ -553,6 +568,7 @@ def faults(root: Path, pages=None) -> list[Fault]:
               ("op-budget-too-small", lambda: _op_budget_too_small(root)),
               ("op-output-capped", lambda: _op_output_capped(root)),
               ("verdicts-not-harvested", lambda: _verdicts_not_harvested(root)),
+              ("saves-not-derived", lambda: _saves_not_derived(root)),
               ("swallowed-errors", lambda: _swallowed_errors(root)))
     for name, check in checks:
         try:
