@@ -39,7 +39,7 @@ def export_okf(store: Store, dest: Path) -> dict:
     pages = store.pages()
 
     for page in pages:
-        (dest / f"{page.name}.md").write_text(
+        (dest / f"{page.name}.md").write_text(  # unsealed-ok: an OKF EXPORT folder, not a store
             f"---\n{_frontmatter(page)}\n---\n{_md_links(page.body)}", encoding="utf-8")
 
     # index.md — reserved: NO frontmatter, sections + bullet markdown-links with descriptions.

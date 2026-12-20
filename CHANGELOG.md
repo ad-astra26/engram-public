@@ -11,6 +11,20 @@
   way to open it. After a context compaction it no longer pastes the whole project history.
 - **Several sessions in one checkout no longer flood the start** with the same changed files listed once per session,
   and are not reported as working against each other.
+- **`engram config-set` now changes only the setting you name.** It used to rewrite the whole `config.toml`: every
+  comment was dropped, and every `[projects]` list was saved as text, so those project declarations silently stopped
+  applying. It now edits that one line, refuses any change that would touch another setting, and can never leave a
+  half-written file. `engram doctor` names a `[projects]` entry an earlier `config-set` damaged, and `engram repair`
+  restores it (the dropped comments cannot be recovered).
+- **Every page is sealed the moment it is saved, whatever saved it.** Notes, remembered commands, ideas, session pages
+  and imported memory used to be sealed only by the background worker's next slow cycle. Until then the page was
+  unsealed, and a store whose first page came that way was refused by the next command or reported as tampered by
+  the integrity check. Now every writer goes through the one save that writes and seals.
+- **Saving no longer makes the next index update recount how often every page was used.** The count is redone only
+  when a page was actually cited or renamed.
+- **This release migrates your store** (format 1 → 2), after the verified backup the installer always takes first: it
+  seals pages saved before a save sealed its page, so the integrity check passes on a store upgraded before the
+  background worker ever ran.
 - **`engram repair` fixes a record that was written twice** after an interrupted write, so the integrity check comes
   back clean; and `engram verify-chain` now notices a chain the store requires going missing.
 

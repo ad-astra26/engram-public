@@ -8,7 +8,7 @@ from pathlib import Path
 from engram import paths as _paths
 from engram import schema as _schema
 from engram.frames import _CONCRETE, concrete
-from engram.paths import atomic_write
+from engram import pending as _pending
 
 SETTINGS: tuple[tuple[str, int, str], ...] = (
     ("later_arcs", 5,
@@ -372,7 +372,7 @@ def write_thread(root, project: str, proposal: dict, members: list[dict],
     path_lines = "\n".join(f"- {w}" for w in proposal["path"]) or "- nothing ruled out yet — the thread is open"
 
     page = store.pages_dir / f"{name}.md"
-    atomic_write(page,
+    _pending.write_page(page,
         f"---\nname: {name}\nkind: thread\nprojects: [{project}]\n"
         f"members: {names}\nsessions: {sessions}\nstatus: {proposal.get('status', 'closed')}\n"
         f"join_evidence: {evidence}\n---\n"

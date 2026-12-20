@@ -30,6 +30,7 @@ from engram import projects as _projects
 from engram import paths as _paths
 from engram.store import Store, page_hash, ATTEST_METHODS
 from engram.paths import atomic_write
+from engram import pending as _pending
 
 #: the ACT-R content sidechains. `session` is the time-sense chain, handled separately.
 CHAINS = {"proc", "epi", "idea", "mile"}
@@ -136,20 +137,6 @@ def _ask_project_strategy() -> str:
     return {"2": _projects.FOLDER, "3": _projects.DECLARED}.get(answer, _projects.REPO)
 
 
-def _upsert_flat_key(text: str, key: str, value: str) -> str:
-    """Set a FLAT key in config text — replaced in place, else inserted BEFORE the first `[table]`."""
-    import re
-    pat = re.compile(rf"(?m)^\s*{re.escape(key)}\s*=.*$")
-    if pat.search(text.split("\n[", 1)[0] if "\n[" in text else text):
-        head, sep, tail = text.partition("\n[")
-        return pat.sub(lambda _m: f"{key} = {value}", head, count=1) + sep + tail
-    m = re.search(r"(?m)^\[", text)
-    line = f"{key} = {value}\n"
-    if not m:
-        return text + ("" if text.endswith("\n") else "\n") + line
-    return text[:m.start()] + line + text[m.start():]
-
-
 def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) -> int:
     """One-command setup that SELF-TESTS. Idempotent: create + harden the store, write a default config,
     then verify the install is healthy (index builds, chain verifies, store is owner-only). A broken
@@ -161,27 +148,31 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
     existed = store.pages_dir.exists()
     store.pages_dir.mkdir(parents=True, exist_ok=True)
     if not (Path(root) / _storefmt.FORMAT_FILE).exists():
-        # a NEW store is this engram's format; one that predates the FORMAT file is format 1 by definition —
-        # never stamped current, which would skip the migrations it owes.
-        _storefmt.write(root, 1 if existed else _storefmt.STORE_FORMAT)
+        # a NEW store is this engram's format; one that predates the FORMAT file is stamped what its CONTENT
+        # shows (`storefmt.read`) — never current by default, which would skip the migrations it owes.
+        _storefmt.write(root, _storefmt.read(root) if existed else _storefmt.STORE_FORMAT)
     cfg = root / "config.toml"
-    text = cfg.read_text(encoding="utf-8") if cfg.exists() else (
-        "# engram config — see docs/CONFIG.md. Only known keys apply; an unknown key warns.\n"
-        "# A setting left out follows engram's default, and moves when that default does.\n")
-    text = _upsert_flat_key(text, "profile", f'"{profile}"')
-
-    chosen = projects
-    if chosen is None:
-        _prior = re.search(r'(?m)^project_strategy\s*=\s*"([a-z]+)"', text)
-        chosen = _prior.group(1) if _prior else _ask_project_strategy()
-    text = _upsert_flat_key(text, "project_strategy", f'"{chosen}"')
-    # each OWNED section, commented, once, AFTER every flat key — a table must
-    # come last, and a flat key appended after one would silently belong to it.
     from engram import config as _config_mod
-    for _section in _config_mod.OWNED_SECTIONS:
-        if not re.search(rf"(?m)^\[{_section}\]\s*$", text):
-            text = text.rstrip("\n") + "\n\n" + _config_mod.owned_block(_section)
-    cfg.write_text(text, encoding="utf-8")
+    _header = ("# engram config — see docs/CONFIG.md. Only known keys apply; an unknown key warns.\n"
+               "# A setting left out follows engram's default, and moves when that default does.\n")
+    try:
+        # record the feature profile so the heavy pieces are gated by CHOICE, not just missing deps.
+        # through the ONE editor — one line each, every other byte kept, owner-only, aside then rename.
+        _config_mod.edit_key(cfg, "profile", profile, header=_header)
+
+        chosen = projects
+        if chosen is None:
+            import tomllib as _tomllib
+            _prior = _tomllib.loads(cfg.read_text(encoding="utf-8")).get("project_strategy")
+            chosen = _prior if isinstance(_prior, str) and _prior else _ask_project_strategy()
+        _config_mod.edit_key(cfg, "project_strategy", chosen)
+        # each OWNED section, commented, once, AFTER every flat key — a table must
+        # come last, and a flat key appended after one would silently belong to it.
+        for _section in _config_mod.OWNED_SECTIONS:
+            _config_mod.append_section(cfg, _section, _config_mod.owned_block(_section))
+    except _config_mod.ConfigEditRefused as exc:
+        print(f"engram init: {exc}", file=sys.stderr)
+        return 1
     store.harden()                                          # owner-only from the start
 
     from engram import config as _config, persist as _persist
@@ -1864,13 +1855,13 @@ def repair_empty_page(root: Path, session_id: str, project: str, vendor: Path) -
         page = next((q for q in store.pages_dir.glob("discussion-*.md")
                      if f"session: {session_id}" in _paths.read_head(q, 400)), None)
         if page is not None and "UNRECOVERABLE" not in page.read_text(errors="replace"):
-            atomic_write(page, page.read_text(encoding="utf-8") + UNRECOVERABLE_NOTE)
+            _pending.write_page(page, page.read_text(encoding="utf-8") + UNRECOVERABLE_NOTE)
         if page is not None and not _page_has_turns(page):
             text = page.read_text(encoding="utf-8")
             fixed = "\n".join(("fidelity: empty" if l.startswith("fidelity:") else l)
                                for l in text.splitlines())
             if fixed != text:
-                atomic_write(page, fixed + ("\n" if text.endswith("\n") else ""))
+                _pending.write_page(page, fixed + ("\n" if text.endswith("\n") else ""))
         return False
     _fill_trace_from_events(session_id, events)
     page = _digest.page_from_trace(root, session_id, project, route="import")
@@ -2749,14 +2740,17 @@ def cmd_scope(root: Path, page: str, scope: str) -> int:
     return 0
 
 
-def cmd_release(repo: Path | None, commit: str, install: bool = False) -> int:
+def cmd_release(repo: Path | None, commit: str, install: bool = False, root: Path | None = None) -> int:
     """`engram release` — materialise `main` (or `--commit`) as the release the box runs."""
     import subprocess
 
     from engram import release as _release
     repo = Path(repo) if repo else Path.cwd()
     try:
-        made = _release.make(repo, commit)
+        made = _release.make(repo, commit, store=root)
+    except _release.MigrationRefused as exc:
+        print(f"engram release: NOT released — {exc}. The box still runs the previous release.", file=sys.stderr)
+        return 1
     except _release.NotOnMain as exc:
         print(f"engram release: {exc}", file=sys.stderr)
         return 2
@@ -5319,7 +5313,7 @@ STORE_OPTIONAL: dict[str, str] = {
     "config-set": "writes machine configuration (the store's location among it)",
     "config-reload": "reloads configuration; no store content is read",
     "dedupe-hooks": "edits the terminal's hook settings, not the store",
-    "release": "materialises a release from the repo, not from the store",
+    "release": "materialises a release from the repo; a store that exists is only migrated, by the new release",
     "backup-verify": "verifies a backup file on its own",
 }
 
@@ -5370,6 +5364,19 @@ def _run(argv: list[str] | None = None) -> int:
             return 0
         print(why, file=sys.stderr)
         return 3
+    # kept by: a store THIS command creates is THIS engine's format — a fact the creator knows, recorded
+    # on every exit. The content rule (`storefmt.read`) is for a store no stamp names; it must never be asked to infer
+    # what the engine that made the store could simply have written down.
+    _created_here = not Path(args.store).exists()
+    try:
+        return _dispatch(args, ap)
+    finally:
+        if _created_here:
+            _storefmt.stamp_created(args.store)
+
+
+def _dispatch(args, ap) -> int:
+    """Run the parsed command — every gate has already passed in `_run`. `ap` names an unknown command."""
 
     try:
         if args.cmd == "init":
@@ -5487,7 +5494,7 @@ def _run(argv: list[str] | None = None) -> int:
         if args.cmd == "scope":
             return cmd_scope(args.store, args.page, args.scope)
         if args.cmd == "release":
-            return cmd_release(args.repo, args.commit, install=args.install)
+            return cmd_release(args.repo, args.commit, install=args.install, root=args.store)
         if args.cmd == "save":
             from engram import schema as _schema
             slots = _schema.get(args.save_kind).slot_names

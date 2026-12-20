@@ -12,7 +12,7 @@ from engram import projects as _projects
 
 from engram.chain import Chain, content_hash
 from engram.store import Store
-from engram.paths import atomic_write
+from engram import pending as _pending
 
 #: The ACT-R sidechains a note may target, and the page `kind` each produces. `idea` is absent on
 #: purpose: it has its own richer entrypoint (`engram idea`) that also records attribution.
@@ -58,7 +58,7 @@ def record_note(root: Path, chain: str, text: str, project: str | None = None,
     body = f"{text}\n\n*Recorded on the `{chain}` sidechain — procedural/episodic memory, recalled when the task arises.*\n"
     page = store.pages_dir / f"{name}.md"
     fm.append(f"writer: {writer}")               # who wrote it, declared
-    atomic_write(page, render_page(fm, body))
+    _pending.write_page(page, render_page(fm, body))
 
     Chain(store.chain_path(chain)).append("note", name, content_hash(text))
     return page
@@ -99,7 +99,7 @@ def record_command(root: Path, command: str, why: str, project: str | None = Non
     except Exception as _exc:      # noqa: BLE001 — a label may never destroy the page it labels
         from engram import logs as _logs
         _logs.swallowed("procedural", "resolving the session for a command page", _exc)
-    atomic_write(page,
+    _pending.write_page(page,
         schema.render(COMMAND_KIND,
                       {"intent": why or command, "run": command, "caveat": caveat},
                       name=name, projects=[_require_project(project, "record_command")],

@@ -9,7 +9,7 @@ from datetime import date
 
 from engram.chain import Chain, content_hash
 from engram.store import Store
-from engram.paths import atomic_write
+from engram import pending as _pending
 
 _SECTION = re.compile(r"(?m)^##\s+(.+)$")
 
@@ -93,7 +93,7 @@ def atomize(store: Store, page_name: str, min_atom_chars: int = 120, grouper=Non
         # attribution-ok: an ATOM inherits its parent's frontmatter verbatim — including the
         # parent's `session:` when it has one. Resolving the CURRENT session here would stamp
         # the atom with whoever happened to run maintenance, not who produced the knowledge.
-        atomic_write(
+        _pending.write_page(
             atom_path,
             # `created:`, never `verified:` — a derived atom is `inferred`; it inherits no
             # verification, and `verified` is a live-derived attest projection, never frontmatter.
@@ -108,5 +108,5 @@ def atomize(store: Store, page_name: str, min_atom_chars: int = 120, grouper=Non
     fm = page.path.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     index_body = (preamble.strip() + "\n\n## Atoms\n"
                   + "\n".join(f"- [[{n}]] — {h}" for n, h in atoms) + "\n")
-    atomic_write(page.path, f"{fm}\n---\n{index_body}")
+    _pending.write_page(page.path, f"{fm}\n---\n{index_body}")
     return [n for n, _ in atoms]

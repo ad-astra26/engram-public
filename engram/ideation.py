@@ -11,7 +11,7 @@ from pathlib import Path
 
 from engram.chain import Chain, content_hash
 from engram.store import Store
-from engram.paths import atomic_write
+from engram import pending as _pending
 
 ORIGINS = {"claude", "maker", "joint"}
 
@@ -45,10 +45,10 @@ def record_idea(root: Path, text: str, origin: str, project: str,
             f"creative session to build on it.*\n")
     page = store.pages_dir / f"{name}.md"
     fm.append(f"writer: {writer}")               # NOT `origin:`, which is the idea's attribution
-    atomic_write(page, "---\n" + "\n".join(fm) + "\n---\n" + body)
+    _pending.write_page(page, "---\n" + "\n".join(fm) + "\n---\n" + body)
 
     Chain(store.chain_path("idea")).append("idea", name, content_hash(f"{origin}:{text}"))
-    from engram import pending as _pending   # 7: an idea was NEVER indexed at write; now its row is owed
+    # 7: an idea was NEVER indexed at write; now its row is owed
     _pending.owe_index(root, name)
     return page
 

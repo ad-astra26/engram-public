@@ -14,6 +14,7 @@ from engram.store import Store
 TORN_TAIL_KIND = "torn-tail-quarantined"
 FRAGMENT_KIND = "torn-fragment-quarantined"
 PAGE_KIND = "page-quarantined"
+CONFIG_KIND = "config-projects-restored"
 SIDECAR_SUFFIX = ".torn"
 
 
@@ -91,6 +92,11 @@ def plan(store: Store) -> list[Action]:
             out.append(Action("chain-tail", name, f, torn[0], raw[off:],
                               f"torn TAIL at line {torn[0]} ({len(raw) - off} bytes) - a write that never "
                               f"completed; nothing sealed depends on it"))
+    from engram import config as _config         # what an older `config-set` turned into text
+    damaged = _config.damaged_project_lists(store.root)
+    if damaged:
+        out.append(Action("config-projects", "", Path(store.root) / "config.toml", 0, b"",
+                          ", ".join(sorted(damaged))))
     for name, why in store.unreadable_pages():
         p = store.pages_dir / f"{name}.md"
         if p.exists():
@@ -109,6 +115,9 @@ def describe(a: Action, *, dry: bool) -> str:
         return (f"repair: chain {a.chain} - {verb}move {len(a.torn)} torn byte(s) at {a.path.name}:{a.line} "
                 f"-> {a.path.name}{SIDECAR_SUFFIX}, cut the chain at its last complete record, and seal "
                 f"`{TORN_TAIL_KIND}` on the {a.chain} chain")
+    if a.what == "config-projects":
+        return (f"repair: config [projects] {a.why} - {verb}restore the list an older `engram config-set` wrote as text, "
+                f"and seal `{CONFIG_KIND}` on the store chain")
     return (f"repair: page {a.path.name} - {verb}quarantine ({a.why}) -> {a.path.name}{SIDECAR_SUFFIX} "
             f"and seal `{PAGE_KIND}` on the main log")
 
@@ -119,6 +128,18 @@ def apply(store: Store, actions: list[Action]) -> int:
     for a in actions:
         if a.what == "refuse":
             refused += 1
+            continue
+        if a.what == "config-projects":
+            from engram import config as _config
+            for name, restored in sorted(_config.damaged_project_lists(store.root).items()):   # the bytes decide
+                try:
+                    _config.edit_key(a.path, name, restored, table="projects")
+                except _config.ConfigEditRefused as exc:
+                    print(f"repair: config [projects] {name} - REFUSED: {exc}")
+                    refused += 1
+                    continue
+                store.chain_for("store").append(CONFIG_KIND, name,
+                                                hashlib.sha256(repr(restored).encode()).hexdigest())
             continue
         digest = hashlib.sha256(a.torn).hexdigest()
         sidecar = a.path.with_name(a.path.name + SIDECAR_SUFFIX)

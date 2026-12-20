@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from engram import paths as _paths
+from engram import pending as _pending
 
 #: How a user's work is divided into projects. Asked ONCE at install, because a wrong
 #: attribution is unrecoverable without a migration while most settings are not.
@@ -562,7 +563,7 @@ def restore(root: Path, run_id: str, dry_run: bool = False) -> dict:
         out["restored"] += 1
         if not dry_run:
             from engram.paths import atomic_write
-            atomic_write(page, text[:m.start()] + f"projects: [{m.group(2)}]" + text[m.end():])
+            _pending.write_page(page, text[:m.start()] + f"projects: [{m.group(2)}]" + text[m.end():])
     return out
 
 

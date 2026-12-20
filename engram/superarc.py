@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from engram import arc as _arc_id
+from engram import pending as _pending
 
 #: How many "worth returning to" rows the tail may carry. The head is the newest arc and ALL open
 #: promises — those are never truncated, because a promise you cannot see is a promise you will break.
@@ -256,8 +257,7 @@ def build(root: Path, project: str) -> Path:
     pages = Path(root) / "pages"
     pages.mkdir(parents=True, exist_ok=True)
     path = pages / f"{page_name(project)}.md"
-    from engram.paths import atomic_write
-    atomic_write(
+    _pending.write_page(
         path,
         f"---\nname: {page_name(project)}\nkind: superarc\nprojects: [{project}]\n"
         f"arcs: {d['total']}\nowed: {len(d['owed'])}\n---\n\n{render(d)}")

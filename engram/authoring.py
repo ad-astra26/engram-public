@@ -12,7 +12,6 @@ from engram import projects as _projects
 
 from engram import schema as _schema
 from engram.store import Store, namespace_of
-from engram.paths import atomic_write
 
 DUPLICATE_FLOOR = 0.55
 
@@ -74,11 +73,10 @@ def extend_page(root: Path, page: str, additions: dict[str, str]) -> Path:
     for slot, text in additions.items():
         new_body = _schema.append_to_slot(kind, new_body, slot, text)
 
-    atomic_write(path, f"---{fm_block}---{new_body}")
-
     # written, SEALED (its content changed), its index row owed — recall reads it until the drain.
+    # the write and the seal are ONE call, the door every page writer goes through.
     from engram import pending as _pending
-    _pending.seal_now(store, path)
+    _pending.write_page(path, f"---{fm_block}---{new_body}")
     _pending.owe_index(root, path.stem)
     return path
 
@@ -304,10 +302,9 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
                               projects=[project or _projects.resolve_here(root)],
                               created=date.today().isoformat(), links=links, extra=_extra)
     _refuse_if_lossy(kind, values, _rendered)
-    atomic_write(path, _rendered)
-    # 1 — SAVED = WRITTEN + SEALED, before anything else and before the reply.
+    # 1 — SAVED = WRITTEN + SEALED, before anything else and before the reply (one door).
     from engram import pending as _pending
-    _seq = _pending.seal_now(store, path)
+    _seq = _pending.write_page(path, _rendered)
     # 3 — everything DERIVED is owed, never waited on: the index row, the arc's links (and with them the
     # superarc), the context phrases. `pending.drain` does them in a batch; recall reads this page meanwhile.
     from engram import arc as _arc_mod

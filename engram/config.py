@@ -73,25 +73,12 @@ def migrate_machine_local(root: Path) -> dict[str, list[str]]:
         return {"secrets": [], "wiring": []}
 
     if secrets:
-        dest = machine_secrets_path()
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        existing: dict = {}
-        if dest.exists():
-            try:
-                existing = tomllib.loads(dest.read_text(encoding="utf-8"))
-            except tomllib.TOMLDecodeError:
-                existing = {}
+        # ONE key at a time through the one editor. This re-serialised the secrets file, dropping its
+        # comments — and an UNPARSEABLE secrets file read as `{}`, so every credential in it was overwritten.
+        # `edit_key` refuses that file instead (`ConfigEditRefused`): the store's copy stays where it is.
         for table, kv in secrets.items():
-            existing.setdefault(table, {}).update(kv)      # the store's answer wins; it is the live one
-        from engram.paths import open_private_write
-        lines = ["# engram machine SECRETS — never synced, never backed up with the store.",
-                 "# Machine-scope settings: never synced, never in the store.", ""]
-        for table, kv in existing.items():
-            lines.append(f"[{table}]")
-            lines += [f"{k} = {_toml_scalar(v)}" for k, v in kv.items()]
-            lines.append("")
-        with open_private_write(dest) as f:                # 0600 on the CREATING syscall
-            f.write("\n".join(lines))
+            for k, v in kv.items():
+                set_machine_secret(table, k, v)            # the store's answer wins; it is the live one
 
     if wiring:
         for key, value in wiring.items():
@@ -104,7 +91,6 @@ def migrate_machine_local(root: Path) -> dict[str, list[str]]:
 
 def _strip_from_store_config(path: Path, secrets: dict, wiring: tuple[str, ...]) -> None:
     """Remove the migrated keys from the store config, preserving every other line verbatim."""
-    from engram.paths import open_private_write
     gone = {k for kv in secrets.values() for k in kv} | set(wiring)
     out, table = [], ""
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -127,51 +113,169 @@ def _strip_from_store_config(path: Path, secrets: dict, wiring: tuple[str, ...])
             if not nxt or nxt.startswith("["):
                 continue
         pruned.append(line)
-    with open_private_write(path) as f:
-        f.write("\n".join(pruned).strip("\n") + "\n" if any(x.strip() for x in pruned) else "")
+    from engram.paths import atomic_write
+    atomic_write(path, "\n".join(pruned).strip("\n") + "\n" if any(x.strip() for x in pruned) else "",
+                 private=True)                       # aside then rename — a crash never empties it
+
+
+class ConfigEditRefused(ValueError):
+    """`edit_key` would have changed something other than the one key it was asked to set — nothing was
+    written.
+    """
+
+
+_HEADER_LINE = re.compile(r"^[^\S\n]*\[")
+
+
+def _toml_value(v: object) -> str:
+    """A value `edit_key` may write: a scalar, or a list of scalars. Anything else is refused, never
+    stringified — stringifying a list is how `[projects]` turned into `"['…']"`.
+    """
+    if isinstance(v, list):
+        if not all(isinstance(x, (str, int, float, bool)) for x in v):
+            raise ConfigEditRefused(f"cannot write {v!r}: a list of scalars only")
+        return "[" + ", ".join(_toml_scalar(x) for x in v) + "]"
+    if isinstance(v, (str, int, float, bool)):
+        return _toml_scalar(v)
+    raise ConfigEditRefused(f"cannot write a {type(v).__name__} as one TOML value")
+
+
+def _comment_start(rest: str) -> int:
+    """Where a trailing `# comment` begins in the text after `=` — the first `#` outside a string, or -1."""
+    quote, i = "", 0
+    while i < len(rest):
+        c = rest[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = ""
+        elif c in "\"'":
+            quote = c
+        elif c == "#":
+            return i
+        i += 1
+    return -1
+
+
+def edit_key(path: Path, key: str, value: object, table: str | None = None, header: str = "") -> Path:
+    """Set ONE key in a TOML file by editing its ONE line — the only writer of engram's config files."""
+    import copy
+    from engram import paths
+    path = Path(path)
+    text = path.read_text(encoding="utf-8") if path.exists() else header
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigEditRefused(f"{path} does not parse as TOML ({exc}) — fix it by hand; nothing was written") from exc
+    rendered = _toml_value(value)
+    lines = text.splitlines(keepends=True)
+    if table is None:
+        start = 0
+        end = next((i for i, ln in enumerate(lines) if _HEADER_LINE.match(ln)), len(lines))
+    else:
+        head = re.compile(rf"^[^\S\n]*\[[^\S\n]*{re.escape(table)}[^\S\n]*\][^\S\n]*(#.*)?$")
+        at = next((i for i, ln in enumerate(lines) if head.match(ln.rstrip("\r\n"))), None)
+        if at is None:
+            start = end = None
+        else:
+            start = at + 1
+            end = next((i for i in range(start, len(lines)) if _HEADER_LINE.match(lines[i])), len(lines))
+    keyline = re.compile(rf"^([^\S\n]*){re.escape(key)}([^\S\n]*=[^\S\n]*)(.*?)(\r?\n)?$")
+    if start is None:                                             # the table does not exist yet: append it
+        body = "".join(lines)
+        if body and not body.endswith("\n"):
+            body += "\n"
+        new_text = body + ("\n" if body.strip() else "") + f"[{table}]\n{key} = {rendered}\n"
+    else:
+        hit = next((i for i in range(start, end) if keyline.match(lines[i])), None)
+        if hit is not None:
+            m = keyline.match(lines[hit])
+            rest = m.group(3)
+            c = _comment_start(rest)
+            tail = ""
+            if c >= 0:
+                gap = rest[:c][len(rest[:c].rstrip()):]
+                tail = (gap or " ") + rest[c:]
+            lines[hit] = f"{m.group(1)}{key}{m.group(2)}{rendered}{tail}{m.group(4) or chr(10)}"
+        else:
+            kv = [i for i in range(start, end) if lines[i].strip() and not lines[i].lstrip().startswith("#")]
+            at = (kv[-1] + 1) if kv else start
+            if at > 0 and not lines[at - 1].endswith("\n"):
+                lines[at - 1] += "\n"
+            lines.insert(at, f"{key} = {rendered}\n")
+        new_text = "".join(lines)
+    try:
+        after = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigEditRefused(f"setting {key} in {path} would not parse ({exc}) — nothing was written") from exc
+    expected = copy.deepcopy(before)
+    (expected if table is None else expected.setdefault(table, {}))[key] = value
+    if after != expected:
+        raise ConfigEditRefused(f"setting {key} in {path} would have changed other settings too — nothing was written; "
+                                f"edit the file by hand")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    paths.atomic_write(path, new_text, private=True)
+    return path
+
+
+def append_section(path: Path, section: str, block: str) -> bool:
+    """Append `[section]`'s commented `block` once, after everything else. Returns whether it was added."""
+    import copy
+    from engram import paths
+    path = Path(path)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigEditRefused(f"{path} does not parse as TOML ({exc}) — fix it by hand; nothing was written") from exc
+    if section in before:
+        return False
+    new_text = (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
+    try:
+        after = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigEditRefused(f"appending [{section}] to {path} would not parse ({exc})") from exc
+    expected = copy.deepcopy(before)
+    expected[section] = after.get(section, {})
+    if after != expected:
+        raise ConfigEditRefused(f"appending [{section}] to {path} would have changed other settings — nothing written")
+    paths.atomic_write(path, new_text, private=True)
+    return True
+
+
+def damaged_project_lists(root: Path) -> dict[str, list[str]]:
+    """`[projects]` declarations an old `engram config-set` turned into text, with the list each one was."""
+    import ast
+    path = Path(root) / "config.toml"
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8")).get("projects") or {}
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, list[str]] = {}
+    for name, v in table.items() if isinstance(table, dict) else ():
+        if not (isinstance(v, str) and v.startswith("[") and v.endswith("]")):
+            continue
+        try:
+            got = ast.literal_eval(v)
+        except (ValueError, SyntaxError):          # silent-ok: not the damage's shape — the reader names it as it is
+            continue
+        if isinstance(got, list) and got and all(isinstance(x, str) and x for x in got):
+            out[str(name)] = got
+    return out
 
 
 def set_machine_value(key: str, value: object) -> Path:
-    """Set ONE machine-scope key in `~/.engram/config.toml`, preserving the rest of the file."""
-    path = machine_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    from engram.paths import open_private_write
-    text = path.read_text(encoding="utf-8") if path.exists() else \
-        "# engram machine config — WHERE the store is, and how THIS BOX is wired. See docs/CONFIG.md.\n"
-    line = f"{key} = {_toml_scalar(value)}"
-    if re.search(rf"(?m)^\s*{re.escape(key)}\s*=", text):
-        text = re.sub(rf"(?m)^\s*{re.escape(key)}\s*=.*$", lambda _m: line, text)
-    else:
-        text = text.rstrip("\n") + "\n" + line + "\n"
-    with open_private_write(path) as f:
-        f.write(text)
-    return path
+    """Set ONE machine-scope key in `~/.engram/config.toml` — its top-level line only (`edit_key`)."""
+    return edit_key(machine_config_path(), key, value,
+                    header="# engram machine config — WHERE the store is, and how THIS BOX is wired. See docs/CONFIG.md.\n")
 
 
 def set_machine_secret(table: str, key: str, value: str) -> Path:
-    """Set ONE key in `[table]` of `~/.engram/secrets.toml`, preserving the rest of the file."""
-    path = machine_secrets_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    from engram.paths import open_private_write
-    text = path.read_text(encoding="utf-8") if path.exists() else \
-        "# engram machine SECRETS — never synced, never in a backup of the store. See docs/CONFIG.md.\n"
-    line = f"{key} = {_toml_scalar(value)}"
-    section = re.search(rf"(?m)^\[{re.escape(table)}\]\s*$", text)
-    if section is None:
-        text = text.rstrip("\n") + f"\n\n[{table}]\n{line}\n"
-    else:
-        start = section.end()
-        nxt = re.search(r"(?m)^\[", text[start:])
-        end = start + (nxt.start() if nxt else len(text) - start)
-        body = text[start:end]
-        if re.search(rf"(?m)^[^\S\n]*{re.escape(key)}[^\S\n]*=", body):
-            body = re.sub(rf"(?m)^[^\S\n]*{re.escape(key)}[^\S\n]*=.*$", lambda _m: line, body)
-        else:
-            body = body.rstrip("\n") + "\n" + line + "\n"
-        text = text[:start] + body + text[end:]
-    with open_private_write(path) as f:
-        f.write(text)
-    return path
+    """Set ONE key in `[table]` of `~/.engram/secrets.toml`, preserving the rest of the file (`edit_key`)."""
+    return edit_key(machine_secrets_path(), key, value, table=table,
+                    header="# engram machine SECRETS — never synced, never in a backup of the store. See docs/CONFIG.md.\n")
 
 
 def default_store() -> Path:
@@ -201,20 +305,13 @@ def configured_store(path: Path | None = None) -> Path | None:
 
 def set_configured_store(root: Path, path: Path | None = None) -> Path:
     """Record `root` as the machine's store location, preserving any other keys in the file."""
-    from engram.paths import open_private_write
     path = path or machine_config_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.parent.chmod(0o700)
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    line = f"store = {_toml_scalar(str(root))}"     # TOML-escaped: `"C:\Users"` is an escape sequence in TOML
-    if re.search(r"(?m)^\s*store\s*=", text):
-        text = re.sub(r"(?m)^\s*store\s*=.*$", lambda _m: line, text)
-    else:
-        text = (text.rstrip("\n") + "\n" if text.strip() else
-                "# engram machine config — WHERE the store is. See docs/CONFIG.md.\n") + line + "\n"
-    with open_private_write(path) as f:
-        f.write(text)
-    return path
+    # the one editor — its top-level `store` line only (a `store` key inside a table is another key), the
+    # rest of the file byte-for-byte, aside then rename. TOML-escaped there: `"C:\Users"` is an escape sequence.
+    return edit_key(path, "store", str(root),
+                    header="# engram machine config — WHERE the store is. See docs/CONFIG.md.\n")
 
 
 #: Keys that WERE settings and are gone, each with the decision that removed it — a config still setting one is told why.
@@ -386,28 +483,9 @@ def set_value(root: Path, key: str, raw: str) -> object:
         raise ConfigKeyError(
             f"{key} must be {type(default).__name__}: {exc}") from exc
 
-    path = Path(root) / "config.toml"
-    data = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    data[key] = value
-
-    from engram.paths import open_private_write
-    lines = ["# engram store config — HOW this store behaves. See docs/CONFIG.md.",
-             "# Written by `engram config-set`; hand-editing is fine too."]
-    for k, v in sorted(data.items()):
-        if isinstance(v, dict):
-            continue                                  # a [section] table is owned by its module
-        lines.append(f"{k} = {_toml_scalar(v)}")
-    for k, v in sorted(data.items()):                 # keep section tables, verbatim-ish, at the end
-        if isinstance(v, dict):
-            if k in OWNED_SECTIONS:
-                # the owning module re-renders its section WITH its comments —
-                # a plain re-emit would strip the explanation asked every setting to carry.
-                lines.append("\n" + owned_block(k, v).rstrip("\n"))
-                continue
-            lines.append(f"\n[{k}]")
-            lines.extend(f"{ik} = {_toml_scalar(iv)}" for ik, iv in sorted(v.items()))
-    with open_private_write(path) as f:
-        f.write("\n".join(lines) + "\n")
+    edit_key(Path(root) / "config.toml", key, value,
+             header="# engram store config — HOW this store behaves. See docs/CONFIG.md.\n"
+                    "# Written by `engram config-set`; hand-editing is fine too.\n")
     return value
 
 

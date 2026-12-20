@@ -21,6 +21,29 @@ class NotOnMain(ValueError):
     """The commit is not on `main`'s history — only `main` is released."""
 
 
+class MigrationRefused(RuntimeError):
+    """The new release's own `engram migrate` refused the store — `current` was NOT moved."""
+
+
+def migrate_with(release_dir: Path, store) -> None:
+    """Run `release_dir`'s OWN `engram migrate` on `store`, in a child, before that release becomes
+    current.
+    """
+    import subprocess
+    import sys
+    store = Path(store)
+    if not store.is_dir():
+        return
+    env = {**os.environ, "PYTHONPATH": str(release_dir)}
+    done = subprocess.run([sys.executable, "-m", "engram.cli", "--store", str(store), "migrate"],
+                          cwd=os.path.abspath(os.sep), env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    if done.returncode != 0:
+        said = (done.stdout + done.stderr).strip().splitlines()[-5:]
+        raise MigrationRefused(f"the release's `engram migrate` exited {done.returncode} on {store}: "
+                               + " / ".join(said))
+
+
 def releases_dir(home: Path | None = None) -> Path:
     from engram import paths
     return Path(home if home is not None else paths.private_home_path()) / "releases"
@@ -76,7 +99,7 @@ def _git(repo: Path, *args: str, binary: bool = False):
     return out.stdout if binary else out.stdout.decode().strip()
 
 
-def make(repo: Path, commit: str = "main", home: Path | None = None) -> Path:
+def make(repo: Path, commit: str = "main", home: Path | None = None, store=None) -> Path:
     """Materialise `commit` (on `main`'s history) as a release and point `current` at it. Returns the
     release dir.
     """
@@ -96,6 +119,8 @@ def make(repo: Path, commit: str = "main", home: Path | None = None) -> Path:
     if not source.exists():
         import json
         source.write_text(json.dumps({"repo": str(Path(repo).resolve()), "commit": sha}), encoding="utf-8")
+    if store is not None:
+        migrate_with(dest, store)                # before the swap: a refused migration leaves `current` as it was
     point_current(home, sha)
     prune(home)
     return dest

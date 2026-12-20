@@ -19,6 +19,7 @@ from engram.store import Store
 from engram.paths import atomic_write, partial_path
 from engram import store as _store_mod
 from itertools import chain as _chain
+from engram import pending as _pending
 
 
 _WIKILINK = re.compile(r"\[\[([^\]]+)\]\]")
@@ -385,7 +386,7 @@ def _write_session_page(store: Store, facts: dict, *, project: str, session_id: 
     prefix = (f"---\nname: {name}\nkind: discussion\nprojects: [{project}]\n"
               f"session: {session_id}\n{_rendered}{_through}fidelity: {facts['fidelity']}\nwriter: producer\n"
               f"digested: {date.today().isoformat()}\n---\n{note}{incomplete}{header}")
-    _paths.atomic_write_stream(page, _chain([prefix], turns))
+    _pending.write_page(page, _chain([prefix], turns))
     facts["turns_at"] = len(prefix.encode("utf-8"))
     facts["page_bytes"] = page.stat().st_size
     return page

@@ -45,6 +45,31 @@ def seal_now(store, page_path: Path) -> int:
     return ev.seq
 
 
+def store_of(page_path: Path) -> Path:
+    """The store a page file belongs to: the parent of the `pages/` directory that holds it (a page may sit
+    in a subfolder of `pages/`, as the superarc pages do).
+    """
+    for parent in Path(page_path).parents:
+        if parent.name == "pages":
+            return parent.parent
+    raise ValueError(f"not a page: {page_path} is not inside a store's pages/ directory")
+
+
+def write_page(page_path: Path, content, *, private: bool = False) -> int:
+    """🔑 THE ONE WAY product code writes a page: the bytes, atomically, then SEALED on the `log` chain at
+    those bytes (`seal_now`). Returns the seal's sequence number.
+    """
+    from engram.paths import atomic_write_stream
+    from engram.store import Store
+    page_path = Path(page_path)
+    store = Store(store_of(page_path))
+    if isinstance(content, (str, bytes)):
+        atomic_write_stream(page_path, (content,), private=private)
+    else:
+        atomic_write_stream(page_path, content, private=private)
+    return seal_now(store, page_path)
+
+
 def enqueue(root, page: str, ops: list[str], **extra) -> None:
     """Owe `ops` for `page` — one JSON line. `extra` carries what an op needs later (e.g. `context` texts)."""
     from engram import paths

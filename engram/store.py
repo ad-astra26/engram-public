@@ -170,6 +170,27 @@ def _cite_pairs_step(state: dict, ev) -> dict:
     return state
 
 
+#: the fold that says whether the `used` axis can have changed: a count of `cite` events and a running hash of
+#: `rename` events, the only two kinds `_cite_counts` reads. Bump the version when the step changes.
+_USED_INPUTS_FOLD = "1"
+
+
+def _used_inputs_step(state: dict, ev) -> dict:
+    """`{"c": cite events seen, "r": hash of every rename so far}` — small and JSON-native (`Chain.fold`).
+    A `verify` seal, an advisor event or a work claim moves NEITHER, so the `used` group is held across
+    them: before, the group was stamped on the `log` file's bytes, and since every save seals on `log`
+    every save re-derived every page's cite count. Any new cite or rename moves the stamp — the safe
+    direction: a spare re-derivation, never a stale count.
+    """
+    if ev.kind == "cite":
+        state["c"] = state.get("c", 0) + 1
+    else:
+        from engram import rename as _rename
+        if ev.kind == _rename.RENAME_KIND:
+            state["r"] = content_hash(f"{state.get('r', '')}\n{ev.page}")
+    return state
+
+
 def _within_hot_budget(pages: list["Page"], budget: int) -> list["Page"]:
     """The pages that fit the hot index, best-evidenced first. `budget <= 0` ⇒ all of them."""
     if budget <= 0:
@@ -1185,7 +1206,7 @@ class Store:
     _LEDGER_SHARDS = 64
     _LEDGER_VERSION = 12                    # 12: a page's contexts are its ONE-answer questions; 11: a row's rendered parts + the df they were ranked under; 10: a command page's signature `g`; 9: sharded; 8: stamps relative to the store; 7: a page's lede for the duplicate check; 6: kept BY INPUT; 5: a frame's open thread; 4: complete summaries; 3: `scope` left the page
 
-    _LEDGER_GROUPS: dict[str, tuple[str, ...]] = {"axes": ("chains/attest", "log"), "used": ("log",), "ctx": ("context",)}
+    _LEDGER_GROUPS: dict[str, tuple[str, ...]] = {"axes": ("chains/attest", "log"), "used": (), "ctx": ("context",)}
     _LEDGER_WHOLE = ("config.toml",)
 
     def _ledger_stamps(self, walk: "dict[str, list[str]] | None" = None) -> dict[str, str]:
@@ -1197,8 +1218,20 @@ class Store:
         out: dict[str, str] = {}
         for group, names in self._LEDGER_GROUPS.items():
             out[group] = content_hash("\n".join(p for name in names for p in walk.get(name, ())))
+        out["used"] = self._used_inputs_stamp()          # the events it reads, not the log's bytes
         out["whole"] = self._ledger_whole_stamp()
         return out
+
+    def _used_inputs_stamp(self) -> str:
+        """the `used` group's stamp: the cite and rename events of `log`, folded from a checkpoint (only the
+        bytes appended since are read). Taken before derivation like every stamp, so an event landing mid-
+        build leaves the stamp older than the data and the next build re-derives.
+        """
+        import json as _json
+        from engram.chain import Chain
+        log = Chain(self.log_path)
+        state = log.fold(log.fold_checkpoint("used-inputs"), _USED_INPUTS_FOLD, dict, _used_inputs_step)
+        return content_hash("used-inputs:" + _json.dumps(state, sort_keys=True))
 
     def _ledger_whole_stamp(self) -> str:
         """The stamp of the inputs that void the WHOLE ledger (`config.toml`) — the only one `dedupe_rows`

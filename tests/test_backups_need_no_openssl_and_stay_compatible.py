@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import pytest
+from _product_store import write_page
 
 pytest.importorskip("cryptography", reason="the `secrets` extra is not installed")
 
@@ -54,7 +55,7 @@ def test_openssl_reads_what_we_write_and_we_read_what_openssl_writes(tmp_path):
 def test_a_store_backs_up_and_restores_with_no_openssl_on_the_path(tmp_path, monkeypatch):
     store = tmp_path / "store"
     (store / "pages").mkdir(parents=True)
-    (store / "pages" / "a.md").write_text("---\nkind: gotcha\n---\nthe page\n", encoding="utf-8")
+    write_page(store / "pages" / "a.md", "---\nkind: gotcha\n---\nthe page\n", encoding="utf-8")
     key = tmp_path / "backup.key"
     key.write_text("ab" * 32, encoding="utf-8")
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))           # no openssl anywhere

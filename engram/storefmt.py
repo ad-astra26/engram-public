@@ -9,16 +9,36 @@ from typing import Callable
 
 #: The format this engine reads and writes. Bump it ONLY with a registered migration (`MIGRATIONS`) and a new pinned
 #: fingerprint (`FINGERPRINTS`) — fails otherwise.
-STORE_FORMAT = 1
+STORE_FORMAT = 2
 FORMAT_FILE = "FORMAT"
 
 #: the page types' shape (kind, folder, version, required fields) each format was released with.
 #: A change to that shape without a new format is a silent format change, and the build refuses it.
-FINGERPRINTS: dict[int, str] = {1: "a6470121eb5a8c78"}
+#: Format 2 changed no page type (its step seals pages, below), so it shares format 1's fingerprint.
+FINGERPRINTS: dict[int, str] = {1: "a6470121eb5a8c78", 2: "a6470121eb5a8c78"}
 
 #: `{N: the step that turns a format-N store into format N+1}`, complete from 1 to STORE_FORMAT − 1.
 #: A step must be idempotent (running it twice equals running it once), so a step killed half-way is simply re-run.
 MIGRATIONS: dict[int, Callable[[Path], str]] = {}
+
+
+def _seal_pages_saved_unsealed(root: Path) -> str:
+    """1 → 2: seal on `log` every page that was never sealed. Before format 2 a page was sealed only by the
+    daemon's slow cycle, never at save, so a store whose daemon never ran one holds pages and no `log`
+    chain — and `verify_all` expects `log` wherever pages exist. After this step that expectation is
+    true of every store, and a `log` chain deleted later is still a fault. The ONE sealer
+    (`daemon.seal_changed`), so it is idempotent: a page already sealed at its current bytes is skipped,
+    and a second run seals nothing.
+    """
+    from engram.chain import Chain
+    from engram.daemon import seal_changed
+    from engram.store import Store
+    store = Store(root)
+    n = seal_changed(store, Chain(store.log_path))
+    return f"sealed {n} page(s) that were saved before a save sealed its page"
+
+
+MIGRATIONS[1] = _seal_pages_saved_unsealed
 
 #: Commands that run whatever the store's format is: they report it, protect it, change it or remove engram.
 ALWAYS_ALLOWED = frozenset({"init", "doctor", "backup", "backup-verify", "restore", "migrate", "update", "uninstall",
@@ -44,16 +64,34 @@ def fingerprint() -> str:
     return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:16]
 
 
+#: The first format in which `log` exists wherever pages do — what a store with no FORMAT file is, when its
+#: content shows it. A literal, never `STORE_FORMAT`: when format 3 exists, such a store still owes the 2 → 3 step.
+SEALED_AT_SAVE_FORMAT = 2
+
+
+def _format_by_content(root: Path) -> int:
+    """a store with NO FORMAT file is the format its CONTENT shows. Format 1 → 2 changed no page type; the
+    one difference is that a format-1 store may hold pages and no `log` chain — exactly what
+    `chain.verify_all` reads as missing, decided from the same layout (`Store.chain_names`). Two
+    directory checks; nothing is written.
+    """
+    from engram.store import Store
+    store = Store(root)
+    if store.pages_dir.is_dir() and any(store.pages_dir.glob("*.md")) and "log" not in store.chain_names():
+        return 1
+    return SEALED_AT_SAVE_FORMAT
+
+
 def read(root: Path) -> int | None:
-    """The store's format: `None` when there is no store; 1 when the store predates the FORMAT file (every
-    store that existed before is format 1, by definition).
+    """The store's format: `None` when there is no store; the number in its FORMAT file; and with no FORMAT
+    file, the format its content shows (`_format_by_content`).
     """
     root = Path(root)
     if not root.is_dir():
         return None
     f = root / FORMAT_FILE
     if not f.exists():
-        return 1
+        return _format_by_content(root)
     try:
         return int(f.read_text(encoding="utf-8").strip())
     except (OSError, ValueError) as exc:
@@ -71,6 +109,18 @@ def write(root: Path, n: int) -> None:
     from engram.chain import Chain
     paths.atomic_write(Path(root) / FORMAT_FILE, f"{n}\n", private=True)
     Chain(_store.Store(root).chain_path("store")).append("store-format", f"format-{n}", json.dumps({"format": n}))
+
+
+def stamp_created(root: Path) -> None:
+    """A store that did not exist before this command and exists now was made by THIS engine: record its
+    format (kept by). The creator KNOWS the format — that is a fact; `_format_by_content` is an
+    INFERENCE, for a store no stamp names (one from before, or one made outside any command). Without
+    the stamp, a store a command made before any page was sealed (a `session-open`, then a torn 0-byte
+    page) read as format 1 and refused `repair`. Never touches a store that already has a FORMAT file.
+    """
+    root = Path(root)
+    if root.is_dir() and not (root / FORMAT_FILE).exists():
+        write(root, STORE_FORMAT)
 
 
 def refusal(root: Path, cmd: str | None) -> str | None:

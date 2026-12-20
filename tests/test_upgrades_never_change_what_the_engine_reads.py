@@ -20,6 +20,17 @@ def store(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture
+def format_1_store(store):
+    """A store at format 1 — what every store before 0.3.6 is. These tests patch the ENGINE to a newer
+    format; they meant "the store is older", which held by accident while a new store was stamped 1.
+    Written through the engine's own sealed writer, so `doctor` does not read it as a change made
+    outside engram.
+    """
+    storefmt.write(store, 1)
+    return store
+
+
 def _pages(root):
     return {p.name: p.read_bytes() for p in (root / "pages").rglob("*.md")}
 
@@ -34,12 +45,38 @@ def test_the_format_is_pinned_to_the_page_types():
 
 
 def test_init_stamps_a_new_store_current_and_an_old_one_format_1(tmp_path, monkeypatch, store):
+    """A NEW store is stamped current; a store from before the FORMAT file is stamped what its content
+    shows — never current by default, which would skip the migrations it owes. The engine is patched one
+    format AHEAD, so "current" and "what it shows" differ.
+    """
+    import shutil
     assert storefmt.read(store) == storefmt.STORE_FORMAT
-    (store / storefmt.FORMAT_FILE).unlink()                          # a store from before
-    monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
-    monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "nothing to change"})
+    monkeypatch.setattr(storefmt, "STORE_FORMAT", storefmt.SEALED_AT_SAVE_FORMAT + 1)
+    monkeypatch.setattr(storefmt, "FINGERPRINTS", {**storefmt.FINGERPRINTS, storefmt.SEALED_AT_SAVE_FORMAT + 1: "x"})
+    (store / storefmt.FORMAT_FILE).unlink()                          # pages, and a `log` chain: format 2 by content
     assert cli.main(["--store", str(store), "init"]) == 0
-    assert (store / storefmt.FORMAT_FILE).read_text().strip() == "1", "an existing store was stamped current"
+    assert (store / storefmt.FORMAT_FILE).read_text().strip() == str(storefmt.SEALED_AT_SAVE_FORMAT), \
+        "an existing store was stamped current instead of what its content shows"
+    (store / storefmt.FORMAT_FILE).unlink()
+    shutil.rmtree(store / "log")                                    # pages and NO log: a format-1 store
+    assert cli.main(["--store", str(store), "init"]) == 0
+    assert (store / storefmt.FORMAT_FILE).read_text().strip() == "1"
+
+
+def test_a_store_with_no_FORMAT_file_is_the_format_its_content_shows(store, capsys):
+    """🔴. A store made by code other than `init` has no FORMAT file. Pages with a `log` chain: format 2,
+    runs. Pages with NO `log` chain: format 1, the one store that owes the sealing step — still refused
+    until migrated.
+    """
+    import shutil
+    (store / storefmt.FORMAT_FILE).unlink()
+    assert storefmt.read(store) == storefmt.SEALED_AT_SAVE_FORMAT
+    assert cli.main(["--store", str(store), "ask", "kept trap"]) == 0, capsys.readouterr().err
+    shutil.rmtree(store / "log")
+    assert storefmt.read(store) == 1
+    capsys.readouterr()
+    assert cli.main(["--store", str(store), "ask", "kept trap"]) == 3
+    assert "engram migrate" in capsys.readouterr().err
 
 
 def test_a_newer_store_is_refused_and_a_hook_never_blocks(store, capsys):
@@ -51,8 +88,9 @@ def test_a_newer_store_is_refused_and_a_hook_never_blocks(store, capsys):
     assert cli.main(["--store", str(store), "doctor"]) in (0, 1), "doctor must always run"
 
 
-def test_an_older_store_is_refused_until_migrated_then_migrated_with_a_backup_sealed_and_logged(store, monkeypatch,
+def test_an_older_store_is_refused_until_migrated_then_migrated_with_a_backup_sealed_and_logged(format_1_store, monkeypatch,
                                                                                                 capsys):
+    store = format_1_store
     before = _pages(store)
     monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
     monkeypatch.setattr(storefmt, "FINGERPRINTS", {1: "x", 2: storefmt.fingerprint()})
@@ -78,7 +116,8 @@ def test_an_older_store_is_refused_until_migrated_then_migrated_with_a_backup_se
     assert cli.main(["--store", str(store), "ask", "kept trap"]) == 0
 
 
-def test_a_failed_backup_changes_nothing(store, monkeypatch):
+def test_a_failed_backup_changes_nothing(format_1_store, monkeypatch):
+    store = format_1_store
     monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
     monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "x"})
 
@@ -89,7 +128,8 @@ def test_a_failed_backup_changes_nothing(store, monkeypatch):
     assert storefmt.read(store) == 1 and storefmt.last_migration(store) is None
 
 
-def test_a_failed_step_leaves_the_store_at_the_last_completed_format(store, monkeypatch):
+def test_a_failed_step_leaves_the_store_at_the_last_completed_format(format_1_store, monkeypatch):
+    store = format_1_store
     def _boom(root):
         raise RuntimeError("step broke")
     monkeypatch.setattr(storefmt, "STORE_FORMAT", 3)
@@ -110,7 +150,8 @@ def test_pre_upgrade_backups_are_kept_to_the_last_three(store):
         "a pre-upgrade backup landed in the regular rotation"
 
 
-def test_doctor_says_the_format_and_the_last_migration(store, monkeypatch, capsys):
+def test_doctor_says_the_format_and_the_last_migration(format_1_store, monkeypatch, capsys):
+    store = format_1_store
     monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
     monkeypatch.setattr(storefmt, "FINGERPRINTS", {1: "x", 2: storefmt.fingerprint()})
     monkeypatch.setattr(storefmt, "MIGRATIONS", {1: lambda r: "x"})
@@ -152,7 +193,8 @@ def test_doctor_catches_a_format_file_changed_outside_engram(store):
     assert mark == doctor.BAD and "changed outside engram" in text, text
 
 
-def test_doctor_catches_a_migrations_log_changed_outside_engram(store, monkeypatch):
+def test_doctor_catches_a_migrations_log_changed_outside_engram(format_1_store, monkeypatch):
+    store = format_1_store
     from engram import doctor
     monkeypatch.setattr(storefmt, "STORE_FORMAT", 2)
     monkeypatch.setattr(storefmt, "FINGERPRINTS", {1: "x", 2: storefmt.fingerprint()})
@@ -162,3 +204,30 @@ def test_doctor_catches_a_migrations_log_changed_outside_engram(store, monkeypat
     log.write_text(log.read_text().replace('"to": 2', '"to": 5'), encoding="utf-8")
     mark, text = doctor.store_format(store)
     assert mark == doctor.BAD and "migrations log" in text, text
+
+
+def test_a_store_whose_pages_were_never_sealed_is_migrated_and_then_verifies(store, capsys):
+    """🔴 Before 0.3.6 a page was sealed by the daemon's slow cycle, never at save; a store whose daemon
+    never ran one has pages and NO `log` chain. 0.3.6 expects `log` wherever pages exist, so that
+    upgrade read as tampering — on all three OSes in CI. The format-1 → 2 step seals what was never
+    sealed; after it, the store verifies, and the step is idempotent. A store whose chains were deleted
+    AFTER that is still caught (the test above).
+    """
+    import shutil
+    from engram.chain import Chain
+    from engram.store import Store
+    if storefmt.STORE_FORMAT < 2:
+        pytest.fail("the format is still 1: no step seals a page saved before a save sealed its page")
+    shutil.rmtree(store / "log")                   # what a 0.3.5 store with no slow cycle looks like
+    storefmt.write(store, 1)
+    assert cli.main(["--store", str(store), "verify-chain"]) == 3, "a format-1 store must be refused until migrated"
+    capsys.readouterr()
+    assert cli.main(["--store", str(store), "migrate"]) == 0, capsys.readouterr().out
+    assert storefmt.read(store) == storefmt.STORE_FORMAT
+    assert cli.main(["--store", str(store), "verify-chain"]) == 0, capsys.readouterr().out
+    log = Chain(Store(store).log_path)
+    sealed = {e.page for e in log.events() if e.kind == "verify"}
+    assert {p.stem for p in (store / "pages").glob("*.md")} <= sealed, "a page was left unsealed by the migration"
+    n = len(log.events())
+    assert "sealed 0" in storefmt.MIGRATIONS[1](store), "running the step twice sealed again"
+    assert len(log.events()) == n

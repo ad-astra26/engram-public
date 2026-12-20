@@ -15,6 +15,7 @@ from engram import naming
 from engram import paths as _paths
 from engram.store import Store
 from engram.paths import atomic_write, atomic_write_stream
+from engram import pending as _pending
 
 
 #: Mirrors `atomize`'s existing `min_atom_chars`. A guard, explicitly NOT a cap: decision 1c
@@ -463,7 +464,7 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
             continue
 
         name = frame_name(session_id, ranges, problem, project, _started)
-        atomic_write(
+        _pending.write_page(
             store.pages_dir / f"{name}.md",
             f"---\nname: {name}\nkind: session-frame\nprojects: [{project}]\n"
             f"session: {session_id}\n{_through}writer: producer\nranges: {ranges}\ncoverage: {cov:.3f}\n"
@@ -738,7 +739,7 @@ def link_to_existing(root, existing: str, frame: str, ask: str = "") -> bool:
     if linked:
         line = f"also_from: [{', '.join(have + [frame])}]"
         head = (head[:m.start()] + line + head[m.end():]) if m else head + "\n" + line
-        atomic_write(page, head + sep + body)
+        _pending.write_page(page, head + sep + body)
     if ask.strip():
         _ctx.remember(root, ask, [existing], src=_ctx.SRC_SEED)
     return linked

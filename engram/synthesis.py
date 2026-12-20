@@ -4,8 +4,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from engram import grounding
-from engram.paths import atomic_write
 from datetime import date
+from engram import pending as _pending
 
 #: A cluster must have at least this many atoms to be worth a hub page. Below it the "wiki" page
 #: would just be a second copy of one atom — the accretion failure this schema exists to end.
@@ -229,7 +229,7 @@ def build_wiki(store, apply: bool = False, write_prose=None) -> dict:
             _sch.validate("wiki", name=name, summary=(prose or component.root), projects=projects)
             # attribution-ok: a `wiki` is 100% DERIVED — rebuilt from the
             # atoms beneath it, owned by no session. The atoms carry the provenance.
-            atomic_write(store.pages_dir / f"{name}.md", "\n".join(body) + "\n")
+            _pending.write_page(store.pages_dir / f"{name}.md", "\n".join(body) + "\n")
         kept.add(name)
         written += 1
 
@@ -262,7 +262,7 @@ def build_session_brief(store, project: str, apply: bool = False) -> dict:
             f"- sessions recorded: **{len(sessions)}**",
             f"- last session: {max((s.start for s in sessions), default='—')}"]
     if apply:
-        atomic_write(store.pages_dir / f"{name}.md", "\n".join(body) + "\n")
+        _pending.write_page(store.pages_dir / f"{name}.md", "\n".join(body) + "\n")
     return {"brief_written": 1 if apply else 0}
 
 

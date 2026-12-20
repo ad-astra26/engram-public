@@ -547,6 +547,19 @@ def told(root: Path) -> tuple[str, str]:
     return UNKNOWN, said     # ⚠️, never ❌ — see the docstring
 
 
+def config_projects(root: Path) -> tuple[str, str]:
+    """`[projects]` declarations an older `engram config-set` turned into text: each one silently stopped
+    applying, so its sessions were filed under the wrong project or none.
+    """
+    from engram import config as _config
+    bad = _config.damaged_project_lists(root)
+    if not bad:
+        return OK, "no [projects] declaration was damaged by an older `engram config-set`"
+    return BAD, (f"[projects] {', '.join(sorted(bad))}: turned into text by an older `engram config-set`, so "
+                 f"{'it does' if len(bad) == 1 else 'they do'} not apply — `engram repair` restores "
+                 f"{'it' if len(bad) == 1 else 'them'} (the comments that command dropped cannot be recovered)")
+
+
 def store_format(root: Path) -> tuple[str, str]:
     """the store's format against this engram's, and the last migration with its backup."""
     from engram import storefmt
@@ -588,6 +601,7 @@ def report(root: Path, *, recall_live: bool = False) -> int:
         if (root / "pages").exists() else (BAD, f"no store at {root}")
     rows = [("engine", *engine()), ("release", *release_state()), ("store", store_ok, store_msg),
             ("format", *store_format(root)),             # what the engine may read, and the last migration
+            ("config", *config_projects(root)),         # what an older `config-set` damaged
             ("disk", *disk(root)),                       # above the daemon, see `disk`
             ("owner", *store_owner(root)),
             ("daemon", *daemon(root)), ("cron", *cron(root)),   # a frozen watchdog line
