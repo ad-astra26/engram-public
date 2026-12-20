@@ -58,8 +58,10 @@ class Encryptor:
 
 class DecryptReader:
     """A read-only stream over openssl-format ciphertext held in memory: `read(n)` returns plaintext. A
-    wrong key or a damaged stream raises `ValueError` (bad padding) rather than returning garbage
-    silently.
+    wrong key or a damaged stream USUALLY raises `ValueError` (bad padding) — but this format has no
+    authentication, and ~1 in 256 times the random last block passes the padding check and garbage is
+    returned. A backup is never trusted to this: `vault` checks its MAC over the ciphertext (Encrypt-
+    then-MAC) before a byte reaches this reader.
     """
 
     _STEP = 1 << 20

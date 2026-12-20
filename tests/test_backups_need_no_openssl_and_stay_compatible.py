@@ -32,9 +32,17 @@ def test_a_round_trip_in_process(tmp_path):
 
 
 def test_a_wrong_key_never_yields_the_plaintext():
-    ct = _encrypt(b"secret store bytes" * 1000)
-    with pytest.raises(ValueError):
-        osslcompat.DecryptReader(b"00" * 32, ct).read()
+    """The claim this layer CAN keep is the one in the name: never the plaintext. The certain refusal of a
+    wrong key is the backup's MAC, checked before any byte is decrypted (`vault`, Encrypt-then-MAC).
+    """
+    plain = b"secret store bytes" * 1000
+    for _ in range(20):                          # 20 fresh salts: whichever outcome each one gives is judged
+        ct = _encrypt(plain)
+        try:
+            got = osslcompat.DecryptReader(b"00" * 32, ct).read()
+        except ValueError:
+            continue
+        assert got != plain, "a wrong key yielded the plaintext"
 
 
 @pytest.mark.skipif(not shutil.which("openssl"), reason="no openssl to judge compatibility on this machine")
