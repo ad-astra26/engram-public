@@ -53,3 +53,15 @@ def hand_edit(path: Path | str, text: str, encoding: str = "utf-8") -> Path:
                          f"build it with write_page first")
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def cards_on(root: Path | str) -> Path:
+    """12 — THIS STORE ASKS FOR ADVISOR CARDS, in its own `config.toml`, as a user who wants them does."""
+    path = Path(root) / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    before = path.read_text(encoding="utf-8") if path.exists() else ""
+    kept = "\n".join(line for line in before.split("\n") if not line.startswith("advisor_cards"))
+    path.write_text("advisor_cards = true\n" + kept, encoding="utf-8")
+    from engram import config
+    assert config.load(Path(root)).advisor_cards is True, f"the store's config does not say cards are on:\n{path.read_text()}"
+    return path

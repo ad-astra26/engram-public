@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.7 — a name opens the page, an answer says what it found, and hooks say less
+
+- **Security fix — a secret saved a moment ago could be found by `engram ask`.** In 0.3.6, from a save until the
+  background indexing ran (about a minute), a question could cite a page from a part of the store `ask` does not search:
+  a `secret`, a session transcript. A secret's value stayed encrypted throughout — what a question could show was the
+  page's name, and with `--text` the page as stored: its header, its question and the encrypted value. A page saved a
+  moment ago is now found only where it is found once indexed.
+- **A page's name given to `engram ask` opens the page.** Words are searched; a name, with or without `[[ ]]`, is opened —
+  no flag needed. A page that fits one answer (about 12,000 characters) is printed whole. A longer one opens as its
+  start and one line for each part not printed; every such line ends with the exact `engram ask "…"` that opens that
+  part, so a page of any size can be read to its end, in whole items and never cut mid-sentence. `name#section` opens
+  one section. Session transcripts open the same way, by whole turns. A secret is never opened.
+- **Each line of an answer says what kind of page it is and whose:** `[[name]] · gotcha · myproject — what the page
+  says`. A page from another project is visible as one before you open it. On the command line a page already in the
+  answer is no longer listed again as "also answered with".
+- **Advisor cards are off unless you turn them on.** A card is a page offered by a hook while you work. The setting
+  `advisor_cards` was on by default; it is now off, and `engram config-set advisor_cards true` turns it on. If you
+  relied on cards, set it after updating. The session-start card and the reminder to update the session arc do not
+  depend on it. (On our own store, 152 of 17,538 offered cards were read in the session that got them.)
+- **Hooks say less, and say each thing once.** A fault is told once per session in one short line, and `engram doctor`
+  keeps the detail. The warning that another session is working in the same checkout leads with the message and names
+  each path once. The reminder to update the session arc comes when something new landed, once more after a whole turn,
+  then not again.
+- **A commit is recognised from the repository itself**, in the call that made it — on any branch or worktree, however it
+  was made. Where there is no repository, a saved page is what raises the reminder.
+- **The skill is rewritten.** It was checked against what each command does today and is 38% shorter (26,999 →
+  16,620 characters), with every instruction keeping its reason. Tests now hold it to the product: the address forms and
+  page kinds it teaches are the ones the commands accept.
+- **Saving checks for a near-duplicate faster:** the check reads an exact index of what the comparison reads — on our
+  store 55 ms where the full comparison took 2,830 ms, with the same verdict.
+- **The line that reports a fault points to `engram doctor` for each fault's evidence**, which is what the doctor shows.
+- No store migration in this release.
+
 ## 0.3.6 — saving never waits, and every session starts with where the last one left off
 
 - **Saving never makes you wait.** A save returns as soon as the page is written and sealed, and says so — `saved … ·

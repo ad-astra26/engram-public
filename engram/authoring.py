@@ -4,7 +4,9 @@ from __future__ import annotations
 from engram import naming
 from engram.naming import slug
 
+import json
 import re
+import time
 from datetime import date
 from pathlib import Path
 
@@ -119,14 +121,33 @@ def set_scope(root: Path, page: str, scope: str) -> Path:
     return path
 
 
+MIN_DISTINCTIVE = 6
+
+
+def _score(n_text: int, shared: int, n_other: int, *, short: bool) -> float:
+    """The comparison's ARITHMETIC, on COUNTS — its ONE home. `shared` of the text's `n_text` distinctive
+    tokens are among the other side's `n_other`. A SHORT text is scored symmetrically (shared over the
+    union: Jaccard), a long one by containment (shared over the smaller side) — why each, see
+    `_jaccard`, `_similarity` and `covers`.
+    """
+    if not n_text or not n_other:
+        return 0.0
+    return shared / (n_text + n_other - shared) if short else shared / min(n_text, n_other)
+
+
+def _floor(short: bool) -> float:
+    """The score at or above which a page already says it — one floor per measure, chosen where `_score`
+    chooses.
+    """
+    return SHORT_DUPLICATE_FLOOR if short else DUPLICATE_FLOOR
+
+
 def _jaccard(a: str, b: str) -> float:
     """Symmetric overlap — `|A ∩ B| / |A ∪ B|`, used for SHORT texts (see `find_duplicate`)."""
     from engram.advise.core import _distinctive
 
     ta, tb = _distinctive(a), _distinctive(b)
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / len(ta | tb)
+    return _score(len(ta), len(ta & tb), len(tb), short=True)
 
 
 def _similarity(a: str, b: str) -> float:
@@ -134,27 +155,26 @@ def _similarity(a: str, b: str) -> float:
     from engram.advise.core import _distinctive
 
     ta, tb = _distinctive(a), _distinctive(b)
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / min(len(ta), len(tb))
+    return _score(len(ta), len(ta & tb), len(tb), short=False)
 
 
 def covers(text: str, summary: str, body: str = "") -> tuple[float, float]:
     """`(score, floor)` for the ONE question *"does this page already say `text`?"* — `score >= floor` is
     yes.
     """
-    MIN_DISTINCTIVE = 6
-
     from engram.advise.core import _distinctive
 
-    if len(_distinctive(text)) < MIN_DISTINCTIVE:
-        return _jaccard(text, summary), SHORT_DUPLICATE_FLOOR
-    return _similarity(text, (summary + " " + body).strip()), DUPLICATE_FLOOR
+    short = len(_distinctive(text)) < MIN_DISTINCTIVE
+    if short:
+        return _jaccard(text, summary), _floor(short)
+    return _similarity(text, (summary + " " + body).strip()), _floor(short)
 
 
-def find_duplicate(store: Store, text: str, kind: str) -> tuple[str, float] | None:
-    """The page that already covers `text`, if any — compared within its own namespace."""
-    #: Below this many distinctive tokens, CONTAINMENT is noise — but a restatement is still a
+def find_duplicate_full(store: Store, text: str, kind: str) -> tuple[str, float] | None:
+    """The page that already covers `text`, if any — compared against EVERY page of its namespace. The
+    REFERENCE: the save's indexed check (`find_duplicate`) is audited against this in the drain ( 4),
+    and this IS the check when there is no usable index ( 3).
+    """
     from engram import schema as _schema
     derived = set(_schema.derived_views())
 
@@ -169,6 +189,112 @@ def find_duplicate(store: Store, text: str, kind: str) -> tuple[str, float] | No
         if score >= floor and (best is None or score > best[1]):
             best = (name, score)
     return best
+
+
+#: 4 — the background audit's record of a duplicate a save's check let through (dot-named: never synced, never a
+#: page). One JSON line per miss: both pages and the score. The corpus fault `duplicate-missed` reads it.
+DEDUP_MISSES = ".dedup-misses.jsonl"
+#: 4 — how often the indexed check agreed with the full comparison, counted on every audited save.
+DEDUP_AUDIT = ".dedup-audit.json"
+
+
+def find_duplicate(store: Store, text: str, kind: str, *, check: dict | None = None) -> tuple[str, float] | None:
+    """The page that already covers `text`, if any — the check a SAVE makes, read from the index of what
+    the comparison reads (`dedup`). Its verdict is `find_duplicate_full`'s for every page the index
+    holds current; with no usable index it IS `find_duplicate_full`. `check`, when given, receives
+    `indexed: True` when the index answered — the save then owes the drain a full audit of this verdict
+    ( 4).
+    """
+    from engram import dedup as _dedup, pending as _pending, schema as _schema
+    from engram.advise.core import _distinctive
+
+    namespace = namespace_of(kind)
+    tokens = _distinctive(text)
+    hits = _dedup.shared(store, tokens, namespace)
+    if hits is None:
+        return find_duplicate_full(store, text, kind)
+    if check is not None:
+        check["indexed"] = True
+    derived = set(_schema.derived_views())             # a derived view may not block an authored page
+    short = len(tokens) < MIN_DISTINCTIVE
+    floor = _floor(short)
+    from_file = {f"{name}.md" for name in _pending.pending_pages(store.root)}
+    found: dict[str, tuple[str, float]] = {}           # file name → (page name, score), at or above the floor
+    for fn, (name, _kind, n_summary, n_body, in_summary, in_body, stamp) in hits.items():
+        if fn in from_file:                            # compared from its file, below
+            continue                                   # (no kind filter HERE: the index holds one namespace, no derived view)
+        score = _score(len(tokens), in_summary if short else in_body, n_summary if short else n_body, short=short)
+        if score < floor:
+            continue
+        try:
+            st = (store.pages_dir / fn).stat()
+            current = (st.st_mtime_ns, st.st_size) == tuple(stamp)
+        except OSError:
+            current = False                            # silent-ok: gone since the index was built — re-read below finds nothing
+        if current:
+            found[fn] = (name, score)
+        else:
+            from_file.add(fn)
+    for fn, name, page_kind, summary, lede in store.dedupe_rows_of(from_file):   # pending pages are of EVERY kind
+        if page_kind in derived or namespace_of(page_kind) != namespace:
+            continue
+        score, this_floor = covers(text, summary, lede)
+        if score >= this_floor:
+            found[fn] = (name, score)
+    best: tuple[str, float] | None = None
+    for fn in sorted(found):                           # the walk's order: a tie is the first file's
+        if best is None or found[fn][1] > best[1]:
+            best = found[fn]
+    return best
+
+
+def audit_duplicates(root, owed: list[dict]) -> dict:
+    """4 — the drain's FULL comparison for every save the indexed check passed. A page of the namespace
+    that covers the saved text and is unchanged since the check is a MISS: appended to `DEDUP_MISSES`
+    (the fault `duplicate-missed`).
+    """
+    from engram import paths, schema as _schema
+
+    store = Store(root)
+    rows = store.dedupe_rows()                         # ONE full load per drain, however many saves it audits
+    derived = set(_schema.derived_views())
+    counts = {"audits": 0, "agreed": 0, "misses": 0}
+    lines: list[str] = []
+    for e in owed:
+        page, text, kind = e.get("page"), e.get("text"), e.get("kind")
+        if not (page and text and kind):
+            continue
+        at = float(e.get("checked_at") or e.get("at") or 0.0)
+        namespace = namespace_of(kind)
+        missed = 0
+        for name, page_kind, summary, lede in rows:
+            if name == page or page_kind in derived or namespace_of(page_kind) != namespace:
+                continue
+            score, floor = covers(text, summary, lede)
+            if score < floor:
+                continue
+            try:                                       # a stat only for a page that covers it
+                if (store.pages_dir / f"{name}.md").stat().st_mtime > at:
+                    continue
+            except OSError:
+                pass                                   # silent-ok: no file by that NAME (its file is named otherwise) — count it
+            missed += 1
+            lines.append(json.dumps({"at": time.time(), "page": page, "duplicate": name, "score": round(score, 3),
+                                     "kind": kind}, sort_keys=True))
+        counts["audits"] += 1
+        counts["agreed"] += not missed
+        counts["misses"] += missed
+    for line in lines:
+        paths.append_line(store.root / DEDUP_MISSES, line)
+    if counts["audits"]:
+        p = store.root / DEDUP_AUDIT
+        try:
+            total = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            total = {}                                 # silent-ok: the first audit, or a torn counter — start again
+        total = {k: int(total.get(k, 0)) + v for k, v in counts.items()}
+        paths.atomic_write(p, json.dumps(total, sort_keys=True), private=True)
+    return counts
 
 
 class MissingSlots(ValueError):
@@ -247,13 +373,17 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
     store.pages_dir.mkdir(parents=True, exist_ok=True)
     lede = str(values[spec.key_slot]).strip()          # the recall key IS the first slot
 
+    _audit: dict = {}
     if name:
         path = store.pages_dir / f"{name}.md"
     else:
         if not force:
-            duplicate = find_duplicate(store, lede, kind)
+            _checked_at, _check = time.time(), {}
+            duplicate = find_duplicate(store, lede, kind, check=_check)
             if duplicate:
                 raise DuplicatePage(*duplicate)
+            if _check.get("indexed"):                  # 4 — the index answered: the drain audits it in full
+                _audit = {"text": lede, "kind": kind, "checked_at": _checked_at}
         name = naming.page_name(lede, max_words=_SLUG_WORDS, fallback=kind)
         path = store.pages_dir / f"{name}.md"
         n = 2
@@ -309,6 +439,9 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
     # superarc), the context phrases. `pending.drain` does them in a batch; recall reads this page meanwhile.
     from engram import arc as _arc_mod
     _ops, _owed = ["index"], {}
+    if _audit:
+        _ops.append("dedup-audit")
+        _owed.update(_audit)
     _sess = str(_extra.get("session", "")).strip()
     if kind in _arc_mod.LINKED_KINDS and _sess:
         _ops.append("links")

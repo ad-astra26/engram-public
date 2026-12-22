@@ -329,7 +329,7 @@ def _header(title: str, lede: str, project: str, session_id: str, n_events: int)
         f"call and every result, in order. This page is the RAW MATERIAL that the session-frame "
         f"producer reads — it is a record of what was said, not a summary of it.\n\n"
         f"**{n_events}** recorded events · session `{session_id}`\n\n"
-        f"## Transcript\n\n"
+        f"{_paths._TRANSCRIPT_MARKER}\n\n"          # the line `frames.RAW_SECTION` finds the raw part by
     )
 
 

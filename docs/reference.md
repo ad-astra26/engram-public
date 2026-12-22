@@ -13,7 +13,7 @@ Run `engram <command> -h` for the options on any of them.
 
 | Command | What it does |
 |---|---|
-| `ask` | index-first retrieval |
+| `ask` | recall: a question finds pages; a page's name or address opens it |
 | `save` | capture a typed engram from its judgement slots |
 | `note` | append a note to an ACT-R sidechain: proc/epi/idea/mile |
 | `idea` | record an idea/optimization with honest attribution |

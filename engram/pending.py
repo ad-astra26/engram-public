@@ -146,6 +146,13 @@ def drain(root) -> dict:
     if any("index" in e.get("ops", []) for e in todo):
         from engram.store import Store
         _run("index", lambda: Store(root).build_index())
+    audits = [e for e in todo if "dedup-audit" in e.get("ops", [])]
+    if audits:                                         # 4 — the save's indexed check, audited by the full one
+        from engram import authoring as _authoring
+        _run("dedup-audit", lambda: _authoring.audit_duplicates(root, audits))
+    # the idf memos of index states that have moved on are never read again; keep what is current.
+    from engram import router as _router
+    _run("idf-prune", lambda: _router.prune_idf(root))
     with _locked(root):                                # keep what was appended while we worked
         now = p.read_bytes() if p.exists() else b""
         rest = now[len(raw):] if now.startswith(raw) else now

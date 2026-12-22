@@ -686,6 +686,12 @@ def never_surfaced() -> tuple[str, ...]:
     return tuple(t.kind for t in _TYPES if not t.surfaces_at)
 
 
+def opens_by_name(kind: str) -> bool:
+    """May `ask` print a page of this kind when it is given the page's exact NAME ?"""
+    t = TYPES.get(kind)
+    return t is not None and t.namespace != "secrets"
+
+
 def is_searchable(kind: str) -> bool:
     """May `ask` rank this kind in tier 1? — the other half of 's split."""
     try:

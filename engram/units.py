@@ -91,7 +91,8 @@ def faults(root: Path) -> list[Fault]:
         found = states()
     except ManagerUnreadable as exc:
         found = getattr(exc, "partial", [])
-        out.append(Fault("units-unreadable", 1, f"engram's systemd units could not be read ({exc})"))
+        out.append(Fault("units-unreadable", 1, f"engram's systemd units could not be read ({exc})",
+                         brief="engram's systemd units could not be read"))
     try:
         seen = json.loads(_seen_path(root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -113,7 +114,8 @@ def faults(root: Path) -> list[Fault]:
             why = "enabled but NOT RUNNING"
         if why:
             out.append(Fault(f"unit-{short}", max(1, grew), f"`{s['unit']}` ({s['manager']} unit) is {why} — "
-                             f"`systemctl{' --user' if s['manager'] == 'user' else ''} status {s['unit']}`"))
+                             f"`systemctl{' --user' if s['manager'] == 'user' else ''} status {s['unit']}`",
+                             brief=f"`{s['unit']}` ({s['manager']} unit) is {why}"))
     try:
         p = _seen_path(root)
         p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

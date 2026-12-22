@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 #: 🔒 The ONE home for *"which fidelities can be framed"* — declared in `frames_gate`, read here.
@@ -20,11 +20,35 @@ UNFRAMED_GRACE_S = 3600
 STUCK_QUEUE_S = 6 * 3600
 
 
+#: 5 ( rule 6) — the most characters a fault's short line may be, numbers and names included.
+BRIEF_MAX = 140
+
+
 @dataclass(frozen=True)
 class Fault:
+    """One thing that is not working."""
     name: str
     count: int
     detail: str
+    brief: str = field(kw_only=True)
+
+    @property
+    def line(self) -> str:
+        """What a hook shows for this fault: its short line — or the whole detail when it has none."""
+        return self.brief or self.detail
+
+    @property
+    def shortened(self) -> bool:
+        """Does `line` say less than `detail`? Then whoever shows it owes the pointer to `engram doctor`."""
+        return bool(self.brief) and self.brief != self.detail
+
+
+def fault_from_doc(doc: dict) -> Fault:
+    """A fault as it was PUBLISHED (`health.publish`, the corpus checks' verdict) — the one reader of that
+    shape.
+    """
+    return Fault(str(doc.get("name")), int(doc.get("count") or 0), str(doc.get("detail") or ""),
+                 brief=str(doc.get("brief") or ""))
 
 
 def _pages(root: Path):
@@ -89,7 +113,8 @@ def _sessions_unframed(root: Path, pages) -> "Fault | None":
             f"route — their tool record is gone)") if skipped else ""
     return Fault("sessions-unframed", len(framable),
                  f"{len(framable)} session(s) have a framable (`full` or `live`) discussion page and NO frames — typed "
-                 f"engrams are never extracted from them, and threads cannot form above them{tail}")
+                 f"engrams are never extracted from them, and threads cannot form above them{tail}",
+                 brief=f"{len(framable)} session(s) have a framable discussion page and no frames")
 
 
 def _frames_without_threads(root: Path, pages) -> "Fault | None":
@@ -99,7 +124,8 @@ def _frames_without_threads(root: Path, pages) -> "Fault | None":
         return None
     return Fault("frames-without-threads", len(frames),
                  f"{len(frames)} session-frame(s) and 0 threads — a thread needs >=2 RELATED frames "
-                 f"from DIFFERENT sessions, so this is starved rather than merely empty")
+                 f"from DIFFERENT sessions, so this is starved rather than merely empty",
+                 brief=f"{len(frames)} session-frame(s) and 0 threads — thread formation is starved")
 
 
 def _queue_stuck(root: Path) -> "Fault | None":
@@ -138,7 +164,9 @@ def _queue_stuck(root: Path) -> "Fault | None":
             f"{len(unswept)} record(s) needing NO enrichment unmoved for over "
             f"{STUCK_QUEUE_S // 3600}h — `sweep_promotable()` runs every fast tick, so wall time is "
             f"the right unit for these and it has elapsed")
-    return Fault("queue-stuck", len(unretired) + len(unswept), " · ".join(bits))
+    return Fault("queue-stuck", len(unretired) + len(unswept), " · ".join(bits),
+                 brief=f"{len(unretired) + len(unswept)} queue record(s) are stuck — pending past the retirement cap, or unmoved "
+                       f"for over {STUCK_QUEUE_S // 3600}h")
 
 
 def _swallowed_errors(root: Path) -> "Fault | None":
@@ -160,7 +188,9 @@ def _swallowed_errors(root: Path) -> "Fault | None":
         named = ", ".join(f"{sid} ({n} line(s))" for sid, n in sorted(lost.items()))
         detail += (f" · TRACE LINES LOST — a session's trace is what its discussion page and every "
                    f"frame is built from: {named}")
-    return Fault("swallowed-errors", len(errs) + len(kills), detail)
+    return Fault("swallowed-errors", len(errs) + len(kills), detail,
+                 brief=f"{len(errs)} failure(s) were swallowed and {len(kills)} lane cycle(s) killed in 24h — work that did not "
+                       f"happen")
 
 
 def _lane_produces_nothing(root: Path, pages) -> "Fault | None":
@@ -185,7 +215,9 @@ def _lane_produces_nothing(root: Path, pages) -> "Fault | None":
                  f"({(health or {}).get('why') or 'no call has been made yet'}) — the "
                  f"lane is completing jobs that produce nothing. Frames are the basis of every typed "
                  f"engram, so this starves the whole layer above it. Run `engram doctor`; if the "
-                 f"hooks row is also red, that is the cause and not a second fault.")
+                 f"hooks row is also red, that is the cause and not a second fault.",
+                 brief=f"the work lane has {waiting.count} session(s) awaiting frames and the model is "
+                       f"`{(health or {}).get('reachable')}` — its jobs produce nothing")
 
 
 EMPTY_SCAN_BYTES = 65536
@@ -245,7 +277,8 @@ def _hook_failures(root: Path) -> "Fault | None":
     return Fault("hook-failures", recent,
                  f"{recent} hook failure line(s) in the last {int(HOOK_FAILURE_WINDOW_S // 3600)}h — "
                  f"hooks run OUTSIDE the daemon so these reach no journal and no swallowed log. "
-                 f"Latest: {latest} · see {path}")
+                 f"Latest: {latest} · see {path}",
+                 brief=f"{recent} hook failure line(s) in the last {int(HOOK_FAILURE_WINDOW_S // 3600)}h, outside the daemon's journal")
 
 
 #: How far tier 2 may lag tier 1 before it is a fault. TWO slow ticks: the slow lane is hourly BY
@@ -279,7 +312,8 @@ def _deferred_index_stale(root: Path, pages) -> "Fault | None":
                  f"{', '.join(behind)}. The write path defers these to the daemon's slow lane "
                  f"; if nothing builds them the deferral has become a DELETION and "
                  f"`engram transcript --search` silently loses its fallback tier. Check the daemon, "
-                 f"or run `engram reindex` to build them now.")
+                 f"or run `engram reindex` to build them now.",
+                 brief=f"{len(behind)} deferred keyword index(es) are not being built")
 
 
 def is_empty_shell(path: Path) -> bool:
@@ -319,7 +353,8 @@ def _discussion_pages_empty(root: Path, pages) -> "Fault | None":
                  f"success while producing nothing. Newest: "
                  f"{', '.join(sorted(empty)[:2])}{' …' if len(empty) > 2 else ''}. "
                  f"Repair with `engram session-catchup`; if it recurs on NEW sessions the capture "
-                 f"hooks are not wired (`engram doctor` checks that separately).")
+                 f"hooks are not wired (`engram doctor` checks that separately).",
+                 brief=f"{len(empty)} discussion page(s) carry no readable turns — those sessions were not captured")
 
 
 ROW_PASS_BUDGET_MS = 5_000
@@ -367,7 +402,8 @@ def _op_budget_too_small(root: Path) -> "Fault | None":
         name="op-budget-too-small", count=len(offenders),
         detail=(f"{detail} — `llm.timeout_for` derives each call's timeout from this budget, so "
                 f"these calls are killed mid-write and the caller reports success. The sizes are "
-                f"MEASURED on the slow lane, so this means that measurement is missing or stale"))
+                f"MEASURED on the slow lane, so this means that measurement is missing or stale"),
+        brief=f"{len(offenders)} model operation(s) have an output budget below what they write — their calls are killed mid-write")
 
 
 def _op_output_capped(root: Path) -> "Fault | None":
@@ -394,7 +430,8 @@ def _op_output_capped(root: Path) -> "Fault | None":
         name="op-output-capped", count=sum(capped.values()),
         detail=(f"{detail} in 24h — a capped reply is discarded, so each is an answer paid for and not used. If "
                 f"the op's real answers are that long, raise `[llm] light_max_output_tokens` / "
-                f"`heavy_max_output_tokens`; if not, the model is running away and the cap is doing its job"))
+                f"`heavy_max_output_tokens`; if not, the model is running away and the cap is doing its job"),
+        brief=f"{sum(capped.values())} model repl(ies) hit the output cap in 24h and were discarded")
 
 
 def _row_pass_expensive(root: Path) -> "Fault | None":
@@ -432,7 +469,8 @@ def _row_pass_expensive(root: Path) -> "Fault | None":
                     f"was left OPEN *while a full row pass costs "
                     f"1.3 s*. That condition has now flipped: build it, or re-ratify the budget with "
                     f"the new measurement. ⚖️ Other pass kinds are judged separately or declared "
-                    f"un-budgeted; this verdict is about {where} alone."))
+                    f"un-budgeted; this verdict is about {where} alone."),
+            brief=f"{where} index rebuilds cost a median {median:.0f} ms of CPU, over the {budget:.0f} ms budget")
     return None
 
 
@@ -442,7 +480,8 @@ def _unreadable_pages(root: Path) -> "Fault | None":
     try:
         bad = Store(root).unreadable_pages()
     except Exception as exc:  # silent-ok: REPORTED as a Fault carrying the exception; a diagnostic may not die
-        return Fault("unreadable-pages", 1, f"the unreadable-pages sweep itself RAISED: {exc}")
+        return Fault("unreadable-pages", 1, f"the unreadable-pages sweep itself RAISED: {exc}",
+                     brief="the unreadable-pages sweep raised and could not run")
     if not bad:
         return None
     listed = " · ".join(f"`{name}` ({why})" for name, why in bad[:5]) + (" …" if len(bad) > 5 else "")
@@ -450,7 +489,8 @@ def _unreadable_pages(root: Path) -> "Fault | None":
                  f"{len(bad)} page(s) cannot be classified and are EXCLUDED from every walk — the "
                  f"store keeps the file and every walk keeps working, but nothing derived (index, "
                  f"wiki, threads, superarc) can see them until they are repaired or regenerated: "
-                 f"{listed}")
+                 f"{listed}",
+                 brief=f"{len(bad)} page(s) cannot be classified and are excluded from every walk")
 
 
 SESSIONS_PAGED_SINCE = "2026-10-30"
@@ -504,7 +544,8 @@ def _sessions_without_page(root: Path) -> "Fault | None":
                     f"({', '.join(lost_new[:5])})")
     tail = f" · {lost_old} older ones were lost before capture was made crash-proof (no trace, no transcript)" if lost_old else ""
     return Fault("sessions-without-page", len(recoverable) + len(lost_new),
-                 "sessions are over with no discussion page: " + "; ".join(bits) + tail)
+                 "sessions are over with no discussion page: " + "; ".join(bits) + tail,
+                 brief=f"{len(recoverable) + len(lost_new)} session(s) are over with no discussion page")
 
 
 #: how many tool calls in a day, with no verdict harvested for any, make a starving harvest rather than a quiet day.
@@ -531,7 +572,8 @@ def _verdicts_not_harvested(root: Path) -> "Fault | None":
     return Fault("verdicts-not-harvested", calls,
                  f"{calls} tool call(s) were recorded in the last 24 h and the transcript harvest gave a verdict to NONE "
                  f"of them — command mining and command confirmation are starving (check the `Stop` hook in "
-                 f"`~/.engram/hooks.log`)")
+                 f"`~/.engram/hooks.log`)",
+                 brief=f"{calls} tool call(s) in 24 h got no verdict from the transcript harvest")
 
 
 def _saves_not_derived(root: Path) -> "Fault | None":
@@ -546,7 +588,44 @@ def _saves_not_derived(root: Path) -> "Fault | None":
     n = len(_pending.pending_pages(root))
     return Fault("saves-not-derived", n,
                  f"{n} saved page(s) still owe their index row/links/context — the oldest for {age / 60:.0f} min; the "
-                 f"fast lane drains them every cycle (is the daemon running?), or run `engram derive-pending`")
+                 f"fast lane drains them every cycle (is the daemon running?), or run `engram derive-pending`",
+                 brief=f"{n} saved page(s) still owe their index row, links or context — the oldest for {age / 60:.0f} min")
+
+
+def _duplicate_missed(root: Path) -> "Fault | None":
+    """4 — a duplicate a save's indexed check let through, named by the drain's full comparison. Open while
+    BOTH pages still exist: merging them (extend one, retire the other) is what handles it. How often
+    the check agreed with the full comparison rides on the message, so the misses are read beside how
+    many saves were audited.
+    """
+    import json as _json
+    from engram import authoring as _authoring
+    from engram.store import Store
+    st = Store(root)
+    p = st.root / _authoring.DEDUP_MISSES
+    if not p.exists():
+        return None
+    open_: list[dict] = []
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            m = _json.loads(line)
+        except ValueError:
+            continue                                   # silent-ok: a torn line costs one record, never the fault
+        if all((st.pages_dir / f"{m.get(k)}.md").exists() for k in ("page", "duplicate")):
+            open_.append(m)
+    if not open_:
+        return None
+    try:
+        a = _json.loads((st.root / _authoring.DEDUP_AUDIT).read_text(encoding="utf-8"))
+        rate = (f" · the indexed check agreed with the full comparison on {a.get('agreed', 0)} of "
+                f"{a.get('audits', 0)} audited saves")
+    except (OSError, ValueError):
+        rate = ""                                      # silent-ok: no counter yet — the misses still stand on their own
+    first = open_[0]
+    return Fault("duplicate-missed", len(open_),
+                 f"{len(open_)} duplicate(s) a save's check let through — e.g. [[{first['page']}]] repeats "
+                 f"[[{first['duplicate']}]] ({first.get('score')}); merge them (extend one, retire the other){rate}",
+                 brief=f"{len(open_)} duplicate(s) got through a save's check and are not merged")
 
 
 def faults(root: Path, pages=None) -> list[Fault]:
@@ -569,6 +648,7 @@ def faults(root: Path, pages=None) -> list[Fault]:
               ("op-output-capped", lambda: _op_output_capped(root)),
               ("verdicts-not-harvested", lambda: _verdicts_not_harvested(root)),
               ("saves-not-derived", lambda: _saves_not_derived(root)),
+              ("duplicate-missed", lambda: _duplicate_missed(root)),
               ("swallowed-errors", lambda: _swallowed_errors(root)))
     for name, check in checks:
         try:
@@ -579,7 +659,8 @@ def faults(root: Path, pages=None) -> list[Fault]:
             out.append(Fault(name=f"check-failed:{name}", count=1,
                              detail=(f"the `{name}` quality check RAISED and could not run: "
                                      f"{type(exc).__name__}: {exc}. Its subject is therefore "
-                                     f"UNMEASURED — not clean.")))
+                                     f"UNMEASURED — not clean."),
+                             brief=f"the `{name}` quality check raised and could not run — its subject is unmeasured"))
             continue
         if f:
             out.append(f)

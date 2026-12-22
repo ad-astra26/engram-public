@@ -393,8 +393,9 @@ def owes_an_arc(root: Path, session_id: str) -> str:
     from engram.chain import Chain
     from engram.store import Store
     from engram import work as _work
+    chain = Chain(Store(root).chain_path("work"))
     changed = []
-    for claim in _work.claims_of(Chain(Store(root).chain_path("work")), session_id):
+    for claim in _work.claims_of(chain, session_id):
         if _work.has_declared_intent(claim.claim):
             return f"claimed {claim.subsystem} — {claim.claim}"
         if _work.records_a_modification(claim.claim):
@@ -405,31 +406,13 @@ def owes_an_arc(root: Path, session_id: str) -> str:
     written = _pages_of_session(root, session_id)
     if written:
         return f"wrote {len(written)} page(s): {', '.join(sorted(n for n, _k, _p in written)[:3])}"
-    committed = _commits_of_session(root, session_id)
-    if committed:
-        shown = ", ".join(sorted(committed)[:3])
-        return f"committed {len(committed)} path(s) since the session opened: {shown}"
+    sealed = [d for d in _work.done_of(chain, session_id) if d.source != _work.SOURCE_AUTHORED]
+    commits = [d for d in sealed if d.source == _work.SOURCE_COMMIT]
+    if commits:
+        return f"committed {len(commits)} time(s): {'; '.join(d.note for d in commits[-3:])}"
+    if sealed:
+        return f"declared {len(sealed)} completion(s): {', '.join(d.subsystem for d in sealed[-3:])}"
     return ""
-
-
-def _commits_of_session(root: Path, session_id: str) -> set[str]:
-    """Paths THIS session committed since it opened — or `set` when either half is missing."""
-    from engram import session as _session, trace as _trace, work as _work
-    from engram.chain import Chain
-    from engram.store import Store
-
-    ran_commit = any(
-        e.get("event") == "PostToolUse[Bash]"
-        and _work.ran_commit(str((e.get("payload") or {}).get("command", "")))
-        for e in _trace.read(session_id))
-    if not ran_commit:
-        return set()
-    start = next((s.start for s in _session.sessions_from(Chain(Store(root).chain_path("session")))
-                  if s.id == session_id), None)
-    if not start:
-        return set()
-    # the store lives inside the repo — `root.parent` is the base, exactly as `boundary` resolves it
-    return _work._committed_subsystems(str(Path(root).parent), start)
 
 
 def _predecessor_arc(root: Path, project: str, session_id: str) -> "Path | None":
@@ -563,16 +546,28 @@ def arc_call(session_id: str) -> str:
             f"[, confirm=\"did,next\"])")
 
 
-def behind(root: Path, session_id: str) -> int:
-    """How many completions landed after the agent last wrote or confirmed this session's arc — authored
-    pages excluded, exactly as `boundary` and the block's own count exclude them.
+def counted_since(root: Path, session_id: str) -> list:
+    """The completions that landed after the agent last wrote or confirmed this session's arc AND count
+    toward the ask — in chain order. THE ONE LIST: the prompt-time ask (`notice`), its count (`behind`)
+    and the Stop block's own line (`draft`) all read it.
     """
     from engram.chain import Chain
     from engram.store import Store
     from engram import work as _work
+    chain = Chain(Store(root).chain_path("work"))
     ref = accounted_at(root, session_id)
-    return sum(1 for d in _work.done_of(Chain(Store(root).chain_path("work")), session_id)
-               if d.seq > ref and d.source != _work.SOURCE_AUTHORED)
+    since = [d for d in _work.done_of(chain, session_id) if d.seq > ref]
+    pages = [d for d in since if d.source == _work.SOURCE_AUTHORED]
+    if pages and not _work.has_repository(chain, session_id):
+        return since
+    return [d for d in since if d.source != _work.SOURCE_AUTHORED]
+
+
+def behind(root: Path, session_id: str) -> int:
+    """How many completions the arc is behind by — `len(counted_since(…))`, the number the ask and the
+    block show.
+    """
+    return len(counted_since(root, session_id))
 
 
 def notices_unanswered(root: Path, session_id: str) -> int:
@@ -589,35 +584,77 @@ def notices_unanswered(root: Path, session_id: str) -> int:
     return int(rec.get("n", 0)) if rec.get("ref") == accounted_at(root, session_id) else 0
 
 
-def _count_notice(root: Path, session_id: str, n: "int | None" = None) -> None:
-    """Record one emitted notice against the current `accounted_at` — or set the count (`n=0` after a
-    block).
+def _ask_state(root: Path, session_id: str) -> dict:
+    """What the ask has said about THIS state of the arc — `{}` once the arc was written or confirmed since
+    (a newer `accounted_at` makes the old record mean nothing: the state starts over, 5).
+    """
+    from engram.sync import internal_store as _internal
+    try:
+        rec = (_internal.read(root, _NOTICES_KEY) or {}).get(session_id) or {}
+    except Exception as exc:
+        from engram import logs as _logs
+        _logs.swallowed("arc", "reading the arc ask's state", exc, advisory=True)
+        return {}
+    return dict(rec) if rec.get("ref") == accounted_at(root, session_id) else {}
+
+
+def _set_ask_state(root: Path, session_id: str, **changes) -> None:
+    """Change this session's ask state under the CURRENT `accounted_at` (a record from before the arc was
+    last written is dropped first).
     """
     from engram.sync import internal_store as _internal
     ref = accounted_at(root, session_id)
 
-    def _bump(rec: dict) -> dict:
+    def _apply(rec: dict) -> dict:
         cur = rec.get(session_id) or {}
-        had = int(cur.get("n", 0)) if cur.get("ref") == ref else 0
-        rec[session_id] = {"ref": ref, "n": had + 1 if n is None else n}
+        rec[session_id] = {**(cur if cur.get("ref") == ref else {}), **changes, "ref": ref}
         return rec
     try:
-        _internal.update(root, _NOTICES_KEY, _bump)
+        _internal.update(root, _NOTICES_KEY, _apply)
     except Exception as exc:
         from engram import logs as _logs
-        _logs.swallowed("arc", "counting an arc notice", exc, advisory=True)
+        _logs.swallowed("arc", "recording the arc ask's state", exc, advisory=True)
 
 
 def notice(root: Path, session_id: str, project: str) -> str:
-    """THE ASK THAT COSTS NO TURN. One line for the model at `UserPromptSubmit` when completions have
-    landed since the arc was last written; `""` when the arc is current. Each emission is counted.
+    """THE ASK THAT COSTS NO TURN: one line for the model at `UserPromptSubmit` when completions have
+    landed since the arc was last written; `""` when the arc is current. Each said ask is counted.
     """
-    n = behind(root, session_id)
-    if not n:
+    counted = counted_since(root, session_id)
+    if not counted:
         return ""
-    _count_notice(root, session_id)
-    return (f"\U0001f9e0 engram · arc: {n} completion(s) since you last wrote it — update it in this turn:\n"
+    newest = max(d.seq for d in counted)
+    state = _ask_state(root, session_id)
+    said = int(state.get("n", 0)) + 1
+    if newest > int(state.get("seen", -1)):
+        _set_ask_state(root, session_id, n=said, seen=newest, turn=False, reminded=False)
+    elif state.get("turn") and not state.get("reminded"):
+        _set_ask_state(root, session_id, n=said, reminded=True)
+    else:
+        return ""
+    return (f"\U0001f9e0 engram · arc: {len(counted)} completion(s) since you last wrote it — update it in this turn:\n"
             f"   {arc_call(session_id)}")
+
+
+def turn_ended(root: Path, session_id: str) -> None:
+    """2 — the Stop hook ran for this session: a WHOLE TURN has ended. Recorded only while an ask is
+    waiting for its answer, so a turn end with nothing asked writes nothing. It is what makes the
+    reminder due — and why a second prompt inside one turn is never asked again: no turn has ended
+    between the two.
+    """
+    state = _ask_state(root, session_id)
+    if "seen" in state and not state.get("turn"):
+        _set_ask_state(root, session_id, turn=True)
+
+
+def block_asked(root: Path, session_id: str) -> None:
+    """4 — a Stop block has just asked for the arc, and A BLOCK IS ITS OWN ASK: it announces everything
+    that has landed, so the count of said asks starts over, the next prompt does not repeat it, and it
+    gets no reminder. Something new landing after it is asked for as always.
+    """
+    counted = counted_since(root, session_id)
+    seen = max([d.seq for d in counted] + [int(_ask_state(root, session_id).get("seen", -1))])
+    _set_ask_state(root, session_id, n=0, seen=seen, turn=False, reminded=True)
 
 
 def boundary(root: Path, session_id: str, project: str):
@@ -636,7 +673,7 @@ def boundary(root: Path, session_id: str, project: str):
         newest = max(unaccounted, key=lambda d: d.seq)
         if newest.seq > stamp:
             return newest
-    derived = _work.derive_completion(root, session_id, project, base=str(root.parent))
+    derived = _work.derive_completion(root, session_id, project)
     if derived is not None and derived.seq > stamp:
         if derived.source == _work.SOURCE_AUTHORED:
             return None
@@ -735,12 +772,7 @@ def draft(root: Path, session_id: str, project: str, finished=None) -> str:
 
     _since = 0
     try:
-        from engram.chain import Chain as _C
-        from engram.store import Store as _S
-        from engram import work as _w
-        _ref = accounted_at(root, session_id)
-        _since = sum(1 for d in _w.done_of(_C(_S(root).chain_path("work")), session_id)
-                     if d.seq > _ref and d.source != _w.SOURCE_AUTHORED)
+        _since = behind(root, session_id)
     except Exception as exc:
         from engram import logs as _logs
         _logs.swallowed("arc", "counting completions since the arc was accounted for", exc,

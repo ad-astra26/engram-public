@@ -288,16 +288,19 @@ def answer(root: Path, query: str, k: int | None = None,
     """
     store = Store(root)
     kk = config.load(root).ask_default_k if k is None else k
-    result = router.ask(root, query, kk, kinds=kinds, text=text)
-    _scoped = bool(kinds)
-    for want, reader in ((threads, router.ask_threads), (frames, router.ask_frames)):
-        if want or (not result.citations and not _scoped):
-            tier3 = reader(root, query, kk)
-            if tier3.citations:
-                result = router.AskResult(
-                    citations=result.citations + [n for n in tier3.citations
-                                                  if n not in result.citations],
-                    bytes_read=result.bytes_read + tier3.bytes_read)
+    # a page's exact NAME is an ADDRESS: the page is opened and nothing is searched. Words are searched.
+    result = router.open_address(store, query)
+    if result is None:
+        result = router.ask(root, query, kk, kinds=kinds, text=text)
+        _scoped = bool(kinds)
+        for want, reader in ((threads, router.ask_threads), (frames, router.ask_frames)):
+            if want or (not result.citations and not _scoped):
+                tier3 = reader(root, query, kk)
+                if tier3.citations:
+                    result = router.AskResult(
+                        citations=result.citations + [n for n in tier3.citations
+                                                      if n not in result.citations],
+                        bytes_read=result.bytes_read + tier3.bytes_read)
     chain = Chain(store.log_path)
     for name in result.citations:
         # the slot carries the session, so `pulled` can be DERIVED from sealed offers
@@ -327,6 +330,8 @@ def answer(root: Path, query: str, k: int | None = None,
         except (OSError, ValueError):
             pass                    # co-use is advisory; it may never break a recall
 
+    if result.opened:
+        return result               # an address is not a question: no miss to record, and no search to account for
     if not result.citations:
         _record_gap(store, query)   # the miss is recorded HERE so BOTH entrypoints record it
     _record_recall(store, query, result)   # …and so does the savings row, for the same reason
@@ -434,6 +439,16 @@ def _ask_session(root: Path, wanted: str, *, text: bool = False) -> int:
     return 0
 
 
+def _answer_line(store: "Store", name: str, label: str) -> str:
+    """9 — ONE LINE OF AN ANSWER TO A QUESTION: `[[name]] · kind · project — label`."""
+    from engram import store as _store
+    path = store.page_path(name)
+    fm = _store.frontmatter_of(path) if path else {}
+    said = " · ".join(part for part in (fm.get("kind", ""), ", ".join(_store.projects_of(fm))) if part)
+    head = f"[[{name}]] · {said}" if said else f"[[{name}]]"
+    return f"{head} — {label}" if label else head
+
+
 def cmd_ask(root: Path, query: str, k: int | None = None, from_advisor: bool = False,
             frames: bool = False, threads: bool = False, kind: "list | None" = None,
             *, text: bool = False, session: str | None = None) -> int:
@@ -441,9 +456,16 @@ def cmd_ask(root: Path, query: str, k: int | None = None, from_advisor: bool = F
         return _ask_session(root, session, text=text)
     result = answer(root, query, k, from_advisor, frames=frames, threads=threads,
                     kinds=frozenset(kind) if kind else None, text=text)
-    labels = Store(root).labels()      # each page shown with its COMPLETE label, the link first
+    if result.opened:
+        # an ADDRESS. What it names is the answer, as `opened.render` wrote it: nothing beside it — no
+        # siblings, no invitation to declare a miss, because nothing was searched.
+        print(result.bodies[result.opened], end="")
+        return 0
+    _answered = Store(root)
+    labels = _answered.labels()        # each page shown with its COMPLETE label, the link first
+    cited = set(result.citations)
     for name in result.citations:
-        print(f"[[{name}]] — {labels[name]}" if labels.get(name) else f"[[{name}]]")
+        print(_answer_line(_answered, name, labels.get(name, "")))
         # 🚨 `ask` is a PULL when asked to be. Beneath the citation, never
         # instead of it: the names are what the default surface promises and refused an
         # unbounded body injection at 79% of a 56 KB payload, so this is an EXPLICIT verb.
@@ -451,7 +473,7 @@ def cmd_ask(root: Path, query: str, k: int | None = None, from_advisor: bool = F
             print(body if body.endswith("\n") else body + "\n")
         try:
             from engram import context as _ctx
-            sibs = _ctx.siblings(root, name, limit=3)
+            sibs = [s for s in _ctx.siblings(root, name, limit=3 + len(cited)) if s[0] not in cited][:3]
         except Exception as exc:                      # noqa: BLE001
             from engram import logs as _logs
             _logs.swallowed("cli", "deriving ratified siblings", exc, advisory=True)
@@ -742,6 +764,10 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
                           "backend": backend, "semantic_candidates": len(sem),
                           "rendered": rendered or ""}, indent=2))
         return 0
+    if from_stdin and not adapter.reaches_model(request.event, request.checkpoint):
+        return 0
+    #: What this run has to say beside its card — gathered, and delivered ONCE with it (`adapter.emit_said`).
+    _notes: list[str] = []
     from engram import trace as _trace
     _trace.append(request.session_id, request.checkpoint,
                   {"ask": request.context, "project": request.project})
@@ -757,12 +783,13 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
         verdict, _backend, _sem = _tool_verdict(store, root, request, already,
                                                 semantic_of=lambda q: _semantic_candidates(root, q))
     try:
+        _claims = _active_claims(root)
         _cn = _work_mod.contention_notice(
             root, request.session_id,
-            _work_mod.contention(_active_claims(root),
-                config.load(root).work_contention_min_sessions))
+            _work_mod.live_contention(root, _claims),      # the rule every reader applies
+            _claims)                                       # what each other session says it is doing there
         if _cn:
-            emit(_cn)
+            _notes.append(_cn)
     except Exception as exc:               # a coordination notice may never break a tool call
         from engram import logs as _logs
         _logs.swallowed("work", "surfacing shared-ledger contention", exc, advisory=True)
@@ -770,7 +797,7 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
     try:
         _ln = _lessons_mod.notice(root, request.session_id)
         if _ln:
-            emit(_ln)
+            _notes.append(_ln)
     except Exception as exc:               # a nudge may never break a tool call
         from engram import logs as _logs
         _logs.swallowed("lessons", "surfacing a voiced lesson", exc, advisory=True)
@@ -779,7 +806,7 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
         try:
             from engram import health as _health
             if (_hn := _health.notice(root, request.session_id)):
-                emit(_hn)
+                _notes.append(_hn)
         except Exception as exc:               # a notice may never break a prompt
             from engram import logs as _logs
             _logs.swallowed("health", "surfacing the fault notice", exc, advisory=False)
@@ -788,7 +815,7 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
             from engram import arc as _arc_n
             _an = _arc_n.notice(root, request.session_id, session.project_for_session(root, request.session_id))
             if _an:
-                emit(_an)
+                _notes.append(_an)
         except Exception as exc:               # a notice may never break a prompt
             from engram import logs as _logs
             _logs.swallowed("arc", "surfacing the arc notice", exc, advisory=True)
@@ -814,8 +841,12 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
             _hit = context_mod.find_by_ask_hash(root, request.context)
             if _hit is not None:
                 context_mod.set_active(root, request.session_id, _hit[0])
-        emit(rendered)
-    else:
+    # 2 — ONE DELIVERY for everything this run says: the notices, then the card. Before a tool call that is one
+    # JSON object; plain text printed beside it made the whole output plain, and none of it arrived.
+    _said = adapter.emit_said(_notes, verdict.card if rendered else None, request.checkpoint, request.event)
+    if _said:
+        emit(_said)
+    if not rendered:
         ledger.record_silence(store, verdict.reason or "not-rendered", request.session_id)
         if (request.checkpoint in (schema.PROMPT, schema.SESSION_START)
                 and verdict.reason in (core.SILENCE_NOT_TOPICAL, core.SILENCE_BELOW_FLOOR,
@@ -1122,7 +1153,7 @@ def cmd_session_start(root: Path, project: str) -> int:
     # the card LEADS with every current fault of every subsystem.
     try:
         from engram import health as _health
-        out[1:1] = [ln + "\n" for ln in _health.card_lines(root)]
+        out[1:1] = [ln + "\n" for ln in _health.card_lines(root, _sid or "")]   # 4: what the card lists counts as told
     except Exception as exc:                      # noqa: BLE001 — never break a session open
         from engram import logs as _logs
         _logs.swallowed("health", "leading the card with the faults", exc, advisory=False)
@@ -1149,8 +1180,7 @@ def cmd_session_start(root: Path, project: str) -> int:
     claims = [c for c in _active_claims(root) if c.project == project]
     # in a SHARED checkout `git status` reports every session's changes — one party, shown once, no contention.
     _shared = work.shared_checkouts(Chain(store.chain_path("work")), claims) if claims else {}
-    conts = [c for c in work.contention(claims, config.load(root).work_contention_min_sessions, shared=_shared)
-             if c[0] == project]
+    conts = [c for c in work.live_contention(root, claims) if c[0] == project]    # one function, every reader
     if claims:
         out.append(f"## 🔧 Live work claims · {project}")
         _git = work.SOURCE_LABEL["git"]
@@ -2362,8 +2392,11 @@ def cmd_work_auto(root: Path, sid: str | None, project: str | None, at: str | No
     released = sorted(mine - touched) if fp.complete else []
     for p in released:                                                        # no longer touching ⇒ release
         chain.append("work-release", p, sid, ts)
-    print(f"work-auto {sid} [{project}] +{len(touched - mine)} -{len(released)} "
-          f"(touching {len(touched)} · source {fp.source})")
+    changed = bool(touched - mine) or bool(released)
+    as_hook = bool(hook.get("hook_event_name"))
+    if changed or not as_hook:
+        print(f"work-auto {sid} [{project}] +{len(touched - mine)} -{len(released)} "
+              f"(touching {len(touched)} · source {fp.source})")
     return 0
 
 
@@ -2387,8 +2420,9 @@ def cmd_work_list(root: Path, project: str | None) -> int:
     claims = _active_claims(root)
     if project is not None:
         claims = [c for c in claims if c.project == project]
-    conts = [c for c in work.contention(claims, config.load(root).work_contention_min_sessions)
-             if project is None or c[0] == project]
+    # through the one function — `work-list` flagged git claims from one shared checkout, which the
+    # session-start card (rightly) did not.
+    conts = [c for c in work.live_contention(root, claims) if project is None or c[0] == project]
     for c in sorted(claims, key=lambda w: (w.project, w.subsystem, w.session)):
         # a DECLARED verb is promoted, so an overlap can be read as "does this matter?".
         # Two readers do not collide; a reader and a blocker do. Prose renders unchanged.
@@ -3864,6 +3898,14 @@ def cmd_guard(root: Path) -> int:
         payload = _hook_stdin()
     except Exception:                    # silent-ok: no payload ⇒ nothing to judge ⇒ allow
         return 0
+    # 2 — THIS BASH CALL STARTS NOW. The after-command hook (`cmd_observe`) reads the stamp to know which commits
+    # the call created: sessions share a repository, and the call's own window is what says whose commit it is.
+    try:
+        from engram import work as _work_stamp
+        _work_stamp.stamp_call(str(payload.get("tool_use_id") or ""))
+    except Exception as exc:             # noqa: BLE001 — a stamp may never stop the gate; without one 's rule stands
+        from engram import logs as _logs
+        _logs.swallowed("work", "stamping the start of a Bash call", exc, advisory=True)
     verdict = _guard.decide(payload)
     if not verdict.blocked:
         return 0
@@ -4020,7 +4062,8 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
         from engram import arc as _arc_mod
         sid = _hook_session(root, hook)           # (c) — the door, first
         if not sid:
-            return 0
+            return 0                              # unattributable: silent beats misattributed
+        _arc_mod.turn_ended(root, sid)
         project = project or session.project_for_session(root, sid)
         if not project:
             return 0
@@ -4058,7 +4101,7 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
         if finished is not None or floor:
             import json as _json
             reason = _arc_mod.draft(root, sid, project, finished)
-            _arc_mod._count_notice(root, sid, 0)     # the block is its own ask — the count starts over
+            _arc_mod.block_asked(root, sid)          # 4: the block is its own ask
             emit(_json.dumps({"decision": "block", "reason": reason}))
             return 0
     except Exception as exc:                      # noqa: BLE001 — a hook may never break the session
@@ -4213,7 +4256,8 @@ def cmd_observe(root: Path, command: str | None = None, exit_code: int | None = 
             # (e) — the completion is THIS SESSION's, so it carries the session's project; the repo the
             # commit landed in is `base`, a different fact.
             _work.seal_commit(root, _sid_obs, session.project_for_session(root, _sid_obs),
-                              str(hook.get("cwd") or Path.cwd()), command)
+                              str(hook.get("cwd") or Path.cwd()), command,
+                              started=_work.take_call(str(hook.get("tool_use_id") or "")) if hooked else None)
         except Exception as exc:                   # noqa: BLE001 — a hook may never interrupt the work
             from engram import logs as _logs
             _logs.swallowed("work", "sealing a commit as a completion", exc, advisory=False)
@@ -4860,8 +4904,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="feature set: minimal = recall+lint+daemon, zero extra deps (default); "
                              "full = also LLM/embeddings/anchor where installed")
     sub.add_parser("reindex", help="build index.md from the page store")
-    p_ask = sub.add_parser("ask", help="index-first retrieval")
-    p_ask.add_argument("query")
+    from engram import opened as _opened
+    p_ask = sub.add_parser("ask", help="recall: a question finds pages; a page's name or address opens it",
+                           description=_opened.asking(router.ASK_TEXT_BUDGET_CHARS),   # item 21: built from the reader's one list
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    p_ask.add_argument("query", help="a question in your own words, or an address (above)")
     p_ask.add_argument("--kind", action="append", metavar="KIND",
                        help="narrow to a KIND — repeatable. `--kind decision` answers *what did we "
                             "decide about X* with decisions instead of a mix. SCOPE, not ranking: it "

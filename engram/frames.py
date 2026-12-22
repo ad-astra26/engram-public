@@ -28,6 +28,19 @@ _SPAN = re.compile(r"^\s*(\d+)\s*-\s*(\d+)\s*\|\s*(.*)$")
 
 _TURN = re.compile(r"^###\s+(.*?)\s+·\s+(user|assistant|tool)\b(.*)$", re.I)
 
+#: A tool's INPUT inside a turn, as `digest._render_turn` writes it: `**input**`, then the input as JSON in a fence.
+#: ONE pattern for both of its readers — `parse_page` reads a session's own marks with it, and `opened` what a turn too
+#: large to print was ( item 14).
+TOOL_INPUT = re.compile(r"\*\*input\*\*\s*```\s*(\{.*?\})\s*```", re.S)
+
+
+def _role_and_tool(m: "re.Match") -> "tuple[str, str]":
+    """`(role, tool)` from the first line of a DISCUSSION's turn (`_TURN`) — the tool only on a tool's
+    turn, which is the turn that names one.
+    """
+    role = m.group(2).lower()
+    return role, (m.group(3).strip().lstrip("·").strip() if role == "tool" else "")
+
 #: 's deterministic anti-templating check: a PROBLEM naming nothing specific is refused, not
 #: tuned. A frame whose problem could belong to any session is worthless.
 _CONCRETE = re.compile(
@@ -147,7 +160,7 @@ def parse_page(lines, adapter=None) -> "tuple[list[tuple[str, str]], list[dict]]
         if kind is None:
             return
         body = "\n".join(buf)
-        inp_m = re.search(r"\*\*input\*\*\s*```\s*(\{.*?\})\s*```", body, re.S)
+        inp_m = TOOL_INPUT.search(body)
         outp = body.split("**output**", 1)[1] if "**output**" in body else ""
         try:
             inp = json.loads(inp_m.group(1)) if inp_m else {}
@@ -166,8 +179,7 @@ def parse_page(lines, adapter=None) -> "tuple[list[tuple[str, str]], list[dict]]
         m = _TURN.match(line)
         if m:
             _flush()
-            role, buf = m.group(2).lower(), []
-            tool = m.group(3).strip().lstrip("·").strip() if role == "tool" else ""
+            (role, tool), buf = _role_and_tool(m), []
             kind = names.get(tool) if names else None
             continue
         if role is not None:
@@ -531,6 +543,16 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
 
 #: A frame body's turn marker — the format `render_turns` writes. One writer, one reader, round-tripped.
 _FRAME_TURN = re.compile(r"^\*\*(user|assistant|tool)\*\*\s*$")
+
+RAW_SECTION = {"session-frame": (_paths._TURNS_MARKER, _FRAME_TURN, lambda m: (m.group(1).lower(), "")),
+               "discussion": (_paths._TRANSCRIPT_MARKER, _TURN, _role_and_tool)}
+
+
+def turn_head(kind: str, line: str) -> "tuple[str, str] | None":
+    """`(role, tool)` when `line` begins a turn of a `kind` page's raw section, else `None`."""
+    _marker, begins, who = RAW_SECTION[kind]
+    m = begins.match(line)
+    return who(m) if m else None
 
 
 def _ruled_out_line(items) -> str:

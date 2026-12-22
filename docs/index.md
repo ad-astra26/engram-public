@@ -47,7 +47,7 @@ at all.
 
 ```
 $ engram ask "my push keeps getting blocked by the secret scanner"
-[[pushing-a-branch-while-the-credential-scanner]] — pushing a branch while the credential scanner pre-push hook is installed
+[[pushing-a-branch-while-the-credential-scanner]] · gotcha · myapp — pushing a branch while the credential scanner pre-push hook is installed
 (1 citations · 1758 bytes read)
 ```
 

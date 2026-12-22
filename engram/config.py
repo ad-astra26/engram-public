@@ -369,7 +369,7 @@ class Config:
 
     idea_synthesis: bool = False
 
-    advisor_cards: bool = True
+    advisor_cards: bool = False
 
     hot_index_max_bytes: int = 98304
 

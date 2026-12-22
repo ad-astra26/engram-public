@@ -1,5 +1,6 @@
 """The shared work ledger — active per-session claims + contention across parallel sessions."""
 from __future__ import annotations
+import time
 
 from dataclasses import dataclass
 
@@ -158,18 +159,25 @@ class Moved:
     to_sha: str
 
 
-def _heads(work_chain: Chain) -> dict[str, list[tuple[str, str]]]:
-    """`{sid: [(repo, sha), …]}` in order — every head this chain has recorded, per session."""
-    out: dict[str, list[tuple[str, str]]] = {}
-    for e in work_chain.events():
-        if e.kind != HEAD_KIND:
-            continue
-        parts = (e.content_hash or "").split(_SEP)
-        if len(parts) != 3:
-            continue
-        sid, repo, sha = parts
-        out.setdefault(sid, []).append((repo, sha))
-    return out
+#: The version of the heads fold's step — a new one refuses every checkpoint the old step wrote (`Chain.fold`).
+_HEADS_FOLD = "1"
+
+
+def _heads_step(state: dict, e) -> dict:
+    """`{sid: [[repo, sha], …]}` — ONE entry per repo, in the order each repo was LAST recorded."""
+    if e.kind != HEAD_KIND:
+        return state
+    parts = (e.content_hash or "").split(_SEP)
+    if len(parts) != 3:
+        return state                            # a malformed row is skipped — never crash the coordination read
+    sid, repo, sha = parts
+    state[sid] = [pair for pair in state.get(sid, []) if pair[0] != repo] + [[repo, sha]]
+    return state
+
+
+def _heads(work_chain: Chain) -> dict[str, list[list[str]]]:
+    """`{sid: [[repo, sha], …]}` — each session's last recorded head per repo, in the order last recorded."""
+    return work_chain.fold(work_chain.fold_checkpoint("work-heads"), _HEADS_FOLD, dict, _heads_step)
 
 
 def record_head(work_chain: Chain, sid: str, project: str, repo: str, sha: str, at: str = "") -> bool:
@@ -177,7 +185,7 @@ def record_head(work_chain: Chain, sid: str, project: str, repo: str, sha: str, 
     if not (sid and repo and sha):
         return False
     prior = _heads(work_chain).get(sid) or []
-    if prior and prior[-1] == (repo, sha):
+    if prior and list(prior[-1]) == [repo, sha]:
         return False
     work_chain.append(HEAD_KIND, project, _SEP.join([sid, repo, sha]), at)
     return True
@@ -187,6 +195,11 @@ def head_of(work_chain: Chain, sid: str) -> str:
     """The last repo head this session recorded, or `""` if it has never recorded one."""
     entries = _heads(work_chain).get(sid) or []
     return entries[-1][1] if entries else ""
+
+
+def has_repository(work_chain: Chain, sid: str) -> bool:
+    """whether THIS SESSION's own sealed record shows a repository with a commit boundary."""
+    return bool(head_of(work_chain, sid)) or any(d.source == SOURCE_COMMIT for d in done_of(work_chain, sid))
 
 
 def moved_under(work_chain: Chain, sid: str, open_sessions: dict[str, str],
@@ -314,12 +327,24 @@ def contention(claims: list[WorkClaim], min_sessions: int = 2,
 __all__ = ["WorkClaim", "Footprint", "encode_claim", "active_claims", "contention", "shared_checkouts",
            "normalize_subsystem", "footprint", "held_by", "claim_verb",
            "has_declared_intent", "needs_scope_nudge", "INTENT_VERBS", "claims_of",
-           "HEAD_KIND", "Moved", "record_head", "moved_under", "head_of",
+           "HEAD_KIND", "Moved", "record_head", "moved_under", "head_of", "has_repository",
            "DONE_KIND", "WorkDone", "encode_done", "done_of",
            "CARRIED_KIND", "encode_carried", "carried_of"]
 
 
 # ── engrams USED per subsystem: a NEW class of evidence ────────────────────────────────
+
+def live_contention(root, claims: list[WorkClaim]) -> list[tuple[str, str, list[str]]]:
+    """Collisions among `claims`, as EVERY reader reports them — the ONE caller of `contention` in the
+    package.
+    """
+    if not claims:
+        return []
+    from engram import config
+    from engram.store import Store
+    shared = shared_checkouts(Chain(Store(root).chain_path("work")), claims)
+    return contention(claims, config.load(root).work_contention_min_sessions, shared=shared)
+
 
 CARRIED_KIND = "work-carried"
 
@@ -389,36 +414,138 @@ def encode_done(sid: str, note: str, source: str = SOURCE_DECLARED, *, problem: 
     return _SEP.join(parts)
 
 
-def _committed_subsystems(base: str, since_iso: str) -> set[str]:
-    """Paths touched by commits in `base` since `since_iso` — the COMMIT BOUNDARY, not git's presence."""
-    import subprocess
-    r = subprocess.run(["git", "-C", base, "log", "--since", since_iso, "--name-only",
-                        "--pretty=format:"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if r.returncode != 0:
-        return set()                      # not a repo, or git absent — the ladder falls through
-    return {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
-
-
 #: how old HEAD's commit may be and still be the one a just-run `git commit` made. The harness carries
 #: no exit status, so a REFUSED commit looks like any other command; HEAD is then an older commit.
 COMMIT_FRESH_S = 300
 
 
+#: where the before-command hook leaves each Bash call's START, one small file per call, named by the call's
+#: own id (`<home>/calls/<tool_use_id>`): the after-command hook reads it to know which commits that call created.
+CALLS_DIR = "calls"
+#: A stamp older than this belongs to a call that never finished (refused, interrupted, a host that crashed): swept.
+CALL_STAMP_KEEP_S = 3600.0
+
+
+def _call_stamp(call_id: str) -> "_paths.Path | None":
+    """Where ONE call's start is kept — `None` for an id that is not a plain token (it becomes a file
+    name).
+    """
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", call_id or ""):
+        return None
+    return _paths.private_home() / CALLS_DIR / call_id
+
+
+def stamp_call(call_id: str) -> bool:
+    """2 — the BEFORE-command hook (`cli.cmd_guard`) records when this Bash call starts. One file per call,
+    so two calls of one session that run side by side never share a slot.
+    """
+    path = _call_stamp(call_id)
+    if path is None:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _paths.atomic_write(path, repr(time.time()), private=True)
+    return True
+
+
+def take_call(call_id: str) -> "float | None":
+    """2 — the AFTER-command hook (`cli.cmd_observe`) reads when its call started, and the stamp is gone:
+    it is used once. `None` = no stamp (a host with no before-hook, or one that did not run) ⇒ the
+    caller keeps 's rule. Stamps of calls that never finished are swept here, so the folder holds live
+    calls, not history.
+    """
+    path = _call_stamp(call_id)
+    started = None
+    if path is not None:
+        try:
+            started = float(path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            started = None                         # silent-ok: no stamp, or a torn one — the caller falls back
+        path.unlink(missing_ok=True)
+        now = time.time()
+        try:
+            for other in path.parent.iterdir():
+                try:
+                    if now - float(other.read_text(encoding="utf-8").strip()) > CALL_STAMP_KEEP_S:
+                        other.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    other.unlink(missing_ok=True)  # silent-ok: an unreadable stamp can never be used — it goes
+        except OSError:
+            pass                                   # silent-ok: no stamp folder yet — nothing to sweep
+    return started
+
+
+def created_since(base: str, started: float) -> "list[tuple[str, int, str]]":
+    """1 — the commits CREATED at or after `started` that stand at a branch tip or a worktree's head of the
+    repository at `base`: `[(sha, committer time, subject)]`, newest first. The repository is the
+    evidence — not the words of a command, and not one folder's `HEAD`.
+    """
+    import subprocess
+    floor = int(started)                            # a commit records whole seconds
+    found: dict[str, tuple[int, str]] = {}
+    r = subprocess.run(["git", "-C", base, "for-each-ref", "--sort=-committerdate",
+                        "--format=%(objectname)%1f%(committerdate:unix)%1f%(contents:subject)", "refs/heads"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        return []                                   # not a repository (or no git): nothing was created here
+    for line in r.stdout.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) != 3 or not parts[1].isdigit():
+            continue
+        if int(parts[1]) < floor:
+            break                                   # newest first: everything after this is older still
+        found.setdefault(parts[0], (int(parts[1]), parts[2]))
+    # A worktree on a DETACHED head has no branch tip to find: its `HEAD` is read ( 1, "every worktree").
+    w = subprocess.run(["git", "-C", base, "worktree", "list", "--porcelain"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    head = ""
+    for line in (w.stdout.splitlines() if w.returncode == 0 else []):
+        if line.startswith("HEAD "):
+            head = line[5:].strip()
+        elif line.strip() == "detached" and head and head not in found:
+            c = subprocess.run(["git", "-C", base, "log", "-1", "--format=%ct%x1f%s", head],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            parts = c.stdout.strip().split("\x1f") if c.returncode == 0 else []
+            if len(parts) == 2 and parts[0].isdigit() and int(parts[0]) >= floor:
+                found[head] = (int(parts[0]), parts[1])
+    return sorted(((sha, ct, subject) for sha, (ct, subject) in found.items()), key=lambda t: (-t[1], t[0]))
+
+
 def ran_commit(command: str) -> bool:
-    """Did this shell command run a `git commit`? The ONE definition — `arc._commits_of_session` asks it of
-    the trace, `seal_commit` of the command the hook just observed.
+    """Did this shell command run a `git commit`? The ONE definition — `seal_commit` asks it of the command
+    the hook just observed, when the call's start is not known.
     """
     return "git commit" in (command or "")
 
 
-def seal_commit(root, sid: str, project: str, base: str, command: str) -> "WorkDone | None":
+def seal_commit(root, sid: str, project: str, base: str, command: str,
+                started: "float | None" = None) -> "WorkDone | None":
     """a COMPLETION IS ONE COMMIT THIS SESSION MADE. Called by `cli.cmd_observe` (`PostToolUse[Bash]`)."""
     import subprocess
-    import time
     from datetime import datetime
     from engram.chain import Chain
     from engram.store import Store
-    if not sid or not ran_commit(command):
+    if not sid:
+        return None
+    chain = Chain(Store(root).chain_path("work"))
+
+    def sealed(page: str) -> bool:                # only lines holding this sha are parsed
+        return any(e.kind == DONE_KIND and e.page == page for e in chain.events(contains=page))
+
+    if started is not None:
+        newest = ""
+        for sha, _committed, subject in created_since(base, started):
+            page = sha[:12]
+            if sealed(page):
+                continue                          # this commit is already a completion — whoever sealed it
+            chain.append(DONE_KIND, page, encode_done(sid, subject.strip() or "(no subject)", SOURCE_COMMIT),
+                         datetime.now().isoformat())
+            newest = newest or page
+        if not newest:
+            return None
+        return next((d for d in reversed(done_of(Chain(Store(root).chain_path("work")), sid))
+                     if d.subsystem == newest), None)
+    if not ran_commit(command):
         return None
     r = subprocess.run(["git", "-C", base, "log", "-1", "--format=%H%x1f%ct%x1f%s"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     parts = r.stdout.strip().split("\x1f") if r.returncode == 0 else []
@@ -428,16 +555,14 @@ def seal_commit(root, sid: str, project: str, base: str, command: str) -> "WorkD
     if time.time() - int(committed) > COMMIT_FRESH_S:
         return None
     page = sha[:12]
-    chain = Chain(Store(root).chain_path("work"))
-    if any(e.kind == DONE_KIND and e.page == page for e in chain.events()):
+    if sealed(page):
         return None                       # this commit is already a completion — whoever sealed it
     chain.append(DONE_KIND, page, encode_done(sid, subject.strip() or "(no subject)", SOURCE_COMMIT),
                  datetime.now().isoformat())
     return done_of(Chain(Store(root).chain_path("work")), sid)[-1]
 
 
-def derive_completion(root, sid: str, project: str, base: str | None = None,
-                      since_iso: str | None = None) -> "WorkDone | None":
+def derive_completion(root, sid: str, project: str, since_iso: str | None = None) -> "WorkDone | None":
     """A completion from the DECLARED SOURCE LADDER, sealed and named ( rungs 1–2)."""
     from datetime import datetime, timedelta
     from engram.chain import Chain
@@ -543,8 +668,16 @@ def used_on(work_chain, subsystem: str, exclude_session: str | None = None) -> d
 
 _SEEN_CONTENTION_KEY = "contention_seen"
 
+#: rule 1 — how the shared-work warning OPENS: who speaks, and about what. ONE constant, so a
+#: proof that the warning is ABSENT keys on the words the product really writes (a reworded text orphans every
+#: `X not in output` assertion keyed on the old one).
+CONTENTION_LEAD = "engram · shared work:"
+CONTENTION_OWN_WORDS_FULL = 210
+CONTENTION_OWN_WORDS_SHORT = 110
 
-def contention_notice(root, session_id: str, conts: "list[tuple[str, str, list[str]]]") -> str:
+
+def contention_notice(root, session_id: str, conts: "list[tuple[str, str, list[str]]]",
+                      claims: "list[WorkClaim]") -> str:
     """What to tell THIS session about the ledger, or `""` when there is nothing new. The ledger gap."""
     mine = [c for c in (conts or []) if session_id in (c[2] or [])]
     if not mine:
@@ -570,10 +703,45 @@ def contention_notice(root, session_id: str, conts: "list[tuple[str, str, list[s
     except Exception as exc:               # a memo that cannot be written must not swallow the notice
         from engram import logs as _logs
         _logs.swallowed("work", "remembering an announced contention", exc, advisory=True)
-    lines = ["🚨 SHARED WORK LEDGER — another live session is on what you are touching:"]
+    # rule 3 — the session's FIRST warning says what to do; a later one says only what is new. "First" is the
+    # memo this function already keeps (nothing announced to this session yet), so the two forms need no state of
+    # their own.
+    full = not seen
+    return _contention_text(session_id, fresh, claims, full)
+
+
+def _claim_said(claims: "list[WorkClaim]", session: str, project: str, key: str) -> str:
+    """What `session` says it is doing on `key` — its claim text, whole. A DECLARED claim (`editing: …`) is
+    the answer when it has one, because that is the half only the session knows; otherwise how the
+    ledger came to hold it (`SOURCE_LABEL`). `""` when the claims handed over hold none for it.
+    """
+    texts = [" ".join(wc.claim.split()) for wc in claims
+             if wc.session == session and wc.project == project
+             and _overlaps(normalize_subsystem(wc.subsystem), key)]
+    declared = [t for t in texts if t not in SOURCE_LABEL.values()]
+    return " / ".join(dict.fromkeys(declared or texts))
+
+
+def _contention_text(session_id: str, fresh: "list[tuple[str, str, list[str]]]", claims: "list[WorkClaim]",
+                     full: bool) -> str:
+    """The shared-work warning's words — lean, and never cut."""
+    groups: dict[tuple, list[str]] = {}                 # one line → its paths, in the order they were found
+    others: set[str] = set()
     for project, subsystem, sessions in fresh:
-        others = ", ".join(s[:8] for s in sessions if s != session_id)
-        lines.append(f"   [{project}] {subsystem} — also held by {others}")
-    lines.append("   Claim before you touch it, and claim the PATH, not just the subsystem:")
-    lines.append("   engram work-claim --subsystem <path> --claim 'editing: <why>'")
+        key = normalize_subsystem(subsystem)
+        said: dict[str, list[str]] = {}                 # a claim's words → the sessions holding the path under them
+        for other in sessions:
+            if other != session_id:
+                others.add(other)
+                said.setdefault(_claim_said(claims, other, project, key), []).append(other[:8])
+        who = " + ".join(f"session {', '.join(ids)}" + (f" · {text}" if text else "") for text, ids in said.items())
+        group = (project, who)
+        groups.setdefault(group, []).append(subsystem)
+    n = len(fresh)
+    what = (f"{n} {'' if full else 'more '}path{'' if n == 1 else 's'} you hold {'is' if n == 1 else 'are'} also held "
+            f"by {'another live session' if len(others) == 1 else f'{len(others)} other live sessions'}")
+    do = " — re-read before editing, commit only your own changes; claim each path you edit: engram_work_claim." if full else "."
+    lines = [f"{CONTENTION_LEAD} {what}{do}"]
+    for group, paths in groups.items():
+        lines.append(f"  {group[1]} · [{group[0]}] {', '.join(paths)}")
     return "\n".join(lines)

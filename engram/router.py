@@ -87,6 +87,38 @@ def clear_idf_cache(root) -> None:
     _IDF_MEMO.clear()
 
 
+def prune_idf(root, keep: int = 8) -> int:
+    """keep the `keep` newest memos and every memo of the CURRENT index state; remove the rest. Returns how
+    many it removed. Run by `pending.drain`, so the directory is bounded by construction.
+    """
+    from engram.store import Store
+
+    st = Store(root)
+    d = st.root / _IDF_DIR
+    if not d.is_dir():
+        return 0
+    mark = 0
+    for ns in st.searched_namespaces():
+        try:
+            mark = max(mark, st.index_path_for(ns).stat().st_mtime_ns)
+        except OSError:
+            continue                           # silent-ok: an absent index protects nothing; the newest `keep` still stand
+    memos = []
+    for p in d.glob("rows-*.json"):
+        try:
+            memos.append((p.stat().st_mtime_ns, p))
+        except OSError:
+            continue                           # silent-ok: removed by a concurrent prune between glob and stat
+    memos.sort(key=lambda m: m[0], reverse=True)
+    removed = 0
+    for i, (mtime, p) in enumerate(memos):
+        if i < keep or mtime >= mark:
+            continue
+        p.unlink(missing_ok=True)
+        removed += 1
+    return removed
+
+
 #: In-process memo, so a long-lived server pays nothing after its first query. The disk copy is what
 #: helps the hooks, which are a fresh process every time.
 _IDF_MEMO: dict[str, dict[str, float]] = {}
@@ -185,6 +217,9 @@ class AskResult:
     citations: list[str]
     bytes_read: int
     bodies: dict = field(default_factory=dict)
+    #: the page an ADDRESS named: nothing was searched, and `bodies[opened]` is the whole answer, ready to
+    #: print. The page is among `citations` only when some of its text is in that answer (a secret's never is).
+    opened: str = ""
 
 
 def ask_frames(root: Path, query: str, k: int = 3) -> AskResult:
@@ -236,6 +271,29 @@ def _merge_tiers(first: list[str], second: list[str], k: int) -> list[str]:
 
 #: An index ROW — `- [[name]] · projects — summary`. Anything else in the text (headers, blanks) is
 #: structure and is kept as-is by the scope filter below.
+def open_address(store, query: str) -> "AskResult | None":
+    """`query` read as an ADDRESS — a page's exact name, optionally `#section`, `@item` and `:character` →
+    what it names, OPENED. Anything else → `None`, and the caller searches.
+    """
+    from engram import opened, paths, schema
+    addr = opened.parse(query)
+    if addr is None:
+        return None
+    path = store.page_path(addr.page)
+    if path is None:
+        return None
+    declared = re.search(r"^kind:\s*(\S+)", paths.read_frontmatter(path), re.M)
+    kind = declared.group(1) if declared else ""
+    if not schema.opens_by_name(kind):
+        if kind not in schema.TYPES:
+            return None                         # a kind nobody declared: not opened, and searched as before
+        return AskResult(citations=[], bytes_read=0, opened=addr.page, bodies={addr.page: (
+            f"{opened.NOT_OPENED_LEAD}{addr.page}]] — a secret; `ask` never prints one. "
+            "A person reveals it: engram secret-reveal <its id>\n")})
+    text, delivered, read = opened.render(path, addr, kind, ASK_TEXT_BUDGET_CHARS)
+    return AskResult(citations=[addr.page] if delivered else [], bytes_read=read, bodies={addr.page: text}, opened=addr.page)
+
+
 _ROW_NAME = re.compile(r"^- \[\[([^\]]+)\]\]")
 
 
@@ -280,14 +338,14 @@ def scope_to_kinds(store: "Store", index_text: str, kinds) -> str:
     return "\n".join(out)
 
 
-def _with_pending_rows(store, index_text: str, kinds=None) -> str:
+def _with_pending_rows(store, index_text: str, kinds=None, *, namespaces) -> str:
     """5 — the pages SAVED but not yet derived (`pending.pending_pages`) are read directly and given their
     row through the ONE row renderer (`store._index_row`), replacing any stale row for the same page; so
     the index lagging a save never reads as "nothing on that". A pending page has no keyword (tier-2)
     row until the drain runs: until then it is found by its lede — stated, not hidden.
     """
     from engram import pending as _pending
-    from engram.store import _index_row, parse_page
+    from engram.store import _index_row, namespace_of, parse_page
     names = _pending.pending_pages(store.root)
     if not names:
         return index_text
@@ -298,6 +356,8 @@ def _with_pending_rows(store, index_text: str, kinds=None) -> str:
         except (OSError, ValueError):
             continue                                   # silent-ok: renamed or removed since it was queued
         if kinds and page.kind not in set(kinds):
+            continue
+        if namespace_of(page.kind) not in namespaces:
             continue
         rows.append(_index_row(page))
     marks = tuple(f"[[{n}]]" for n in names)
@@ -314,7 +374,7 @@ def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -
     index_text = "\n".join(store.index_path_for(ns).read_text(encoding="utf-8") for ns in namespaces)
     # narrow WHAT COMPETES before anything is scored or read.
     index_text = scope_to_kinds(store, index_text, kinds)
-    index_text = _with_pending_rows(store, index_text, kinds)
+    index_text = _with_pending_rows(store, index_text, kinds, namespaces=namespaces)
     authority = _authority_for_rows(store, index_text)
     names = select(index_text, query, k, authority, root=root)
 

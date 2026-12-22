@@ -28,9 +28,6 @@ class AdviseRequest:
     #: the remote hosts the tool call addresses (`ssh <host>`, `scp … <host>:`), read off the payload by the
     #: adapter (it alone knows where the command is); a `host:<name>` page is in scope only when its host is here.
     hosts: frozenset = frozenset()
-    #: at the failure moment (`schema.POST_FAIL`) only: the terminal's own EVENT name (the reply must
-    #: name it — `PostToolUse` and `PostToolUseFailure` are different events), the tool's OUTPUT (or its error), whether
-    #: the terminal itself said it FAILED, and the agent's last words before the call (a red it said it expected).
     event: str = ""
     output: str = ""
     failed: bool = False
@@ -116,6 +113,18 @@ class TerminalAdapter:
         nothing to say injects nothing at all, never a "no results" line (that is noise too).
         """
         raise NotImplementedError
+
+    def emit_said(self, notes: list[str], card: Card | None, checkpoint: str | None, event: str = "") -> str:
+        """EVERYTHING one hook run says at `checkpoint` — its notices, then its card — as ONE delivery. `event`
+        is the terminal's own name for the run, when it reported one: the shape follows IT.
+        """
+        return "\n".join([*(n for n in notes if n), *([card.render(self.PULL)] if card is not None else [])])
+
+    def reaches_model(self, event: str, checkpoint: str | None) -> bool:
+        """Can anything said in THIS run reach the model? (a thing is told only where it is delivered.) Base:
+        this terminal declares no event that cannot, so yes.
+        """
+        return True
 
     def import_transcript(self, transcript, start: int = 0, end: int | None = None) -> list[dict]:
         """A HISTORICAL transcript in the core's turn vocabulary. = this terminal cannot say."""
@@ -232,7 +241,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
                             _texts += [str(_e.get("old_string") or ""),
                                        str(_e.get("new_string") or "")]
                     context = " ".join(sorted(_edits(_path, *_texts)))
-                if context:
+                if context or payload.get("tool_name"):
                     edit_tools = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Update"}
                     _tool = payload.get("tool_name")
                     checkpoint = (schema.PRE_EDIT if _tool in edit_tools
@@ -250,6 +259,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
             session_id=self.host_session_id(payload),
             checkpoint=checkpoint,
             hosts=hosts,
+            event=str(payload.get("hook_event_name") or ""),
         )
 
     #: the events after a command ran. `PostToolUse` fires when the call "succeeded" (a pipe can hide
@@ -440,14 +450,33 @@ class ClaudeCodeAdapter(TerminalAdapter):
 
     def emit(self, card: Card | None, checkpoint: str | None = None) -> str:
         """The card, in whatever shape THIS event delivers to the model (`ADV-01`)."""
-        if card is None:
-            return ""
-        text = card.render(self.PULL)
-        if checkpoint is None:
-            return text                       # render-only — see `TerminalAdapter.emit`
-        # `PreToolUse[Bash]` → `PreToolUse`: the vendor names the EVENT, our checkpoint vocabulary
-        # qualifies it by tool (`schema.CHECKPOINTS`). One home for that split, here.
-        return self.emit_text(text, str(checkpoint).split("[", 1)[0])
+        return self.emit_said([], card, checkpoint)
+
+    @staticmethod
+    def _event_of(checkpoint: str | None) -> str:
+        """`PreToolUse[Bash]` → `PreToolUse`: the vendor names the EVENT, our checkpoint vocabulary qualifies
+        it by tool (`schema.CHECKPOINTS`). One home for that split, here.
+        """
+        return str(checkpoint or "").split("[", 1)[0]
+
+    def emit_said(self, notes: list[str], card: Card | None, checkpoint: str | None, event: str = "") -> str:
+        """Everything one hook run says, in the ONE shape this event delivers."""
+        text = super().emit_said(notes, card, checkpoint)
+        if not text or checkpoint is None:
+            return text                       # silence, or render-only — see `TerminalAdapter.emit`
+        # The event the terminal REPORTED decides the shape; the checkpoint's only where it reported none (a run
+        # typed by hand). A checkpoint is our label for the moment, and a label can be wrong; the event cannot.
+        return self.emit_text(text, event or self._event_of(checkpoint))
+
+    def reaches_model(self, event: str, checkpoint: str | None) -> bool:
+        """3 — the contract is the authority on what CANNOT reach the model (`hooks_contract.DELIVERY`: `Stop`,
+        `SubagentStop`, `SessionEnd`, `PreCompact`). The event the terminal reported decides; without one,
+        the checkpoint's. An event the contract does not name gets the JSON envelope, as in `emit_text` —
+        wrapped and visible, never plain and lost.
+        """
+        from engram import hooks_contract
+        declared = hooks_contract.DELIVERY.get(event or self._event_of(checkpoint))
+        return declared is None or declared.reaches_model
 
     #: Where Claude Code keeps its own session record. **Read-only, and read ONLY for the failure
     #: bit** — the hook trace remains the source of what happened (*"hooks are the SOURCE, a

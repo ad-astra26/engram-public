@@ -146,4 +146,5 @@ def fault(root: Path):
         doc = json.loads(_path(root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None                                      # silent-ok: no declared site, or never checked yet
-    return None if doc.get("ok") else Fault("site-deployed", 1, str(doc.get("summary") or "the public site differs"))
+    return None if doc.get("ok") else Fault("site-deployed", 1, str(doc.get("summary") or "the public site differs"),
+                                            brief="the public site does not serve the repository's commit")

@@ -822,6 +822,10 @@ def page_hash(page: Page) -> str:
 
 
 REBUILD_EVENT = "index-rebuild"
+#: what bringing the duplicate check's index up to date cost THIS index build, in CPU ms, with what it did.
+#: Its own event, never folded into `row_ms`: that is the row pass alone, and its budget must keep meaning the row pass.
+#: The decision's reversal condition ("the sync's cost on the build mattering") is this number.
+DEDUP_SYNC_EVENT = "dedup-sync"
 
 class Store:
     """The private page store rooted at `root/` (holds `pages/`, `index.md`, `log.md`)."""
@@ -1287,6 +1291,22 @@ class Store:
             pg = self._admit(path)
             if pg is not None:
                 out.append((pg.name, pg.kind, pg.summary, pg.lede))
+        return out
+
+    def dedupe_rows_of(self, files) -> "list[tuple[str, str, str, str, str]]":
+        """`(file name, name, kind, summary, lede)` for the named page FILES only, in file order — one read
+        each, never the ledger and never a walk (a pending page, or one whose file moved since the duplicate
+        index was built, is compared from its file). The values are `_admit`'s — what `dedupe_rows` serves
+        for a page it re-reads. A file that is gone, or holds no admissible page, is simply absent.
+        """
+        out: list[tuple[str, str, str, str, str]] = []
+        for fn in sorted(set(files)):
+            path = self.pages_dir / fn
+            if not path.is_file():
+                continue
+            pg = self._admit(path)
+            if pg is not None:
+                out.append((fn, pg.name, pg.kind, pg.summary, pg.lede))
         return out
 
     def _load_ledger(self, whole: str) -> dict | None:
@@ -2096,6 +2116,25 @@ class Store:
         atomic_write(self.open_threads_index_path(), "\n".join(thread_lines) + "\n")
 
         self._save_ledger(_stamps, entries, _counts, _ctx_keys, _threads, _page_stamps)
+        # the duplicate check's index moves WITH the pages: the same entries, ledes and start-of-build stamps
+        # the ledger rows above are made of (a page the listing did not see gets no entry, and is read next time).
+        try:
+            from engram import dedup as _dedup
+            _dd_ledes = getattr(self, "_ledes", None) or {}
+            _dd_cpu0 = _time.process_time()
+            _dd = _dedup.sync(self, ((pg.path.name, _page_stamps[pg.path.name], pg, _dd_ledes.get(pg.name))
+                                     for pg in entries if pg.path is not None and pg.path.name in _page_stamps))
+            _dd["ms"] = round((_time.process_time() - _dd_cpu0) * 1000, 1)     # CPU, never wall (as `row_ms`)
+            if stats is not None:
+                stats["dedup"] = _dd
+            try:
+                from engram import telemetry as _telemetry
+                _telemetry.record(self, DEDUP_SYNC_EVENT, _dd)
+            except Exception as exc:    # silent-ok: telemetry never breaks the write path it measures
+                _ = exc
+        except Exception as exc:                # noqa: BLE001 — a save then uses the full comparison; the index build stands
+            from engram import logs as _logs
+            _logs.swallowed("store", "bringing the duplicate check's index up to date", exc, advisory=False)
         try:
             (self.root / self._INDEX_STAMP).write_text(f"{fingerprint}\n{len(entries)}" + ("\ndeep" if deep else ""),
                                                        encoding="utf-8")

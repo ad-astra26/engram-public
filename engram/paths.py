@@ -127,6 +127,10 @@ FRAME_HEAD_MAX = 16_384
 #: The line that ends a frame's slot block and begins its verbatim turns (`frames.render_turns` writes below it).
 _TURNS_MARKER = "## Turns"
 
+#: The line that begins a `discussion`'s verbatim transcript (`digest._header` writes below it). Which kind has which
+#: raw section, and what a turn is inside it: `frames.RAW_SECTION`.
+_TRANSCRIPT_MARKER = "## Transcript"
+
 
 def _read_until(path: "Path", stop_after_frontmatter: bool) -> str:
     """Stream a page from its start: the frontmatter through its closing, then (unless

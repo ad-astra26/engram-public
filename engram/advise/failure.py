@@ -413,6 +413,11 @@ def proposed_scope(command: str, error: str) -> str:
     return ""
 
 
+#: rule 6 — the most characters the offer to save a failure may add AROUND what it quotes (the error, the failed
+#: command, the working command). What it quotes is shown whole and is outside this budget.
+SAVE_PROMPT_OWN_WORDS = 400
+
+
 def save_prompt(store, got: dict, session_id: str | None, when: str) -> str:
     """The text delivers: WHY it fired, what engram observed, and the call with only `trap` and `fix` left
     to the agent — engram never writes the lesson.
@@ -430,12 +435,9 @@ def save_prompt(store, got: dict, session_id: str | None, when: str) -> str:
                 + (f" · worked: `{got['worked']}`" if got["worked"] else "") + f" · {why}")
     scope = proposed_scope(got["command"], got["error"])
     lines = [f"engram · this turn's failure looks worth a page — {why}",
-             f"  error  `{got['error']}`", f"  failed `{got['command']}`"]
-    if got["worked"]:
-        lines.append(f"  worked `{got['worked']}`")
-    lines.append(f"  → engram_save(kind=\"gotcha\", tell={_json.dumps(got['error'], ensure_ascii=False)}, "
-                 f"evidence={_json.dumps(evidence, ensure_ascii=False)}, "
-                 f"trap=\"<what looked fine and was not>\", fix=\"<what to do instead>\")")
+             f"  → engram_save(kind=\"gotcha\", tell={_json.dumps(got['error'], ensure_ascii=False)}, "
+             f"evidence={_json.dumps(evidence, ensure_ascii=False)}, "
+             f"trap=\"<what looked fine and was not>\", fix=\"<what to do instead>\")"]
     if scope:
         lines.append(f"  → then: engram scope <the new page> {scope}")
     return "\n".join(lines)

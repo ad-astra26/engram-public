@@ -6,6 +6,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import IO
 
+from engram import router as _router   # the answer budget `engram_ask`'s description states is the reader's, read here
+
 #: The MCP protocol revision we speak. Advertised in `initialize`; hosts negotiate against it.
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -13,14 +15,22 @@ PROTOCOL_VERSION = "2024-11-05"
 ENGRAM_ASK_TOOL = {
     "name": "engram_ask",
     "description": (
-        "Search Engram — Claude's private, cross-project knowledge base of linked pages "
-        "(systems, frames, gotchas, prior decisions). Returns the pages most relevant to the query, "
-        "index-first. Use it to recall prior work before re-deriving it."
+        # item 21 — what the reader DOES, in the words a session meets first. `@N` and `@N:C` are left to
+        # `engram ask --help`: every line of an answer carries the exact address, so nobody composes one, and this
+        # text rides on every request.
+        "Recall from Engram — Claude's private, cross-project memory of linked pages (decisions, gotchas, "
+        "systems, past sessions). Ask before re-deriving. `query` is a QUESTION — the answer cites the most "
+        "relevant pages, `[[name]]` and one line each — or an ADDRESS, which opens the page itself: `name` or "
+        "`name#section`. An opened answer is never cut and holds at most about "
+        f"{_router.ASK_TEXT_BUDGET_CHARS:,} characters of the page: what does not fit is named in lines that say "
+        "what it is, how large, and end `engram ask \"<address>\"` — pass that address as `query` to read it."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
-            "query": {"type": "string", "description": "What to recall (a task, a topic, a question)."},
+            "query": {"type": "string",
+                      "description": ("A question in your own words — or an address: a page's name, `name#section`, "
+                                      "or the address a line of an earlier answer ends with.")},
             "k": {"type": "integer", "description": "Max pages to return (default: the store's config)."},
             "text": {
                 "type": "boolean",
@@ -504,6 +514,9 @@ def _ask_text(root: Path, query: str, k: int | None, from_advisor: bool = False,
     if from_advisor:
         argv.append("--from-advisor")     # `pulled` — the CLI seals it; this path only says so
     out, _failed = _run_installed(root, *argv)
+    from engram import opened as _opened
+    if out.startswith((_opened.OPENED_LEAD, _opened.NOT_OPENED_LEAD)):
+        return out                        # an ADDRESS — the page is the answer, whole; nothing was searched
     invite = f'  ↳ nothing here answered it?  engram missed "{query}"'
     if not out:
         return f"No Engram pages matched {query!r}.\n{invite}"

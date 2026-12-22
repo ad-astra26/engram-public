@@ -470,9 +470,15 @@ MCP_CALLS_DAYS = 7
 
 
 def mcp_calls(root: Path) -> tuple[str, str]:
-    """`(status, message)` for the tool calls sessions MET as failures: timed out, failed, or slow, over
-    the last `MCP_CALLS_DAYS`. ⚠️ when any timed out or failed — the one place a timeout another session
-    saw becomes visible here; ✅ when none did (slow ones are counted, not alarmed on).
+    """`(status, message)` — the row `engram doctor` prints. The counting is `mcp_calls_said`."""
+    status, _short, message = mcp_calls_said(root)
+    return status, message
+
+
+def mcp_calls_said(root: Path) -> tuple[str, str, str]:
+    """`(status, short, message)` for the tool calls sessions MET as failures: timed out, failed, or slow,
+    over the last `MCP_CALLS_DAYS`. ⚠️ when any timed out or failed — the one place a timeout another
+    session saw becomes visible here; ✅ when none did (slow ones are counted, not alarmed on).
     """
     from datetime import datetime, timedelta
     from collections import Counter
@@ -485,17 +491,20 @@ def mcp_calls(root: Path) -> tuple[str, str]:
     except Exception as exc:                            # noqa: BLE001 — a check that cannot read says so, never ✅
         from engram import logs as _logs
         _logs.swallowed("doctor", "reading the MCP tool-call record", exc)
-        return UNKNOWN, f"cannot read the tool-call record: {type(exc).__name__}: {exc}"
+        return UNKNOWN, "the tool-call record cannot be read", f"cannot read the tool-call record: {type(exc).__name__}: {exc}"
     if not rows:
-        return OK, f"no failed or slow tool call in {MCP_CALLS_DAYS} days"
+        return OK, "", f"no failed or slow tool call in {MCP_CALLS_DAYS} days"
     timed = [r for r in rows if r.get("timed_out")]
     failed = [r for r in rows if r.get("error") and not r.get("timed_out")]
     slow = [r for r in rows if not r.get("error") and not r.get("timed_out")]
     top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in timed + failed + slow).most_common(3))
     worst = max(float(r.get("wall_s") or 0) for r in rows)
+    # 2: the count is the fault's SHORT line; the three tools it happened to most are its detail.
+    short = (f"{len(timed)} engram tool call(s) timed out, {len(failed)} failed, {len(slow)} were slow in "
+             f"{MCP_CALLS_DAYS} days (worst {worst:.0f} s)")
     msg = (f"{len(timed)} timed out, {len(failed)} failed, {len(slow)} slow in {MCP_CALLS_DAYS} days "
            f"(worst {worst:.0f} s) — {top}")
-    return (UNKNOWN if timed or failed else OK), msg
+    return (UNKNOWN if timed or failed else OK), short, msg
 
 
 def identity(root: Path) -> tuple[str, str]:
@@ -595,12 +604,51 @@ INSTALL_COMMAND = ("irm https://engram.is/install.ps1 | iex" if os.name == "nt"
                    else "curl -fsSL https://engram.is/install.sh | sh")
 
 
+#: ( item 23) — a page over the answer budget opens with one line for EVERY section, and nothing
+#: bounds that list. A list over one answer divided by this is the deferral's tripwire: the row then says so.
+SECTION_LIST_OVER = 4
+SECTION_LIST_UNBOUNDED = "engram does not bound this list yet"
+
+
+def section_lists(root: Path) -> tuple[str, str]:
+    """"""
+    from engram import opened as _opened, paths as _paths, router as _router, schema as _schema
+    budget = _router.ASK_TEXT_BUDGET_CHARS
+    limit = budget // SECTION_LIST_OVER
+    longest = sections = over = 0
+    for page in sorted((root / "pages").glob("*.md")):
+        try:
+            if page.stat().st_size <= budget:
+                continue                                  # within one answer: it opens whole, with no list
+            declared = re.search(r"^kind:\s*(\S+)", _paths.read_frontmatter(page), re.M)
+            kind = declared.group(1) if declared else ""
+            if not _schema.opens_by_name(kind):
+                continue                                  # never opened, so it has no page view
+            spans = _opened.spans(page, kind)
+        except OSError:                                   # silent-ok: a page removed while the store is scanned is not a page to measure
+            continue
+        if not any(s.raw for s in spans) and sum(s.chars for s in spans) <= budget:
+            continue                                      # over the budget in bytes only: it opens whole too
+        size = len(_opened.link_lines(page.stem, spans[1:], budget))
+        over += size > limit
+        if size > longest:
+            longest, sections = size, len(spans) - 1
+    if not longest:
+        return OK, "no page opens with a list of sections"
+    said = f"{longest:,} chars ({sections} sections)"
+    if over:
+        return UNKNOWN, (f"{over} page{'' if over == 1 else 's'} open{'s' if over == 1 else ''} with a list of sections over "
+                         f"{limit:,} chars (the longest: {longest:,} chars, {sections} sections) — {SECTION_LIST_UNBOUNDED}")
+    return OK, f"the longest list of sections a page opens with: {said} — an answer holds {budget:,}"
+
+
 def report(root: Path, *, recall_live: bool = False) -> int:
     """Print every component's real state. Exit non-zero if anything is broken."""
     store_ok, store_msg = (OK, f"{len(list((root / 'pages').glob('*.md')))} pages at {root}") \
         if (root / "pages").exists() else (BAD, f"no store at {root}")
     rows = [("engine", *engine()), ("release", *release_state()), ("store", store_ok, store_msg),
             ("format", *store_format(root)),             # what the engine may read, and the last migration
+            ("sections", *section_lists(root)),
             ("config", *config_projects(root)),         # what an older `config-set` damaged
             ("disk", *disk(root)),                       # above the daemon, see `disk`
             ("owner", *store_owner(root)),
@@ -696,7 +744,7 @@ def ledger_now(root: Path) -> tuple[str, str]:
         claims = _cli._active_claims(root)       # clause 8: claims under the session holding them now
         if not claims:
             return UNKNOWN, "no live work claims — nobody has claimed anything, including you"
-        conts = _work.contention(claims)
+        conts = _work.live_contention(root, claims)      # the shared-checkout rule AND the configured threshold
         if conts:
             where = ", ".join(f"`{sub}` (with {', '.join(sid[:8] for sid in sids)})"
                               for _project, sub, sids in conts[:3])
