@@ -172,6 +172,13 @@ engram config-reload             # make the running daemon apply it now, without
 
 `engram config` shows the default beside the current value, so you can always see what you've changed.
 
+One setting to know about: **advisor cards** — a page offered while you work, at a prompt or before a
+command, when the work matches one. They are off unless you turn them on:
+
+```bash
+engram config-set advisor_cards true
+```
+
 ---
 
 ## When something is wrong

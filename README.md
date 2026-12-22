@@ -48,9 +48,10 @@ Engram is built around both problems:
   a *decision* must say what would reverse it — so pages are findable later, not vague.
 - **Continuity is built in.** Each session ends with a short note on what it was about and what to do
   next; the next session in that project opens with it, plus anything still owed.
-- **The right page arrives at the right moment.** While you work, Engram offers a page when the question
-  you are on matches one. When a question misses and is answered another way, the question is recorded
-  against the page — so the next one in those words finds it.
+- **The right page arrives at the right moment.** With advisor cards on (`engram config-set advisor_cards true`;
+  they are off unless you turn them on), Engram offers a page while you work when the question you are on
+  matches one. When a question misses and is answered another way, the question is recorded against the
+  page — so the next one in those words finds it.
 - **Recall reads the index first.** `engram ask` opens only the pages that answer, and reads at least
   **half** the bytes `grep` would print for the same question (measured on a real store, no model).
 - **Trust is derived, never stored.** Each page's standing — *is it still true, how do we know, did it

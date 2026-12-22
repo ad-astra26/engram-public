@@ -158,7 +158,8 @@ A memory is only useful if it arrives when it matters. Engram has three moments:
   list of "maybe relevant" pages — at the start of a session, nobody knows yet what the work will be.
 - **While you work**, the advisor matches the question you are working on — and, before a command or an
   edit, what you are about to do — against what is already known, and offers a page only when it clears
-  a bar. Silence is the normal case.
+  a bar. Silence is the normal case. These offers are a setting, off unless you turn it on:
+  `engram config-set advisor_cards true`.
 - **When your agent asks** (`engram ask` / `engram_ask`), recall starts from an index and returns page
   names with one-line labels; the text of a page is a second, explicit step.
 

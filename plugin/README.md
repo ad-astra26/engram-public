@@ -1,12 +1,14 @@
 # Engram — Claude Code plugin
 
 Connects [Engram](https://github.com/ad-astra26/engram-public), a private, cross-project memory for AI coding agents,
-to Claude Code: every session is captured and continued, and the right page is offered while you work.
+to Claude Code: every session is captured and continued, and — with advisor cards turned on — the right page is
+offered while you work.
 
 ## What it adds
 
 - **Session hooks** — `SessionStart` (where the last session stopped, and what is owed), `UserPromptSubmit` and
-  tool hooks (pages offered at the moment they apply; the session recorded as it happens), `Stop`/`SessionEnd`
+  tool hooks (the session recorded as it happens; with `engram config-set advisor_cards true`, pages offered at the
+  moment they apply), `Stop`/`SessionEnd`
   (the session becomes a page), `PreCompact`. Every hook runs the `engram` command by name, so the engine must be on
   `PATH`; a hook that fails writes to `~/.engram/hooks.log` and never blocks the session.
 - **The `engram` skill** — when to recall, what to save, and how.

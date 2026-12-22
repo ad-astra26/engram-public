@@ -61,7 +61,10 @@ def main() -> int:
     until("the background worker completes a cycle (doctor: capture working)",
           lambda: (lambda o: ("capture working" in o, o))(run("doctor")[1]), 240)
 
-    # A hint, exactly as Claude Code asks for one.
+    # A hint, exactly as Claude Code asks for one. Cards are off unless the user turns them on, so this turns them on
+    # with the command the release notes give — the step then proves the setting and the hook together.
+    code, out = run("config-set", "advisor_cards", "true")
+    check("engram config-set advisor_cards true", code == 0, out)
     hook = json.dumps({"prompt": "how do I handle the ci verification trap", "session_id": "ci-verify-0001",
                        "hook_event_name": "UserPromptSubmit", "cwd": str(Path.cwd())})
     until("a page is offered while working (the UserPromptSubmit hook names it)",

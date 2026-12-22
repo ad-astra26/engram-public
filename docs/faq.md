@@ -79,8 +79,9 @@ a linked wiki once, so knowledge *compounds* instead of being rediscovered on ev
 
 ### Do I have to remember to use it?
 
-Mostly, no. Once it is wired into Claude Code, Engram opens each session with where you left off,
-offers a page when the work you are on matches one, and captures the session when it ends. Your agent
+Mostly, no. Once it is wired into Claude Code, Engram opens each session with where you left off and
+captures the session when it ends. With advisor cards turned on (`engram config-set advisor_cards true`)
+it also offers a page when the work you are on matches one. Your agent
 saves typed pages as it learns, guided by the `engram` skill. You can always reach for it directly with
 `engram ask` when you want to.
 
