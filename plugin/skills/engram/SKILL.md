@@ -23,8 +23,9 @@ background process.
 ## 1 · Which instrument, for which question
 
 **PREFER THE MCP TOOLS.** They are live in every project with no shell in the way, and each drives the
-same path as the command line: `engram_ask` · `engram_save` · `engram_note` · `engram_idea` ·
-`engram_arc_so_far` · `engram_work_claim` · `engram_work_done` · `engram_stats` · `engram_judge`.
+same path as the command line: `engram_ask` · `engram_save` · `engram_extend` · `engram_note` ·
+`engram_idea` · `engram_arc_so_far` · `engram_work_claim` · `engram_work_done` · `engram_stats` ·
+`engram_judge`.
 Everything else below is a command you run in a shell; it has no tool.
 
 | The question you are actually asking | The instrument |
@@ -32,7 +33,7 @@ Everything else below is a command you run in a shell; it has no tool.
 | *"has this been solved before?"* — before re-deriving, reading a big file, grepping wide | **`engram_ask`**, the task in your own words |
 | *"I want to read that page"* — any `[[name]]` you see | **`engram_ask`**, the name: it opens the page (section 2) |
 | *"I just learned something a later session would work out again"* | **`engram_save`** — section 3 picks the kind |
-| *"a page already says this, and needs adding to or correcting"* | `engram extend <page> --<slot> '<text>'` appends to that slot |
+| *"a page already says this, and needs adding to or correcting"* | **`engram_extend`**`(page="<name>", slots={"<slot>": "<text>"})` appends the text to that slot (in a shell: `engram extend <page> --<slot> '<text>'`) |
 | *"where were we, and what is owed?"* | the session card (section 4) |
 | *"engram is asking me for the arc"* | **`engram_arc_so_far`** (section 4) |
 | *"another session is live here and I am about to edit"* | **`engram_work_claim`** (section 4) |
@@ -85,8 +86,8 @@ How to phrase a question: `reference/mining.md`.
 
 Save when a later session would otherwise work it out again. Do not save what the repo already records,
 or what only matters to this conversation. Do not write a second page that restates one: `engram_save`
-refuses a near-duplicate, names the page and prints the `engram extend` command that adds to it. If the
-two really differ, `engram save <kind> … --force` in a shell writes it.
+refuses a near-duplicate and its refusal carries the exact `engram_extend` call that adds to the page it
+names. If the two really differ, call `engram_save` again with `force=true` (in a shell: `--force`).
 
 | You just… | Kind |
 |---|---|
@@ -129,8 +130,10 @@ and the path of the file that holds all of it: read the file when `next` or its 
 whole in the preview. Act on the card in this order:
 
 1. **A `🚨 ENGRAM FAULT` line** means a part of engram itself is not working. `engram doctor` shows each
-   fault's evidence. Tell the user what it says, and while the fault stands do not read engram's
-   silence as "nothing is known".
+   fault's evidence and, under it, what to do: a command to run, where the cause is read, or that nothing
+   needs running and when it clears. Where the repair is by hand, `engram doctor <fault-name>` writes the
+   steps. Tell the user what it says, and while the fault stands do not read engram's silence as
+   "nothing is known".
 2. **`next`** is the previous session's instruction to you, and your first task. The **do-NOT** lines
    under it are that session's `avoid`: dead ends it already paid for.
 3. **Every `[[name]]`** on the card — a decision, a deferral, the arc, the superarc — is an address. Open

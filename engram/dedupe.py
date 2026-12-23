@@ -135,7 +135,7 @@ def _faithful(root: Path, text: str) -> bool:
 
 def merge(root: Path, duplicate: str, survivor: str, *, apply: bool = False) -> dict:
     """merge `duplicate` INTO `survivor`, LOSSLESSLY, or refuse. `{verdict, missing, advice}`; `verdict` is
-    `mergedwould-merge` (dry run) · `lossy` (the duplicate holds a unit the survivor lacks: nothing
+    `merged` · `would-merge` (dry run) · `lossy` (the duplicate holds a unit the survivor lacks: nothing
     moves).
     """
     from engram import rename as _rename

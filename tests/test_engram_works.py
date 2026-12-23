@@ -64,12 +64,20 @@ def engram(tmp_path):
 
 def test_version_names_the_installed_release(engram, tmp_path):
     out = engram("--version").stdout.strip()
-    # Ask for the installed release from the same place the command runs, so both read one record.
-    installed = subprocess.run(
-        [sys.executable, "-c", "from importlib import metadata; print(metadata.version('engram-ai-memory'))"],
-        cwd=tmp_path, env=engram.env, capture_output=True, text=True, check=True).stdout.strip()
-    assert out == f"engram {installed}"
-    assert installed[0].isdigit()
+    assert out == f"engram {engram_pkg.__version__}", "`--version` does not report the version of the code it runs"
+    assert engram_pkg.__version__[0].isdigit()
+    # The installed package's own record is DERIVED from that line when the package is built, so a real install (one an
+    # installer wrote, not an editable one) agrees with it. A development checkout keeps the record of the day it was
+    # installed, or a build's leftover beside the source — nothing reads either.
+    probe = ("import json; from importlib import metadata\n"
+             "try:\n    d = metadata.distribution('engram-ai-memory')\n"
+             "except metadata.PackageNotFoundError:\n    print(json.dumps(None))\n"
+             "else:\n    print(json.dumps([d.version, bool(d.read_text('INSTALLER'))"
+             " and 'editable' not in (d.read_text('direct_url.json') or '')]))")
+    record = json.loads(subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=engram.env,
+                                       capture_output=True, text=True, check=True).stdout)
+    if record and record[1]:
+        assert record[0] == engram_pkg.__version__, "the installed package's version is not the code's"
 
 
 def test_init_sets_up_a_store_and_says_what_to_do_next(engram):

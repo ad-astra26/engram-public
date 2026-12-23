@@ -15,10 +15,16 @@ from pathlib import Path
 WIN = os.name == "nt"
 BIN = (Path(os.environ["LOCALAPPDATA"]) / "Programs" / "engram" / "bin" / "engram.exe") if WIN \
     else Path.home() / ".local" / "bin" / "engram"
+# The command every step runs. One place, so the same steps can be driven against an engine that is not installed —
+# the suite of the tree this script ships from runs them before a release, on a scratch store.
+ENGINE = [str(BIN)]
+WORKER_WAIT_S = 240      # how long the background worker may take to complete its first cycle
+OFFER_WAIT_S = 180       # how long the hook may take to offer the page
+POLL_S = 10              # the pause between two looks
 
 
 def run(*args, stdin: str | None = None, timeout: int = 300) -> tuple[int, str]:
-    p = subprocess.run([str(BIN), *args], input=stdin, capture_output=True, text=True, timeout=timeout,
+    p = subprocess.run([*ENGINE, *args], input=stdin, capture_output=True, text=True, timeout=timeout,
                        encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
@@ -36,7 +42,7 @@ def until(name: str, probe, seconds: int) -> str:
         if ok:
             check(name, True, last)
             return last
-        time.sleep(10)
+        time.sleep(POLL_S)
     check(name, False, last)
     return last
 
@@ -47,6 +53,22 @@ def main() -> int:
     check("the engine is installed where the installer puts it", BIN.exists(), str(BIN))
     code, out = run("--version")
     check("engram --version", code == 0, out)
+    verify_recall()
+
+    # The background worker, started the way this OS keeps it alive.
+    started = _start_worker()
+    check("the background worker was started by its supervisor", started[0], started[1])
+    until("the background worker completes a cycle (doctor: capture working)",
+          lambda: (lambda o: ("capture working" in o, o))(run("doctor")[1]), WORKER_WAIT_S)
+
+    verify_offer()
+
+    store = run("store-path")[1].strip()
+    return _uninstall(Path(store))
+
+
+def verify_recall() -> None:
+    """The engine saves a page, finds it by its question, and its chain verifies."""
     code, out = run("save", "gotcha", "--trap", "the ci verification trap", "--tell",
                     "a clean machine is checking engram", "--fix", "read the job log")
     check("engram save", code == 0, out)
@@ -55,23 +77,18 @@ def main() -> int:
     code, out = run("verify-chain")
     check("engram verify-chain", code == 0, out)
 
-    # The background worker, started the way this OS keeps it alive.
-    started = _start_worker()
-    check("the background worker was started by its supervisor", started[0], started[1])
-    until("the background worker completes a cycle (doctor: capture working)",
-          lambda: (lambda o: ("capture working" in o, o))(run("doctor")[1]), 240)
 
-    # A hint, exactly as Claude Code asks for one. Cards are off unless the user turns them on, so this turns them on
-    # with the command the release notes give — the step then proves the setting and the hook together.
+def verify_offer() -> None:
+    """A hint, exactly as Claude Code asks for one. Cards are off unless the user turns them on, so this
+    turns them on with the command the release notes give — the step then proves the setting and the
+    hook together.
+    """
     code, out = run("config-set", "advisor_cards", "true")
     check("engram config-set advisor_cards true", code == 0, out)
     hook = json.dumps({"prompt": "how do I handle the ci verification trap", "session_id": "ci-verify-0001",
                        "hook_event_name": "UserPromptSubmit", "cwd": str(Path.cwd())})
     until("a page is offered while working (the UserPromptSubmit hook names it)",
-          lambda: (lambda o: ("the-ci-verification-trap" in o, o))(run("advise", "--stdin", stdin=hook)[1]), 180)
-
-    store = run("store-path")[1].strip()
-    return _uninstall(Path(store))
+          lambda: (lambda o: ("the-ci-verification-trap" in o, o))(run("advise", "--stdin", stdin=hook)[1]), OFFER_WAIT_S)
 
 
 def _start_worker() -> tuple[bool, str]:

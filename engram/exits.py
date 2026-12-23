@@ -15,6 +15,8 @@ BAD_REQUEST = 2
 #: cannot reach its model must not narrate itself healthy.
 UNAVAILABLE = 3
 
+REFUSALS: frozenset[int] = frozenset({BAD_REQUEST, UNAVAILABLE})
+
 
 @dataclass(frozen=True)
 class Code:
@@ -51,7 +53,7 @@ def name_for(number: int) -> str:
 
 
 def describe(number: int) -> str:
-    """`"3 (UNAVAILABLE — a precondition is missing…)""9 (UNKNOWN — not an engram code)"`."""
+    """`"3 (UNAVAILABLE — a precondition is missing…)"` · `"9 (UNKNOWN — not an engram code)"`."""
     c = _BY_NUMBER.get(number)
     if c is None:
         return (f"{number} ({name_for(number)} — not an engram code; a child may exit with a signal "

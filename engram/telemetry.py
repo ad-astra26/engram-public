@@ -121,10 +121,13 @@ def read_history(store, *, having: tuple[str, ...] = (), since: datetime | None 
                 return True
             return stamp + timedelta(seconds=1) >= since
         sources = [p for p in sources if _may_hold(p)]
+    cutoff = since.isoformat() if since is not None else ""
     seen: set[str] = set()
     out: list[dict] = []
     for src in [*sources, cur]:
         for row in read_jsonl(src, having=having):
+            if cutoff and str(row.get("ts", "")) < cutoff:
+                continue                    # before the window — never returned, whichever file holds it
             key = json.dumps(row, sort_keys=True)
             if key in seen:
                 continue

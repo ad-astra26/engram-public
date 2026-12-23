@@ -98,6 +98,15 @@ class TerminalAdapter:
         return ((bool(self.MACHINE_TURN_PREFIXES) and s.startswith(self.MACHINE_TURN_PREFIXES))
                 or (self.MACHINE_TURN_WHOLE is not None and self.MACHINE_TURN_WHOLE.fullmatch(s) is not None))
 
+    #: the commands a person types that this terminal runs ITSELF, sending nothing to the model. Empty for
+    #: a terminal we cannot speak for: then no typed line is ever called local, and a session is never excused by one.
+    LOCAL_COMMANDS: frozenset = frozenset()
+
+    def runs_locally(self, typed: str) -> bool:
+        """Is this typed line a command the terminal runs itself — nothing was sent to the model by it?"""
+        words = (typed or "").split()
+        return bool(words) and words[0] in self.LOCAL_COMMANDS
+
     def parse(self, raw: str) -> AdviseRequest:
         raise NotImplementedError
 
@@ -142,6 +151,12 @@ class TerminalAdapter:
         file for it, or it is gone; a caller must then say it CANNOT check, never guess.
         """
         return None
+
+    def transcript_place(self) -> str:
+        """Where a reader puts a session's transcript BACK so `transcript_for` finds it, with `<terminal id>`
+        standing for the session's own id — or `""` when this terminal keeps no transcript file.
+        """
+        return ""
 
     def prompt_history(self):
         """every prompt this terminal logged, as `{session, project, at, text}`; nothing when it keeps no log."""
@@ -199,6 +214,8 @@ class ClaudeCodeAdapter(TerminalAdapter):
     #: wrapper the prefixes above were built from (3 of the 68 offered rows in `4def1a1f`'s labels opened on one).
     #: ONE token, the whole turn: `/srv/x/y.py is broken` or `/model opus` is a person and stays one.
     MACHINE_TURN_WHOLE = re.compile(r"/[A-Za-z][\w:-]*")
+
+    LOCAL_COMMANDS = frozenset({"/exit", "/quit", "/clear", "/resume", "/model"})
 
     #: Claude Code names an MCP tool `mcp__<server>__<tool>`.
     MARKER_TOOLS = {"mcp__engram__engram_work_done": "done", "mcp__engram__engram_save": "save"}
@@ -633,6 +650,10 @@ class ClaudeCodeAdapter(TerminalAdapter):
             return None
         hits = sorted(self.TRANSCRIPTS.glob(f"*/{alias}.jsonl"))
         return hits[0] if hits else None
+
+    def transcript_place(self) -> str:
+        """The same layout `transcript_for` reads, said for a reader: any one folder under `TRANSCRIPTS`."""
+        return str(self.TRANSCRIPTS / "<any project folder>" / "<terminal id>.jsonl")
 
     def complete_end(self, transcript, start: int = 0) -> int:
         """Just past the last newline at or after `start` — JSONL frames one record per line."""

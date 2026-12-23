@@ -6,7 +6,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from engram.quality import Fault, fault_from_doc
+from engram.quality import Fault, TODO_REPORT, fault_from_doc
 
 #: A published verdict older than this is not current — the daemon (or its fast lane) has stopped computing it.
 STALE_S = 300.0
@@ -21,7 +21,7 @@ NOT_WORKING = "🚨 engram — a subsystem is not working:"
 #: 1 — how a LATER session card names the faults this session was already told. One constant, so a proof that
 #: they are (or are not) named keys on the words the product really writes.
 STILL_STANDING = "still not working"
-DOCTOR_POINTER = "`engram doctor` shows each fault's evidence."
+DOCTOR_POINTER = "`engram doctor` shows each fault's evidence and what to do."
 CARD_NAMED_OWN_WORDS = 150
 WORKING_AGAIN = "✅ engram — working again"
 
@@ -125,6 +125,34 @@ def _load(path: Path) -> dict | None:
         return None                                     # silent-ok: absent IS the answer — the caller says so as a fault
 
 
+#: what to do when the verdict was never computed, or stopped being computed: the fast cycle publishes it.
+TODO_VERDICT = ("`engram lane-run fast` computes it now. It stays computed only while the background worker runs: the "
+                "`daemon` row above says whether its lanes are working, and `engram init` sets the worker to start again.")
+
+
+def _model_todo(root: Path) -> str:
+    """where a failing model's cause can be changed: every place the key is looked for, in the order
+    `llm.provider_status` looks, and the settings that name the models.
+    """
+    from engram import llm as _llm
+    places = ", then ".join(f"`{p}`" for p in _llm.provider_status(root)["looked_in"])
+    return (f"The row says what the provider answered. The key is read from {places}; the models are `light` and "
+            f"`heavy` under `[llm]` in that last file. The row clears on the first call that is answered.")
+
+
+def _lane_todo(lane: str, state: str, why: str) -> str:
+    """what to do about a lane that is not working, by what the lane itself reports (`lanes.derive_state`)."""
+    from engram import lanes as _lanes
+    if why == "ENOSPC":
+        return "The disk is full: free space first (the `disk` row says how much is left). The lane resumes by itself."
+    if why:
+        return "Nothing is broken in the lane: the row says what holds it."
+    if state == "late":
+        return "Nothing to run yet: one cycle is late, which a busy machine explains. If it does not recover, this row says so."
+    return (f"`engram {_lanes.by_hand(lane)}` runs one {lane} cycle here. If it completes, the lane works and the background "
+            f"worker is what stopped: `engram init` sets it to start again. If it fails, its error is the cause.")
+
+
 def verdict(root: Path) -> "list[Fault]":
     """Every subsystem's current fault — lanes, corpus, disk, model, MCP calls. ONE list: doctor reads it
     too.
@@ -137,22 +165,32 @@ def verdict(root: Path) -> "list[Fault]":
             if state not in _lanes.HEALTHY_STATES:
                 why = blk.get("fault") or ""
                 out.append(Fault(f"lane-{lane}", 1, f"the {lane} lane is {state}" + (f": {why}" if why else ""),
-                                 brief=f"the {lane} lane is {state}"))
+                                 brief=f"the {lane} lane is {state}",
+                                 todo=_lane_todo(lane, state, why)))
             elif blk.get("errors_24h"):
                 said = (f"{blk['errors_24h']} {lane} cycle(s) failed or were killed in 24 h — that work did "
-                        f"not happen")                     # one line already: the short line IS the detail
-                out.append(Fault(f"lane-{lane}-errors", int(blk["errors_24h"]), said, brief=said))
+                        f"not happen")
+                # the evidence is the last failure in the cycle's own words — the count alone sent
+                # a reader to the logs. The short line stays the count; nothing here can be run, so the row says so.
+                last, at = blk.get("last_error"), blk.get("last_error_at")
+                since = bool(at and blk.get("last_completed") and blk["last_completed"] > at)
+                todo = ("Nothing to run: " + ("the lane has completed since, and " if since else "")
+                        + "this row clears 24 h after the last failure.")
+                out.append(Fault(f"lane-{lane}-errors", int(blk["errors_24h"]),
+                                 said + (f" · the last, {at}: {last}" if last else ""), brief=said, todo=todo))
     except Exception as exc:                            # noqa: BLE001 — one source failing is itself a fault
         _logs.swallowed("health", "reading the lanes", exc, advisory=False)
         out.append(Fault("lanes-unreadable", 1, f"lane health could not be read ({type(exc).__name__})",
-                         brief="lane health could not be read"))
+                         brief="lane health could not be read",
+                         todo=TODO_REPORT))
     try:
         from engram import units as _units
         out.extend(_units.faults(root))                  # engram's own systemd units
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading engram's systemd units", exc, advisory=False)
         out.append(Fault("units-unreadable", 1, f"engram's systemd units could not be read ({type(exc).__name__})",
-                         brief="engram's systemd units could not be read"))
+                         brief="engram's systemd units could not be read",
+                         todo=TODO_REPORT))
     try:
         from engram import site_check as _site
         if (sf := _site.fault(root)) is not None:
@@ -167,7 +205,10 @@ def verdict(root: Path) -> "list[Fault]":
         if (w := _disk.warning(root)):
             h = _disk.headroom(root)
             out.append(Fault("disk", 1, w, brief=f"{_disk.human(h['free'])} free on {h['mount']} — below the "
-                                                 f"{_disk.human(h['floor'])} floor; writes are failing or about to"))
+                                                 f"{_disk.human(h['floor'])} floor; writes are failing or about to",
+                                           todo=f"Free space on the disk that holds the store (`{root}`) until more than "
+                                                f"{_disk.human(h['floor'])} is free: the row then clears by itself. "
+                                                f"`engram doctor disk` writes the steps by hand."))
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the disk", exc, advisory=False)
     try:
@@ -176,20 +217,23 @@ def verdict(root: Path) -> "list[Fault]":
             _when = str(llm.get("checked") or "")[11:16] or "?"          # the evidence's age, said out loud
             out.append(Fault("model", 1, f"the model is failing (last checked {_when}): "
                                          f"{llm.get('why') or 'see `engram doctor`'}",
-                             brief=f"the model is failing (last checked {_when})"))
+                             brief=f"the model is failing (last checked {_when})",
+                             todo=_model_todo(root)))
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the model's health", exc, advisory=False)
     try:
         from engram import doctor as _doctor
-        status, short, msg = _doctor.mcp_calls_said(root)
+        status, short, msg, todo = _doctor.mcp_calls_said(root)
         if status != _doctor.OK:
-            out.append(Fault("mcp-calls", 1, msg, brief=short))
+            out.append(Fault("mcp-calls", 1, msg, brief=short, todo=todo))
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the MCP calls", exc, advisory=False)
     try:
         from engram import endings as _endings                    # 6: a session-end request left waiting
         for msg in _endings.faults(root):
-            out.append(Fault("session-endings", 1, msg, brief=msg))     # one line already
+            out.append(Fault("session-endings", 1, msg, brief=msg,     # one line already
+                             todo="`engram lane-run fast` runs the cycle that closes them and prints how many it "
+                                  "closed and how many still wait. One whose session is still open is right to wait."))
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the session-end requests", exc, advisory=False)
     return out
@@ -246,13 +290,15 @@ def read(root: Path) -> "list[Fault]":
     if doc is None:
         return [Fault("health-not-computed", 1, "Engram's background worker has not checked its health yet — it does "
                                                  "within a minute of running; `engram doctor` shows whether it is",
-                      brief="engram's background worker has not checked its health yet")]
+                      brief="engram's background worker has not checked its health yet",
+                      todo=TODO_VERDICT)]
     faults = [fault_from_doc(f) for f in doc.get("faults") or []]
     age = time.time() - float(doc.get("at") or 0)
     if age > STALE_S:
         faults.insert(0, Fault("health-not-computed", 1, f"the health verdict is {age / 60:.0f} min old — the daemon "
                                                           f"has stopped computing it (`engram doctor`)",
-                                 brief=f"the health verdict is {age / 60:.0f} min old — the daemon has stopped computing it"))
+                                 brief=f"the health verdict is {age / 60:.0f} min old — the daemon has stopped computing it",
+                                 todo=TODO_VERDICT))
     return faults
 
 

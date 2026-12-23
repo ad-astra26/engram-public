@@ -217,7 +217,7 @@ def seal_changed(store: Store, chain: Chain) -> int:
 CATCHUP_PER_TICK = 10
 
 
-def tick(root: Path, attest_runner=None) -> dict:
+def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict:
     """One maintenance cycle. Returns the status it also writes to store/daemon_status.json."""
     _slow_started = time.perf_counter()                     # the SLOW lane's real duration
     store = Store(root)
@@ -394,7 +394,8 @@ def tick(root: Path, attest_runner=None) -> dict:
     _stages.enter("finish")
     store.root.mkdir(parents=True, exist_ok=True)
     from engram import lanes as _lanes
-    _lanes.record_completion(_lanes.SLOW, int((time.perf_counter() - _slow_started) * 1000))
+    _lanes.record_completion(_lanes.SLOW, int((time.perf_counter() - _slow_started) * 1000),
+                             still_running=daily_follows)       # a cycle lasts as long as its process
     try:
         status["reconciled"] = reconciled
         status["links_proposed"] = proposed

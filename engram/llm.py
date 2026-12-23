@@ -380,7 +380,7 @@ def max_output_tokens(op: str, store_root: Path | None = None) -> int:
 
 
 def _fetch_thinking(base_url: str, key: str, model: str, timeout: int = 15) -> list:
-    """The levels this model offers — Ollama's `/api/showthinking.values` (e.g. `[false, "low", "high",
+    """The levels this model offers — Ollama's `/api/show` `thinking.values` (e.g. `[false, "low", "high",
     "max"]`). The third network boundary of this module, beside `_post` and `_fetch_models`.
     """
     origin = re.sub(r"/v1/?$", "", base_url.rstrip("/"))
@@ -518,13 +518,12 @@ def _p90_output_chars(store_root: Path, *, days: float = OUTPUT_WINDOW_DAYS) -> 
     from engram import quality as _quality, telemetry as _telemetry
     from engram.store import Store
     since = datetime.now() - timedelta(days=days)
-    cutoff = since.isoformat()
     by_op: dict[str, list[float]] = {}
     # every file the window reaches. This read the CURRENT file alone, so the "14-day" p90 was a p90 over
     # whatever the last rotation left (~4 days live), and a rotation could drop an op below its sample.
     for r in _telemetry.read_history(Store(store_root), having=('"llm"',), since=since):
         out = r.get("tokens_out")
-        if r.get("event") == "llm" and r.get("op") and isinstance(out, (int, float)) and str(r.get("ts", "")) >= cutoff:
+        if r.get("event") == "llm" and r.get("op") and isinstance(out, (int, float)):     # the window is the reader's
             by_op.setdefault(str(r["op"]), []).append(float(out))
     result = {}
     for op, seen in by_op.items():

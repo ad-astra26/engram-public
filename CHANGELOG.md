@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.3.8 — a fault says what to do about it, and the tool door has every way out it names
+
+- **Every fault says what to do.** Under each fault `engram doctor` now shows one sentence of one honest kind: a
+  command that repairs it, where the cause can be read, or that nothing needs running and when the fault clears. A
+  sentence names no command the engine does not have, and every repair a sentence names is run once by a test. The
+  session card and the prompt notice stay short: they point to `engram doctor`.
+- **`engram doctor <fault-name>` writes the steps where the repair is yours to make.** Four faults have such a note:
+  `disk`, `unreadable-pages`, `sessions-without-page` and `hook-failures`. A note says what the fault means, what Engram
+  cannot do about it, the steps to take by hand, and how you know they worked. It is built when you ask, from the same
+  values the check holds, and every step it gives is taken once by a test. For any other fault the command prints
+  that fault's row and its sentence.
+- **A loss nothing can repair is a warning for 30 days.** A session nothing was kept of counts toward
+  `sessions-without-page` for 30 days from the day it was over. After that no session is told about it;
+  `engram doctor` still lists it, in a section of its own.
+- **Three false alarms are gone.** A session in which nothing was said to the model (only `/resume`, `/exit` and the
+  like) is no longer counted as lost. A session without frames is a fault only where framing is turned on
+  (`frames_enabled`). A session whose page was rebuilt from your own prompts by `engram backfill-prompts --apply` is
+  no longer counted as lost.
+- **MCP: a new tool, `engram_extend`, and two inputs the save tool now declares.** `engram_extend` adds text to the
+  slots of a page that already exists: it is what a refused near-duplicate sends you to. `engram_save` declares
+  `force` (save anyway, when it really is a different thing) and `context` (what was in flight when you learned it);
+  the server already accepted both and no caller was told. A duplicate refused through a tool now names these tool
+  forms, where it used to name shell commands to a caller that may have no shell.
+- **A refused duplicate says it once:** that nothing was saved, the one command that adds to the existing page (in
+  single quotes, so it can be pasted), and `--force` for a thing that really is different.
+- **A tool call is reported as what it was.** A failed `engram_ask`, and a call a running server hands to newer code,
+  now reach the model as errors; they used to read as answers. The doctor's count of tool calls covers seven days as
+  it says, and counts a refusal apart from a failure.
+- **The daemon's once-a-day run no longer gets a second cycle started beside it.** The slow cycle keeps its running
+  mark for as long as its process works; on our machine a second cycle beside the long run had the service killed
+  for memory. A cycle that fails is recorded by its own last words and where it failed.
+- **`engram --version` reports the version of the code it runs.**
+- The disk row names the filesystem the store is on.
+- No store migration in this release. After updating, reload the plugin (it is 0.1.35) and reconnect the MCP server
+  once, so open sessions get the new tool and the updated skill.
+
 ## 0.3.7 — a name opens the page, an answer says what it found, and hooks say less
 
 - **Security fix — a secret saved a moment ago could be found by `engram ask`.** In 0.3.6, from a save until the

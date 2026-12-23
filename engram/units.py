@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from engram.quality import Fault
+from engram.quality import Fault, TODO_REPORT
 
 #: The units watched: every loaded unit whose name matches. Engram's units are all `engram*` (`deploy/`, `persist`).
 PATTERN = "engram*"
@@ -92,7 +92,8 @@ def faults(root: Path) -> list[Fault]:
     except ManagerUnreadable as exc:
         found = getattr(exc, "partial", [])
         out.append(Fault("units-unreadable", 1, f"engram's systemd units could not be read ({exc})",
-                         brief="engram's systemd units could not be read"))
+                         brief="engram's systemd units could not be read",
+                         todo=TODO_REPORT))
     try:
         seen = json.loads(_seen_path(root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -113,9 +114,9 @@ def faults(root: Path) -> list[Fault]:
         elif s["file"] == "enabled" and s["active"] == "inactive":
             why = "enabled but NOT RUNNING"
         if why:
-            out.append(Fault(f"unit-{short}", max(1, grew), f"`{s['unit']}` ({s['manager']} unit) is {why} — "
-                             f"`systemctl{' --user' if s['manager'] == 'user' else ''} status {s['unit']}`",
-                             brief=f"`{s['unit']}` ({s['manager']} unit) is {why}"))
+            out.append(Fault(f"unit-{short}", max(1, grew), f"`{s['unit']}` ({s['manager']} unit) is {why}",
+                             brief=f"`{s['unit']}` ({s['manager']} unit) is {why}",
+                             todo=f"`systemctl{' --user' if s['manager'] == 'user' else ''} status {s['unit']}` shows why."))
     try:
         p = _seen_path(root)
         p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

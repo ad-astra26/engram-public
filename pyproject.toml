@@ -2,7 +2,9 @@
 # PyPI distribution name (`engram` is taken). The IMPORT name (`engram`) and the CLI command
 # (`engram`) are unchanged: `pipx install engram-ai-memory` gives you the `engram` command.
 name = "engram-ai-memory"
-version = "0.3.7"
+# The version is the CODE's: `engram/__init__.py` `__version__` is its one home and the package's is derived
+# from it below, at build. Never write a number here.
+dynamic = ["version"]
 description = "A private, cross-project knowledge base for AI coding agents: linked, provenance-sealed pages autosearched into every session. The engine is open; your store never leaves your box."
 readme = "README.md"
 requires-python = ">=3.11.4"  # the tarfile extraction filter (path-traversal guard) lands in 3.11.4
@@ -57,6 +59,9 @@ markers = [
     "live_llm: the ONE kind of test allowed to reach the paid model - a connection check. Every other test is refused at llm._post (tests/conftest.py)",
     "slow: the corpora regression gate (240 labelled queries through the real advisor) - run at MILESTONES with the other gates via -m slow, never in the work loop",
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "engram.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["engram*"]

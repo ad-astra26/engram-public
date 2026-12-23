@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from importlib import metadata
 from pathlib import Path
 from typing import IO
 
@@ -194,8 +193,8 @@ def _engram_save_tool() -> dict:
             "except the judgement slots is machine-filled (name, dates, project, provenance). "
             f"Slots per kind, each with what it is FOR — read it before filling it: {per_kind}. "
             f"Required: {required}. "
-            "Refuses a near-duplicate and names the page to REFINE instead — refine in place, never "
-            "accrete. Saved `provisional` until confirmed."
+            "Refuses a near-duplicate and names the page to add to with `engram_extend`; `force` saves it "
+            "anyway when it really is a different thing. Saved `provisional` until confirmed."
         ),
         "inputSchema": {
             "type": "object",
@@ -205,6 +204,11 @@ def _engram_save_tool() -> dict:
                           "description": "the type's judgement slots, e.g. "
                                          "{\"trap\": …, \"tell\": …, \"fix\": …}"},
                 "project": {"type": "string", "description": "defaults to the cwd's name"},
+                "force": {"type": "boolean",
+                          "description": "save although a page already covers it — only for a different thing"},
+                "context": {"type": "string",
+                            "description": "the prompt, error or command in flight when you learned this, in one "
+                                           "line: the words a later question will find the page by"},
             },
             "required": ["kind", "slots"],
         },
@@ -212,6 +216,23 @@ def _engram_save_tool() -> dict:
 
 
 ENGRAM_SAVE_TOOL = _engram_save_tool()
+
+#: the way out a refused duplicate names, on the door it was refused through. ONE sentence: every session
+#: reads every tool's description, whether or not it ever saves.
+ENGRAM_EXTEND_TOOL = {
+    "name": "engram_extend",
+    "description": "Add text to slots of a page that already exists, in place — what `engram_save` sends you to "
+                   "when it refuses a near-duplicate.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "page": {"type": "string", "description": "the page's name, or a fragment of it"},
+            "slots": {"type": "object",
+                      "description": "slot → the text to append, e.g. {\"fix\": …}; the page's kind decides its slots"},
+        },
+        "required": ["page", "slots"],
+    },
+}
 
 #: a human OR AN AGENT renders the verdict. Exposed over MCP so the agent that noticed a
 #: bad recall can judge it **in the same turn**, rather than telling the user to run a shell command.
@@ -292,17 +313,16 @@ ENGRAM_WORK_DONE_TOOL = {
 
 TOOLS = [ENGRAM_ASK_TOOL, ENGRAM_IDEA_TOOL, ENGRAM_NOTE_TOOL, ENGRAM_STATS_TOOL, ENGRAM_JUDGE_TOOL,
          ENGRAM_ARC_SO_FAR_TOOL,
-         ENGRAM_SAVE_TOOL,
+         ENGRAM_SAVE_TOOL, ENGRAM_EXTEND_TOOL,
          # 🔑 The work ledger reaches every terminal, not only ones with a shell:
          # `work-done` is the ONE moment the arc is asked for.
          ENGRAM_WORK_CLAIM_TOOL, ENGRAM_WORK_DONE_TOOL]
 
 
 def _server_version() -> str:
-    try:
-        return metadata.version("engram")
-    except metadata.PackageNotFoundError:
-        return "0"
+    """What `initialize` tells a client it is talking to: the code's own version."""
+    import engram
+    return engram.__version__
 
 
 def _result(mid: object, result: dict) -> dict:
@@ -349,11 +369,16 @@ def _record_call(root: Path, name: str, wall_s: float, is_error) -> None:
     """Record one failed, timed-out or slow tool call."""
     if not is_error and wall_s < _slow_s():
         return
+    import os
+    if os.environ.get(_DELEGATED_ENV):
+        return                              # a delegated child's call is recorded ONCE, by the server the caller asked
     try:
         from engram import telemetry as _telemetry
         from engram.store import Store as _Store
+        timed_out = wall_s >= _child_budget_s()
+        refused = not timed_out and (is_error is True or getattr(is_error, "refused", False))
         _telemetry.record(_Store(root), CALL_EVENT, {"tool": str(name), "wall_s": round(wall_s, 2), "error": bool(is_error),
-                                                     "timed_out": wall_s >= _child_budget_s()})
+                                                     "timed_out": timed_out, "refused": refused})
     except Exception as exc:                            # noqa: BLE001 — recording never breaks the call it measures
         from engram import logs as _logs
         _logs.swallowed("mcp", "recording a failed or slow tool call", exc)
@@ -470,11 +495,18 @@ def _staleness_note(root: Path) -> str:
 class _RanAndFailed:
     """Truthy marker: the tool RAN and FAILED — as opposed to *the request was invalid*."""
 
+    def __init__(self, refused: bool = False) -> None:
+        self.refused = refused
+
     def __bool__(self) -> bool:
         return True
 
 
 RAN_AND_FAILED = _RanAndFailed()
+#: The command ran and DECLINED — it exited with one of `exits.REFUSALS`. To the host it is the same as
+#: `RAN_AND_FAILED`: the model must read the refusal. It is a different marker only so the call is COUNTED as what it
+#: was — the engine answering "no" is not the engine failing.
+RAN_AND_REFUSED = _RanAndFailed(refused=True)
 
 
 def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
@@ -487,6 +519,8 @@ def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
     from engram import release as _release
     pkg_parent = _release.child_root()          # the CURRENT release, never the one this server started on
     env["PYTHONPATH"] = os.pathsep.join([pkg_parent, env["PYTHONPATH"]]) if env.get("PYTHONPATH") else pkg_parent
+    from engram import authoring as _authoring
+    env[_authoring.TOOL_DOOR_ENV] = "1"         # a refusal this command makes names what the TOOL door has
     cmd = [sys.executable, "-m", "engram.cli", "--store", str(root), *argv]
     try:
         proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -499,13 +533,18 @@ def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
     out = (proc.stdout or "").strip()
     if proc.returncode != 0:
         err = (proc.stderr or "").strip()
-        return f"FAILED (exit {proc.returncode}): {out or err or '<no output>'}", RAN_AND_FAILED
+        from engram import exits as _exits
+        marker = RAN_AND_REFUSED if proc.returncode in _exits.REFUSALS else RAN_AND_FAILED
+        return f"FAILED (exit {proc.returncode}): {out or err or '<no output>'}", marker
     return out, False
 
 
 def _ask_text(root: Path, query: str, k: int | None, from_advisor: bool = False,
-              text: bool = False, session: str = "") -> str:
-    """The CLI's own `ask` output, verbatim — citations and the summary line the CLI prints."""
+              text: bool = False, session: str = "") -> tuple[str, bool | _RanAndFailed]:
+    """The CLI's own `ask` output, verbatim — citations and the summary line the CLI prints — and whether
+    the command answered at all: this returned the text alone, so an ask whose command failed or timed
+    out reached the model as an answer and was counted nowhere.
+    """
     argv = ["ask", query] + (["-k", str(k)] if k is not None else [])
     if session:
         argv += ["--session", session]    # stage 2: the handle, through the SAME door as the CLI
@@ -513,26 +552,33 @@ def _ask_text(root: Path, query: str, k: int | None, from_advisor: bool = False,
         argv.append("--text")             # the pull, under the same explicit verb
     if from_advisor:
         argv.append("--from-advisor")     # `pulled` — the CLI seals it; this path only says so
-    out, _failed = _run_installed(root, *argv)
+    out, failed = _run_installed(root, *argv)
+    if failed:
+        return out, failed
     from engram import opened as _opened
     if out.startswith((_opened.OPENED_LEAD, _opened.NOT_OPENED_LEAD)):
-        return out                        # an ADDRESS — the page is the answer, whole; nothing was searched
+        return out, False                 # an ADDRESS — the page is the answer, whole; nothing was searched
     invite = f'  ↳ nothing here answered it?  engram missed "{query}"'
     if not out:
-        return f"No Engram pages matched {query!r}.\n{invite}"
+        return f"No Engram pages matched {query!r}.\n{invite}", False
     if text:
-        return out if out.rstrip().endswith(invite.strip()) else f"{out}\n{invite}"
+        return (out if out.rstrip().endswith(invite.strip()) else f"{out}\n{invite}"), False
     lines = [l for l in out.splitlines() if l.startswith("[[") or l.startswith("(")]
-    return ("\n".join(lines) + f"\n{invite}") if lines else out
+    return (("\n".join(lines) + f"\n{invite}") if lines else out), False
 
 
 _DISPATCHABLE = frozenset({"engram_ask", "engram_idea", "engram_note", "engram_judge",
                            "engram_arc_so_far", "engram_work_claim", "engram_work_done",
-                           "engram_stats", "engram_save"})
+                           "engram_stats", "engram_save", "engram_extend"})
 
 #: Set in the child so delegation cannot recurse. Without it, a name neither parent nor child knows
 #: would fork forever — the child would delegate to a grandchild, and so on.
 _DELEGATED_ENV = "ENGRAM_MCP_DELEGATED"
+
+#: How a delegated child tells its parent that the tool it ran REFUSED. The parent is the one that counts the
+#: call, and a refusal is counted apart from a failure. Written only by a delegated child, under MCP's own
+#: `_meta` member, so no host is ever sent it.
+_REFUSED_META = "engram/refused"
 
 
 def _delegate_call(root: Path, name: str, args: dict) -> tuple[str, bool]:
@@ -567,7 +613,13 @@ def _delegate_call(root: Path, name: str, args: dict) -> tuple[str, bool]:
             continue
         if "error" in resp:
             return resp["error"].get("message", f"unknown tool {name!r}"), True
-        content = resp.get("result", {}).get("content") or [{}]
+        result = resp.get("result", {})
+        content = result.get("content") or [{}]
+        if result.get("isError"):
+            # the child's verdict travels. This read the text and dropped `isError`, so the same refused
+            # save was an error when sent directly and a SUCCESS when delegated (on the one path it missed).
+            refused = (result.get("_meta") or {}).get(_REFUSED_META) is True
+            return content[0].get("text", ""), (RAN_AND_REFUSED if refused else RAN_AND_FAILED)
         return content[0].get("text", ""), False
     return f"unknown tool {name!r}", True
 
@@ -589,7 +641,7 @@ def _call_tool(root: Path, name: str, args: dict) -> tuple[str, bool]:
         # accept a loose truthiness.
         return _ask_text(root, query, k, args.get("from_advisor") is True,
                          args.get("text") is True,
-                         session=str(args.get("session") or "")), False
+                         session=str(args.get("session") or ""))
 
     if name in ("engram_work_claim", "engram_work_done"):
         # 🔑 The work ledger reaches every terminal now, not only ones with a shell. `work-done` is
@@ -646,6 +698,25 @@ def _call_tool(root: Path, name: str, args: dict) -> tuple[str, bool]:
         if args.get("force"):
             argv.append("--force")
         return _run_installed(root, *argv)
+
+    if name == "engram_extend":
+        from engram import schema
+        page, slots = str(args.get("page") or "").strip(), args.get("slots")
+        if not page:
+            return "engram_extend requires 'page': the name of the page to add to, or a fragment of it", True
+        if not isinstance(slots, dict) or not any(str(v).strip() for v in slots.values()):
+            return "engram_extend requires 'slots': an object of slot → the text to append, at least one not empty", True
+        # A name no kind has is refused HERE, by name: the command would answer it with its whole usage text. A slot
+        # of another kind goes through — the command knows the page's kind and lists the slots that page has.
+        known = {s for k in schema.authorable() for s in schema.get(k).slot_names}
+        unknown = sorted(set(slots) - known)
+        if unknown:
+            return f"engram_extend: no kind of page has slot(s) {unknown} — the slots are {sorted(known)}", True
+        argv = ["extend", page]
+        for _slot, _value in slots.items():
+            if str(_value).strip():
+                argv += [f"--{_slot.replace('_', '-')}", str(_value)]
+        return _run_installed(root, *argv)             # the write is the command's, in a fresh process
 
     if name == "engram_stats":
         # Read-only, so there is nothing to validate and nothing to refuse. It answers from the ONE
@@ -788,10 +859,14 @@ def handle(root: Path, msg: dict) -> dict | None:
         _t0 = _time.monotonic()
         text, is_error = _bounded_call(root, name, params.get("arguments") or {})
         _record_call(root, name, _time.monotonic() - _t0, is_error)       # what the caller met is counted
-        if is_error is RAN_AND_FAILED:
+        if isinstance(is_error, _RanAndFailed):
             # the tool RAN and the work failed — the model must READ this, so it rides a
             # result with `isError`, not a protocol error about a request that was in fact valid.
-            return _result(mid, {"content": [{"type": "text", "text": text}], "isError": True})
+            payload: dict = {"content": [{"type": "text", "text": text}], "isError": True}
+            import os
+            if is_error.refused and os.environ.get(_DELEGATED_ENV):
+                payload["_meta"] = {_REFUSED_META: True}        # only to the parent that will count this call
+            return _result(mid, payload)
         if is_error:
             return _error(mid, -32602, text)
         note = _staleness_note(root)

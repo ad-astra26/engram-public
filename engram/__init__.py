@@ -1,6 +1,11 @@
 """engram — the product package. Faculties live here; the wiring gate enumerates them."""
 import os as _os
 
+#: THE version, and its one home. `pyproject.toml` derives the package's from this line, and
+#: `engram --version`, the tool server and `doctor` read it — so an engine reports the version of the code it RUNS,
+#: however that code reached the box. A release bumps this line and nothing else.
+__version__ = "0.3.8"
+
 __path__[:] = [_os.path.realpath(_p) for _p in __path__]
 _release = _os.path.dirname(__path__[0])
 if _os.path.basename(_os.path.dirname(_release)) == "releases":

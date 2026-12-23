@@ -12,7 +12,7 @@ register it. Whatever the tool, make sure you have installed the `engram` engine
 
 ## What the MCP server exposes
 
-**Eight tools.** Each drives the same code path as its `engram` command, so a call behaves
+Each tool drives the same code path as its `engram` command, so a call behaves
 identically whether it arrives from your editor or your terminal — there is one implementation, never
 a second one for MCP.
 
@@ -20,6 +20,7 @@ a second one for MCP.
 |---|---|
 | **`engram_ask`** | Index-first recall over your store. The one it reaches for most: pull the relevant pages mid-conversation instead of re-deriving them. Each page surfaced is sealed with a record that it was used. |
 | **`engram_save`** | Capture a typed engram — the fast path. Everything except the judgement itself is machine-filled: name, dates, project, provenance. |
+| **`engram_extend`** | Add to a page that already exists, in place. It is what `engram_save` sends your assistant to when it refuses a near-duplicate, so one page grows instead of two splitting what a search finds. |
 | **`engram_idea`** | Record a genuine idea or optimization, with honest attribution — yours, your assistant's, or joint. |
 | **`engram_note`** | Append a sealed note to a chain: procedural, episodic, idea, or milestone. |
 | **`engram_stats`** | Health and what Engram has saved you — pages held, reading avoided net of its own cost, chain and anchor integrity. Read-only. |

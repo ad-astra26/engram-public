@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 
 OK, BAD, UNKNOWN = "✅", "❌", "⚠️"
+#: the mark of a loss nothing repaired within `quality.LOSS_WARNED_DAYS`: shown by the doctor, told to no session.
+PAST = "🕰️"
 #: Information, never a pass and never a warning: what a NEW store cannot have yet ( still holds —
 #: an empty measurement is said, and on an established store it warns).
 INFO = "ℹ️"
@@ -471,14 +473,14 @@ MCP_CALLS_DAYS = 7
 
 def mcp_calls(root: Path) -> tuple[str, str]:
     """`(status, message)` — the row `engram doctor` prints. The counting is `mcp_calls_said`."""
-    status, _short, message = mcp_calls_said(root)
+    status, _short, message, _todo = mcp_calls_said(root)
     return status, message
 
 
-def mcp_calls_said(root: Path) -> tuple[str, str, str]:
-    """`(status, short, message)` for the tool calls sessions MET as failures: timed out, failed, or slow,
-    over the last `MCP_CALLS_DAYS`. ⚠️ when any timed out or failed — the one place a timeout another
-    session saw becomes visible here; ✅ when none did (slow ones are counted, not alarmed on).
+def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
+    """`(status, short, message, todo)` for the tool calls sessions MET as failures: timed out, failed, or
+    slow, over the last `MCP_CALLS_DAYS`. ⚠️ when any timed out or failed — the one place a timeout
+    another session saw becomes visible here; ✅ when none did (slow ones are counted, not alarmed on).
     """
     from datetime import datetime, timedelta
     from collections import Counter
@@ -491,20 +493,34 @@ def mcp_calls_said(root: Path) -> tuple[str, str, str]:
     except Exception as exc:                            # noqa: BLE001 — a check that cannot read says so, never ✅
         from engram import logs as _logs
         _logs.swallowed("doctor", "reading the MCP tool-call record", exc)
-        return UNKNOWN, "the tool-call record cannot be read", f"cannot read the tool-call record: {type(exc).__name__}: {exc}"
-    if not rows:
-        return OK, "", f"no failed or slow tool call in {MCP_CALLS_DAYS} days"
+        return (UNKNOWN, "the tool-call record cannot be read", f"cannot read the tool-call record: {type(exc).__name__}: {exc}",
+                "The row says why the record cannot be read.")
     timed = [r for r in rows if r.get("timed_out")]
-    failed = [r for r in rows if r.get("error") and not r.get("timed_out")]
+    refused = [r for r in rows if r.get("refused") and not r.get("timed_out")]
+    failed = [r for r in rows if r.get("error") and not r.get("timed_out") and not r.get("refused")]
     slow = [r for r in rows if not r.get("error") and not r.get("timed_out")]
-    top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in timed + failed + slow).most_common(3))
-    worst = max(float(r.get("wall_s") or 0) for r in rows)
+    counted = timed + failed + slow
+    answered = f" · {len(refused)} refused (a duplicate or an invalid request, not a fault)" if refused else ""
+    if not counted:
+        return OK, "", f"no failed or slow tool call in {MCP_CALLS_DAYS} days{answered}", ""
+    top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in counted).most_common(3))
+    worst = max(float(r.get("wall_s") or 0) for r in counted)
     # 2: the count is the fault's SHORT line; the three tools it happened to most are its detail.
     short = (f"{len(timed)} engram tool call(s) timed out, {len(failed)} failed, {len(slow)} were slow in "
              f"{MCP_CALLS_DAYS} days (worst {worst:.0f} s)")
     msg = (f"{len(timed)} timed out, {len(failed)} failed, {len(slow)} slow in {MCP_CALLS_DAYS} days "
-           f"(worst {worst:.0f} s) — {top}")
-    return (UNKNOWN if timed or failed else OK), short, msg
+           f"(worst {worst:.0f} s) — {top}{answered}")
+    todo = ""
+    if timed or failed:
+        newest = max(str(r.get("ts") or "") for r in timed + failed)
+        try:
+            clears = (datetime.fromisoformat(newest) + timedelta(days=MCP_CALLS_DAYS)).strftime("%Y-%m-%d")
+            todo = (f"Nothing to run: these calls are past. The row clears on {clears}, {MCP_CALLS_DAYS} days after the "
+                    f"last one that timed out or failed, if none does again.")
+        except ValueError:                              # silent-ok: a row with no readable time still gets a true sentence
+            todo = (f"Nothing to run: these calls are past. The row clears {MCP_CALLS_DAYS} days after the last one that "
+                    f"timed out or failed, if none does again.")
+    return (UNKNOWN if timed or failed else OK), short, msg, todo
 
 
 def identity(root: Path) -> tuple[str, str]:
@@ -642,6 +658,41 @@ def section_lists(root: Path) -> tuple[str, str]:
     return OK, f"the longest list of sections a page opens with: {said} — an answer holds {budget:,}"
 
 
+def _fault_row(mark: str, f) -> None:
+    """One fault as the doctor says it: its whole evidence, and under it what to do — when it has a
+    sentence.
+    """
+    print(f"  {mark} {f.name:24} {f.detail}")
+    if f.todo:
+        print(f"       → {f.todo}")
+
+
+def fault_report(root: Path, name: str) -> int:
+    """`engram doctor <fault-name>` — ONE fault: its by-hand note where it has one (`byhand.NOTES`), else
+    its row and its sentence. A fault that does not stand says so. Always 0: it is a reading, and the
+    full report holds the verdict.
+    """
+    from engram import byhand as _byhand
+    note = _byhand.NOTES.get(name)
+    if note is not None:
+        lines = note(root)
+        if lines is None:
+            print(f"`{name}` does not stand now: there is nothing to do by hand.")
+        else:
+            print("\n".join(lines))
+        return 0
+    from engram import health as _health, quality as _quality
+    standing = _quality.faults(root)
+    standing += [f for f in _health.verdict(root) if f.name not in {q.name for q in standing}]
+    found = [f for f in standing if f.name == name]
+    if not found:
+        print(f"`{name}` does not stand now. `engram doctor` lists every fault that does.")
+        return 0
+    for f in found:
+        _fault_row(UNKNOWN, f)
+    return 0
+
+
 def report(root: Path, *, recall_live: bool = False) -> int:
     """Print every component's real state. Exit non-zero if anything is broken."""
     store_ok, store_msg = (OK, f"{len(list((root / 'pages').glob('*.md')))} pages at {root}") \
@@ -667,11 +718,16 @@ def report(root: Path, *, recall_live: bool = False) -> int:
         print(f"\n  {BAD} broken: {', '.join(broken)}  →  re-run the installer: {INSTALL_COMMAND}")
 
     from engram import exits as _exits, quality as _quality
-    faults = _quality.faults(root)
+    past: list = []
+    faults = _quality.faults(root, past=past)
     if faults:
         print("\n  📉 corpus quality")
         for f in faults:
-            print(f"  {BAD} {f.name:24} {f.detail}")
+            _fault_row(BAD, f)
+    if past:                                             # said here and nowhere else, and never a failure
+        print(f"\n  {PAST} lost more than {_quality.LOSS_WARNED_DAYS} days ago — no longer a warning to any session, kept here")
+        for f in past:
+            _fault_row(PAST, f)
     # The `verdict` row says how many warnings every session opens with; each is SAID here, so a reader never meets a
     # bare name. Those the corpus block above already printed are not repeated.
     from engram import health as _health
@@ -679,7 +735,9 @@ def report(root: Path, *, recall_live: bool = False) -> int:
     if len(told_faults) > 1:
         print("\n  ⚠️  what every session is warned about")
         for f in told_faults:
-            print(f"  {UNKNOWN} {f.name:24} {f.detail}")
+            _fault_row(UNKNOWN, f)
+    elif told_faults and told_faults[0].todo:            # ONE warning is said inside the `verdict` row; its sentence here
+        print(f"\n  {UNKNOWN} {told_faults[0].name:24} → {told_faults[0].todo}")
     # ⚠️ Said whether or not anything is wrong: a clean report that quietly
     # omits what it never looked at is the false green this codebase keeps finding.
     print(f"\n  ℹ️  {_quality.NOT_CHECKED_HERE}")

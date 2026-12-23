@@ -147,4 +147,8 @@ def fault(root: Path):
     except (OSError, ValueError):
         return None                                      # silent-ok: no declared site, or never checked yet
     return None if doc.get("ok") else Fault("site-deployed", 1, str(doc.get("summary") or "the public site differs"),
-                                            brief="the public site does not serve the repository's commit")
+                                            brief="the public site does not serve the repository's commit",
+                                            todo="Files that differ or are missing: deploy the site again with "
+                                                 "`deploy/deploy_site.sh` from the repository, which ends with this same "
+                                                 "check. An address that differs is a DNS record, not a deploy. The upkeep "
+                                                 "cycle checks again each hour.")

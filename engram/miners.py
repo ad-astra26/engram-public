@@ -1,4 +1,4 @@
-"""THE THREE LOOPS — what the daemon does with the queue. `Q3 – `."""
+"""THE THREE LOOPS — what the daemon does with the queue. `Q3 –` ·."""
 from __future__ import annotations
 
 import re

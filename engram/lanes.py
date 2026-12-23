@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from engram import portable as _portable
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -244,7 +245,9 @@ def _stage_note(lane: str, entry: dict) -> str:
 
 
 def record_start(lane: str, pid: int | None = None) -> None:
-    """Stamp that a cycle of `lane` STARTED —. `record_completion` clears it, a kill included."""
+    """Stamp that a cycle of `lane` STARTED —. `record_completion` clears it, a kill included — or
+    `record_process_end`, when the cycle's process has more of the cycle's work to do after its stamp.
+    """
     try:
         entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
         entry["running_since"] = time.time()
@@ -260,14 +263,15 @@ def record_start(lane: str, pid: int | None = None) -> None:
 
 
 def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int | None = None,
-                      backlog_ids: "list[str] | None" = None, skipped: str = "") -> None:
+                      backlog_ids: "list[str] | None" = None, skipped: str = "", still_running: bool = False) -> None:
     """Stamp that `lane` FINISHED a cycle. The stamp is the evidence `state` is derived from."""
     entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
     now = time.time()
-    entry.pop("running_since", None)                   # the cycle in flight is over, however it ended
-    entry.pop("running_pid", None)
+    if error or not still_running:
+        entry.pop("running_since", None)               # the cycle in flight is over, however it ended
+        entry.pop("running_pid", None)
+        entry.pop("running_started", None)
     entry.pop("running_record", None)
-    entry.pop("running_started", None)
     entry.pop("running_awake_s", None)
     entry.pop("running_checked_at", None)
     if backlog is not None:
@@ -280,7 +284,7 @@ def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int
         errs = [t for t in entry.get("errors", []) if now - t < 86400]
         errs.append(now)
         entry["errors"] = errs
-        entry["last_error"] = error[:200]
+        entry["last_error"] = error[:LAST_ERROR_MAX]
         # (a2): WHEN it failed, so `derive_state` can ask whether the lane is failing
         # NOW rather than whether it ever failed. Without this the alarm is immortal — one
         # ENOSPC would report a full disk forever, which is 's defect in another hat.
@@ -300,6 +304,26 @@ def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int
         # a disk/permission fault from a health alarm about something else entirely.
         from engram import logs as _logs
         _logs.swallowed("lanes", f"recording {lane} completion", exc, advisory=False)
+
+
+def record_process_end(lane: str, pid: int | None = None) -> None:
+    """The process that ran this lane's cycle has finished ALL of the cycle —. Ends the running mark that
+    `record_completion(still_running=True)` left standing, and stamps nothing else: the completion is
+    already on record.
+    """
+    import os
+    try:
+        entry = _read_lane(lane)
+        if entry.get("running_pid") != int(os.getpid() if pid is None else pid):
+            return
+        for key in ("running_since", "running_pid", "running_started", "running_record"):
+            entry.pop(key, None)
+        _write_lane(lane, entry)
+    except Exception as exc:
+        # ERROR, never advisory: a mark left behind is closed by `reap_overdue` as a cycle that *"ended without
+        # recording its completion"* — true of the mark, and this line is what says why.
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"ending the running mark of a {lane} cycle", exc, advisory=False)
 
 
 def _read_lane(lane: str) -> dict:
@@ -370,7 +394,10 @@ def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
             "running_s": running_s,
             "backlog_unmoved_s": (None if not entry.get("backlog_since")
                                   else round(now - float(entry["backlog_since"]), 1)),
-            "errors_24h": len([t for t in entry.get("errors", []) if now - t < 86400])}
+            "errors_24h": len([t for t in entry.get("errors", []) if now - t < 86400]),
+            # what the last failure SAID and when, for the row that counts them (`health.verdict`).
+            "last_error": entry.get("last_error") or None,
+            "last_error_at": (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(_err_at))) if _err_at else None)}
 
 
 def per_cycle_budget(cfg) -> int:
@@ -679,6 +706,15 @@ def _prioritised(root: Path, records: list[dict]) -> list[dict]:
 _CYCLE_VERB = {FAST: ("lane-run", FAST), WORK: ("lane-run", WORK), SLOW: ("tick", "--daily")}
 
 
+def by_hand(lane: str) -> str:
+    """What a person types after `engram` to run ONE cycle of this lane here: the lane's own verb, WITHOUT
+    the once-a-day boundary — a slow lane that stopped a day ago would otherwise start a pass of hours
+    in their terminal. Derived from `_CYCLE_VERB`, so a lane that changes its verb changes what its
+    fault tells a reader to run.
+    """
+    return " ".join(word for word in _CYCLE_VERB[lane] if not word.startswith("--"))
+
+
 def cycle_argv(lane: str, root) -> list[str]:
     """The exact command a fresh cycle runs. Split out so a test can assert the SHAPE without spawning."""
     import sys as _sys
@@ -750,16 +786,56 @@ def run_cycle_fresh(lane: str, root, stop=None) -> dict:
     err = _read_err(err_path)
     _forward_child_warnings(lane, err)                 # after EVERY cycle, not only a failed one
     if p.returncode != 0:
-        tail = (err or b"").decode(errors="replace").strip().splitlines()[-3:]
+        said, where = what_failed(err)
         from engram import exits as _exits
+        # 🔑 THE CYCLE'S OWN WORDS FIRST, the code's dictionary entry last. The entry for exit 1, 2 or 3 is
+        # 201–203 characters and the lane record kept 200, so the record held none of what the cycle said.
+        exited = f"exited {_exits.describe(p.returncode)}"
         return {"pid": p.pid, "rc": p.returncode,
-                "error": f"{lane} cycle exited {_exits.describe(p.returncode)}"
-                         f"{': ' + ' / '.join(tail)[:300] if tail else ''}"}
+                "error": (f"{lane} cycle failed: {said}{' — at ' + where if where else ''} · {exited}" if said
+                          else f"{lane} cycle {exited}")}
     return {"pid": p.pid, "rc": 0, "error": ""}
 
 
 #: How often a lane thread looks up from its running child — to notice a re-exec (`stop`) or a hang.
 _CHILD_POLL_S = 5.0
+
+
+#: how much of a failed cycle the lane record keeps, and how many of the engine's own stack lines.
+LAST_ERROR_MAX = 600
+WHERE_FRAMES = 3
+_TRACEBACK = "Traceback (most recent call last)"
+_TB_FRAME = re.compile(r'^\s*File "(?P<file>[^"]+)", line (?P<line>\d+), in (?P<fn>.+)$')
+
+
+def _engine_file(path: str) -> str:
+    """`advise/adapters.py` for a file INSIDE the engine's package, `""` for any other (the stdlib, a
+    library, a script). Judged by the path the traceback printed, never by where THIS process loaded the
+    engine from: a cycle runs the installed release, and the daemon that reads its output may be older
+    code at another path.
+    """
+    parts = re.split(r"[\\/]", path)
+    at = max((i for i, part in enumerate(parts[:-1]) if part == "engram"), default=None)
+    if at is None or not all(part.isidentifier() for part in parts[at + 1:-1]):
+        return ""                              # `.venv`, `python3.12`, `site-packages`: not a package of ours
+    return "/".join(parts[at + 1:])
+
+
+def what_failed(err: "bytes | str") -> "tuple[str, str]":
+    """`(said, where)` — what a failed cycle said, and the engine's own lines it died in, innermost first."""
+    text = err.decode(errors="replace") if isinstance(err, (bytes, bytearray)) else (err or "")
+    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+    if not lines:
+        return "", ""
+    start = max((i for i, ln in enumerate(lines) if ln.startswith(_TRACEBACK)), default=None)
+    if start is None:
+        return " / ".join(ln.strip() for ln in lines[-3:])[:300], ""
+    frames = []
+    for ln in lines[start + 1:]:
+        m = _TB_FRAME.match(ln)
+        if m and (inside := _engine_file(m["file"])):
+            frames.append(f"{inside}:{m['line']} in {m['fn']}")
+    return lines[-1].strip()[:300], " ← ".join(reversed(frames[-WHERE_FRAMES:]))
 
 
 def _read_err(path) -> bytes:

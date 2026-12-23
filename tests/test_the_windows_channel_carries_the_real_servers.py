@@ -27,13 +27,15 @@ def test_the_daemon_control_api_answers(root):
     server = control.listen(root)
     assert server is not None, f"the control API could not listen: {control.unavailable_reason(root)}"
     import threading
-    threading.Thread(target=control.serve_forever, args=(server, root, lambda op: None), daemon=True).start()
+    serving = threading.Thread(target=control.serve_forever, args=(server, root, lambda op: None), daemon=True)
+    serving.start()
     try:
         reply = control.call(root, "ops", timeout=5)
         assert reply and reply.get("ok") is not False and "ops" in str(reply), reply
         assert control.is_listening(root, timeout=2)
     finally:
         server.close()
+        serving.join(10)            # the claim that this ENDS it has its own proof, where the thread is in accept
 
 
 def test_the_real_advisor_process_answers(root):

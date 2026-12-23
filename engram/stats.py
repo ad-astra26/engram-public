@@ -240,11 +240,10 @@ def _spend_by_op(root: Path) -> str:
     from engram import telemetry as _tel
     from engram.store import Store
     midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    day = midnight.isoformat()
     tok: Counter = Counter()
     try:
         for r in _tel.read_history(Store(root), having=('"llm"',), since=midnight):
-            if r.get("event") == "llm" and str(r.get("ts", "")) >= day:
+            if r.get("event") == "llm":                               # the window is the reader's
                 tok[r.get("op") or "?"] += int(r.get("tokens") or 0)
     except Exception:      # silent-ok: attribution is a nicety; the spend total above is not
         return ""

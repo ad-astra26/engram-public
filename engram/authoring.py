@@ -24,16 +24,32 @@ SHORT_DUPLICATE_FLOOR = 0.40
 _SLUG_WORDS = 8
 
 
+TOOL_DOOR_ENV = "ENGRAM_TOOL_DOOR"
+
+
 class DuplicatePage(Exception):
     """Raised instead of writing a near-duplicate. Carries the page that already covers it."""
+
+    def said(self, *, tool_door: bool = False) -> str:
+        """The whole refusal for the door it is made through — a refusal names only what that door has. Through
+        a shell it is the exception's own message; through the tool door the same three lines name the
+        extend TOOL and the save tool's `force`, because that caller may have no shell to run a command in.
+        """
+        if not tool_door:
+            return str(self)
+        return (f"nothing was saved — [[{self.existing}]] already covers this (similarity {self.score:.2f}). Add to "
+                f"that page instead; a second page splits what a later search finds:\n"
+                f"    engram_extend(page=\"{self.existing}\", slots={{\"<slot>\": \"<what you were about to add>\"}})\n"
+                f"  A slot that page lacks is refused with the list of those it has. A different thing after all? "
+                f"Call engram_save again with force=true.")
 
     def __init__(self, existing: str, score: float):
         self.existing, self.score = existing, score
         super().__init__(
-            f"a page already covers this: [[{existing}]] (similarity {score:.2f}). Extend it rather "
-            f"than adding a second one — duplicating a page is worse than not writing one:\n"
-            f"    engram extend {existing} --<slot> \"<what you were about to add>\"\n"
-            f"  (`engram extend {existing} --help` lists that page's slots.)")
+            f"nothing was saved — [[{existing}]] already covers this (similarity {score:.2f}). Add to that page "
+            f"instead; a second page splits what a later search finds:\n"
+            f"    engram extend {existing} --<slot> '<what you were about to add>'\n"
+            f"  `engram extend {existing} --help` lists its slots. A different thing after all? Save again with --force.")
 
 
 class PageNotFound(Exception):
@@ -46,7 +62,7 @@ def extend_page(root: Path, page: str, additions: dict[str, str]) -> Path:
     hits = sorted(store.pages_dir.glob(f"{page}.md")) or sorted(store.pages_dir.glob(f"*{page}*.md"))
     if not hits:
         raise PageNotFound(f"no page matching {page!r} — `extend` refines an existing page, and will "
-                           f"not create one. Check the name with `engram ask`.")
+                           f"not create one. Search for the page first: its name is in the answer.")   # names no door's command
     path = hits[0]
 
     raw = path.read_text(encoding="utf-8")

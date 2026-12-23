@@ -192,6 +192,12 @@ class Listener:
         self._sock.settimeout(t)
 
     def close(self) -> None:
+        # A thread blocked in `accept` is NOT woken by `close` on Linux: it sleeps on, and `control.serve_forever`'s
+        # own exit (*"socket closed — the daemon is shutting down"*) never ran. `shutdown` wakes it.
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:                                  # silent-ok: refused on a listening socket by some OSes — it is closed next either way, as before
+            pass
         self._sock.close()
 
 

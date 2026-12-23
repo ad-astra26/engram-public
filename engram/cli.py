@@ -1951,8 +1951,10 @@ def cmd_session_catchup(root: Path, transcript: str | None = None, cap: int = 3)
 BACKFILL_MIN_PROMPT_CHARS = 15
 
 
-def cmd_backfill_prompts(root: Path, apply: bool = False) -> int:
-    """`engram backfill-prompts [--apply]` — page every session no page holds from 's own prompts."""
+def backfill_prompts_plan(root: Path) -> "tuple[dict, dict, dict]":
+    """What `engram backfill-prompts` would write, and why — `(todo, projects, real)`, each keyed by the
+    terminal's id.
+    """
     import collections
     from engram import digest as _digest
     from engram.advise import adapters as _adapters
@@ -1963,18 +1965,26 @@ def cmd_backfill_prompts(root: Path, apply: bool = False) -> int:
     paged |= {alias[i] for i in list(paged) if i in alias}
     prefixes = {tok for p in store.pages_dir.glob("discussion-*.md") for tok in p.stem.split("-")
                 if len(tok) == 8 and all(c in "0123456789abcdef" for c in tok)}
-    by_session: dict = collections.defaultdict(list)
+    real: dict = collections.defaultdict(list)
     projects: dict = {}
-    for row in _adapters.get().prompt_history():                    # the vendor's log, read through the adapter
+    adapter = _adapters.get()
+    for row in adapter.prompt_history():                            # the vendor's log, read through the adapter
         t = row["text"]
         if len(t) < BACKFILL_MIN_PROMPT_CHARS or t.startswith("/") or t == "status":
             continue
-        by_session[row["session"]].append(row)
+        real[row["session"]].append(row)
         projects.setdefault(row["session"], row["project"] or _projects.UNASSIGNED)
-    adapter = _adapters.get()
-    todo = {sid: rows for sid, rows in by_session.items()
+    todo = {sid: rows for sid, rows in real.items()
             if len(rows) >= 2 and sid not in paged and sid[:8] not in prefixes
             and not adapter.transcript_for(sid)}     # amended: a surviving transcript is the full route's
+    return todo, projects, dict(real)
+
+
+def cmd_backfill_prompts(root: Path, apply: bool = False) -> int:
+    """`engram backfill-prompts [--apply]` — page every session no page holds from 's own prompts."""
+    import collections
+    from engram import digest as _digest
+    todo, projects, _real = backfill_prompts_plan(root)
     per = collections.Counter(projects[sid] for sid in todo)
     verb = "writing" if apply else "would write"
     print(f"backfill-prompts: {verb} {len(todo)} prompts-only page(s) · "
@@ -2672,10 +2682,13 @@ def cmd_tick(root: Path, daily: bool = False) -> int:
     HERE, in this fresh process on current code, never in the long-lived daemon. A bare `engram tick`
     runs no daily boundary.
     """
-    from engram import daemon as _daemon
-    status = _daemon.tick(root)
+    from engram import daemon as _daemon, lanes as _lanes
+    status = _daemon.tick(root, daily_follows=daily)
     if daily:
-        _daemon._maybe_daily(root)
+        try:
+            _daemon._maybe_daily(root)
+        finally:
+            _lanes.record_process_end(_lanes.SLOW)     # the cycle ends with its work, never at the stamp
     print(json.dumps(status))
     return 0
 
@@ -4207,11 +4220,10 @@ def cmd_save(root: Path, kind: str, values: dict, project: str | None, force: bo
         print(f"engram save {kind}: missing {', '.join(exc.slots)}", file=sys.stderr)
         return 2
     except authoring.DuplicatePage as exc:
-        # `exc.existing` is the page name; the exception's message is already the full sentence, so
-        # printing it verbatim avoids the double-wrapped nonsense a naive `args[0]` produced.
-        print(f"engram save {kind}: {exc}\n"
-              f"   REFINE [[{exc.existing}]] rather than accreting a second page — that is the whole "
-              f"point of the type system (RFP: refine in place, synthesise upward).", file=sys.stderr)
+        # The exception's message is the whole refusal: what happened, the one command, the way out. A second
+        # line here said the same thing again in 170 characters and named an RFP.: said for the door this
+        # command was run through — the tool server marks its children, and a caller there is told that door's forms.
+        print(f"engram save {kind}: {exc.said(tool_door=bool(os.environ.get(authoring.TOOL_DOOR_ENV)))}", file=sys.stderr)
         return 3
     except ValueError as exc:
         print(f"engram save: {exc}", file=sys.stderr)
@@ -4868,12 +4880,9 @@ UNPUBLISHED: frozenset[str] = frozenset({
 
 
 def _installed_version() -> str:
-    """The release the running engine was installed as — the package metadata is the one source."""
-    from importlib import metadata
-    try:
-        return metadata.version("engram-ai-memory")
-    except metadata.PackageNotFoundError:          # silent-ok: a source tree that was never installed has no release
-        return "unknown (not installed)"
+    """The version of the code this process runs: `engram.__version__`, its one home."""
+    import engram
+    return engram.__version__
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -5163,6 +5172,9 @@ def build_parser() -> argparse.ArgumentParser:
     # clause 5. A SUBSET, not a second command: it answers *"is Engram live in THIS
     # conversation?"* and skips the box-level probes that make the full report too slow to inject
     # (`hooks` 439 ms; `mcp_registration` shells to `claude mcp list` with a 60 s timeout).
+    p_doctor.add_argument("fault", nargs="?", default=None, metavar="FAULT",
+                          help="one fault by its name, e.g. `disk`: the steps to take by hand where Engram cannot "
+                               "repair it, else the fault's own row. Says so when the fault does not stand.")
     p_doctor.add_argument("--session", action="store_true",
                           help="only what is true of THIS session — identity, owed, work ledger. "
                                "Sub-second, so a skill can inject it on every fire.")
@@ -5585,6 +5597,8 @@ def _dispatch(args, ap) -> int:
             return 0
         if args.cmd == "doctor":
             from engram import doctor as _doctor
+            if getattr(args, "fault", None):
+                return _doctor.fault_report(args.store, args.fault)
             if getattr(args, "session", False):
                 return _doctor.session_report(args.store)
             return _doctor.report(args.store, recall_live=getattr(args, "recall", False))

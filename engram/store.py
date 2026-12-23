@@ -227,7 +227,7 @@ class Page:
     name: str
     kind: str
     projects: list[str]
-    #: the DERIVED verification state: `unattestedattestedstale` — filled by
+    #: the DERIVED verification state: `unattested` · `attested` · `stale` — filled by
     #: `Store.pages` from the `attest` chain, NOT the frontmatter (which is retired as truth).
     verified: str
     #: the raw frontmatter `verified:` date — a LEGACY claim / provenance date, no longer trusted as
@@ -282,7 +282,7 @@ class Page:
 
     @property
     def status(self) -> str:
-        """The author-facing lifecycle state — `provisionalconfirmeddecayed`."""
+        """The author-facing lifecycle state — `provisional` · `confirmed` · `decayed`."""
         return _schema.lifecycle(self.verified)
 
     @property
