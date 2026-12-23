@@ -40,10 +40,20 @@ def install(**env) -> tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def this_version() -> tuple[int, ...]:
+    """This tree's version, from the code: `engram/__init__.py` is its one home, and `pyproject.toml`
+    states none.
+    """
+    found = re.search(r'^__version__ = "(\d+)\.(\d+)\.(\d+)"$',
+                      (HERE / "engram" / "__init__.py").read_text(encoding="utf-8"), re.M)
+    if not found:
+        sys.exit('engram/__init__.py has no `__version__ = "X.Y.Z"` line: which release is the previous one is unknown')
+    return tuple(int(x) for x in found.groups())
+
+
 def previous_release() -> str:
     """The newest published release older than this tree's version."""
-    mine = tuple(int(x) for x in re.search(r'^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"',
-                                           (HERE / "pyproject.toml").read_text(encoding="utf-8"), re.M).groups())
+    mine = this_version()
     req = urllib.request.Request("https://api.github.com/repos/ad-astra26/engram-public/releases?per_page=50")
     if os.environ.get("GITHUB_TOKEN"):                 # shared CI addresses exhaust the anonymous rate limit
         req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
