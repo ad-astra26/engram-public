@@ -39,6 +39,38 @@ REQUIRED: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 
+TIMEOUT_S: dict[str, int] = {
+    "session-start": 60,
+    "capture": 60,
+    "observe": 60,
+    "session-catchup": 60,
+    "turn-end": 60,
+    "session-open": 30,
+    "work-auto": 30,
+    "advise --stdin": 30,
+    "guard --stdin": 30,
+    "arc-gate": 30,
+    "pre-compact": 30,
+    "session-ending": 5,
+}
+#: A hook that bounds ITSELF, and where its budget lives. A recorder that gives up at its own budget hands its work to
+#: the daemon; one the terminal cuts hands nothing over. So the budget must end before the limit.
+OWN_BUDGETS: dict[str, tuple[str, str]] = {
+    "capture": ("engram.cli", "CAPTURE_BUDGET_S"),
+    "arc-gate": ("engram.arc", "ARC_GATE_BUDGET_S"),
+}
+#: What a hook needs between its own budget and the terminal's limit: to start, read its payload, hand over.
+LIMIT_MARGIN_S = 10
+
+
+def unlimited(installed: "list[tuple[str, str, object]]") -> "list[tuple[str, str, int]]":
+    """`(event, subcommand, declared limit)` for every installed hook that does not carry its limit — none
+    at all, or a longer one. A command this contract declares no limit for (a legacy one) is not judged.
+    """
+    return [(ev, sub, TIMEOUT_S[sub]) for ev, sub, limit in installed
+            if sub in TIMEOUT_S and (not isinstance(limit, (int, float)) or limit > TIMEOUT_S[sub])]
+
+
 #: the event this contract's terminal fires before compacting, as ITS adapter declares it.
 from engram.advise.adapters import ClaudeCodeAdapter as _ContractTerminal   # noqa: E402 — the contract's terminal
 _COMPACTION_EVENT = _ContractTerminal().compaction_event()
@@ -51,7 +83,13 @@ ADVISED: dict[str, tuple[tuple[str, str], ...]] = {
         ("work-auto", "automatic work-claims from git status."),
     ),
     "UserPromptSubmit": (("advise --stdin", "mid-session recall on the prompt."),),
-    "PreToolUse": (("advise --stdin", "recall before a command runs — the `command` engram surface."),),
+    "PreToolUse": (
+        ("advise --stdin", "recall before a command runs — the `command` engram surface."),
+        ("guard --stdin",
+         "the gate that can refuse a known destructive shell command before it runs, and the start stamp of each "
+         "shell call, which says which commits that call made. Without it nothing is refused, and a commit is "
+         "attributed without the call's own window."),
+    ),
     "Stop": (
         ("turn-end",
          "a costly or repeated failure this turn is offered a prefilled save. Without it the failures "

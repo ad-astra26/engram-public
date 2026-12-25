@@ -74,6 +74,18 @@ def _hooks_from_manifest(manifest_path: Path = MANIFEST) -> list[tuple[str, str,
 # import-ok: the plugin manifest IS this module's hook set; a read of the repo, no store and no model
 HOOKS = _hooks_from_manifest()
 
+
+def _limits_from_manifest(manifest_path: Path = MANIFEST) -> dict[tuple[str, str], int]:
+    """The time limit each hook carries in the manifest, by (event, subcommand). A hook installed from here
+    carries the same one: without it the hook runs under the terminal's own default, which is ten
+    minutes in Claude Code.
+    """
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    return {(event, " ".join(hook.get("args") or [])): hook["timeout"]
+            for event, groups in (manifest.get("hooks") or {}).items()
+            for group in groups for hook in group.get("hooks", [])
+            if hook.get("command") == "engram" and isinstance(hook.get("timeout"), int)}
+
 #: superseded (event, subcommand) hooks to PRUNE on install — session-end replaces session-close on
 #: SessionEnd (close-only was a no-op boundary; it never digested).
 SUPERSEDED = [("SessionEnd", "session-close")]
@@ -98,15 +110,18 @@ def _prune(settings: dict, event: str, subcommand: str) -> bool:
 
 def _install(settings: dict, event: str, subcommand: str, matcher: str | None = None) -> str:
     command = _cmd(subcommand)
+    limit = _limits_from_manifest().get((event, subcommand))
     groups = settings.setdefault("hooks", {}).setdefault(event, [])
     for group in groups:
         for hook in group.get("hooks", []):
             if _identifies(hook.get("command", ""), subcommand):
                 hook["command"] = command  # refresh paths in place
+                if limit:
+                    hook["timeout"] = limit    # … and the limit: an entry written before the limits gets it now
                 if matcher:
                     group["matcher"] = matcher
                 return "↻"
-    group = {"hooks": [{"type": "command", "command": command}]}
+    group = {"hooks": [{"type": "command", "command": command, **({"timeout": limit} if limit else {})}]}
     if matcher:                                          # PostToolUse needs a tool matcher
         group["matcher"] = matcher
     groups.append(group)

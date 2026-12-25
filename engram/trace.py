@@ -256,6 +256,8 @@ def _fold(rows, outcomes: set, tools: set, turns: set) -> None:
             outcomes.add(payload.get("tool_use_id"))
         elif payload.get("tool_use_id"):
             tools.add(payload["tool_use_id"])
+        elif payload.get("src"):
+            turns.add(payload["src"])                   # a call with no id of its own is known by its capture's
 
 
 def recorded(session_id: str) -> Recorded:

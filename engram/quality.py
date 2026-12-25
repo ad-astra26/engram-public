@@ -474,9 +474,10 @@ def _measure_todo() -> str:
 
 
 def _capped_todo(root: Path, ops: "list[str]") -> str:
-    """the ONE setting that caps each of these ops, where it lives and what it is now. A lookup's cap is a
-    constant (`llm.LOOKUP_MAX_OUTPUT_TOKENS`), so a row may not send a reader to a setting for it; and
-    `config-set` writes no table key, so the file is named, never a command.
+    """the ONE setting that caps each of these ops, what it is now, and the command that raises it
+    (`config-set` reaches a section's setting; this row used to name the file, because no command could
+    write it). A lookup's cap is a constant (`llm.LOOKUP_MAX_OUTPUT_TOKENS`), so a row may not send a
+    reader to a setting for it.
     """
     from engram import llm as _llm
     caps: dict[str, int] = {}
@@ -491,9 +492,9 @@ def _capped_todo(root: Path, ops: "list[str]") -> str:
     clears = "The row clears 24 h after the last capped reply."
     if not caps:
         return f"Nothing to raise: a lookup's cap is fixed, and an answer that long is the model running away. {clears}"
-    named = " / ".join(f"`{key}` ({now:,} now)" for key, now in sorted(caps.items()))
-    return (f"If these answers are really that long, raise {named} under `[llm]` in `{Path(root) / 'config.toml'}`; the "
-            f"next cycle reads it. If they are not, the model is running away and the cap is doing its job. {clears}")
+    named = " / ".join(f"`engram config-set llm.{key} <tokens>` ({now:,} now)" for key, now in sorted(caps.items()))
+    return (f"If these answers are really that long, raise the cap: {named}; the next cycle reads it. If they are "
+            f"not, the model is running away and the cap is doing its job. {clears}")
 
 
 def _op_output_capped(root: Path) -> "Fault | None":

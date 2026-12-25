@@ -63,9 +63,11 @@ def _cosine(a, b) -> float:
 MAX_SUGGESTIONS = 50
 
 
-def suggest_links(store: Store, threshold: float | None = None, backend: str = "auto"
+def suggest_links(store: Store, threshold: float | None = None, backend: str = "auto", step=None
                   ) -> list[tuple[str, str, float]]:
     """(page_a, page_b, score) for similar UNLINKED pairs, best first."""
+    step = step or (lambda name: None)
+    step("pages")
     searched = set(store.searched_namespaces())
     pages = [p for p in store.pages() if p.namespace in searched]
     linked: set[frozenset[str]] = set()
@@ -73,6 +75,7 @@ def suggest_links(store: Store, threshold: float | None = None, backend: str = "
         for target in p.links:
             linked.add(frozenset((p.name, target)))
 
+    step("embed")
     model = _embed_model() if backend in ("auto", "embed") else None
     if model is not None:
         import numpy as np
@@ -84,6 +87,7 @@ def suggest_links(store: Store, threshold: float | None = None, backend: str = "
         sim = lambda i, j: _jaccard(toks[i], toks[j])  # noqa: E731
         thr = threshold if threshold is not None else 0.12
 
+    step("compare")
     out: list[tuple[str, str, float]] = []
     for i, a in enumerate(pages):
         for j in range(i + 1, len(pages)):

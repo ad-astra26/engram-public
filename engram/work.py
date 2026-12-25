@@ -54,11 +54,34 @@ def active_claims(work_chain: Chain, open_sessions: dict[str, str],
     return list(live.values())
 
 
+_FIRST_LINE_FOLD = "1"
+
+
+def _first_line_step(state: dict, e, pos) -> dict:
+    """`{session: where its first claim or completion starts}` — set once per session, never moved."""
+    if e.kind in ("work-claim", DONE_KIND):
+        sid = str(e.content_hash or "").split(_SEP)[0]
+        if sid and sid not in state:
+            state[sid] = pos
+    return state
+
+
+def _lines_of(work_chain: Chain, sid: str) -> list:
+    """The chain lines that can be THIS session's claims or completions — read from its first one."""
+    if len(work_chain._device_files()) != 1:
+        return work_chain.events(contains=sid)
+    first = work_chain.fold(work_chain.fold_checkpoint("work-first-line"), _FIRST_LINE_FOLD, dict,
+                            _first_line_step, positions=True)
+    if sid not in first:
+        return []
+    return work_chain.events(contains=sid, start=first[sid])
+
+
 def claims_of(work_chain: Chain, sid: str) -> list[WorkClaim]:
     """Every work-claim THIS session made — raw events, oldest first, not latest-wins."""
     out: list[WorkClaim] = []
-    # only lines holding this session's id are parsed (1.4 s → a filter over the bytes on the live chain).
-    for e in work_chain.events(contains=sid):
+    # only lines holding this session's id are parsed;: read from the session's first line.
+    for e in _lines_of(work_chain, sid):
         if e.kind != "work-claim" or not e.page:
             continue
         parts = str(e.content_hash or "").split(_SEP)
@@ -81,7 +104,16 @@ class Footprint:
 #: wording is unchanged from on purpose: 1,651 historical claims carry it, and re-wording it
 #: would make old and new rows look like different things when they are not.
 SOURCE_LABEL = {"git": "auto (git status)", "tool-calls": "auto (tool call)",
-                "tool-edit": "auto (tool edit)"}
+                "tool-edit": "auto (tool edit)",
+                # what `git status` showed when the session OPENED: held on the ledger, where another session
+                # sees it, and NOT evidence that this session changed anything (`records_a_modification`).
+                "git-open": "auto (git status at open)"}
+#: Every label of a claim that came from `git status`, whenever it was made. A reader asking *"is this a git claim?"*
+#: (the shared-checkout rule, the session card) asks THIS set — the label made at open is the same source.
+GIT_LABELS = frozenset({SOURCE_LABEL["git"], SOURCE_LABEL["git-open"]})
+#: The hook event at which a session opens. ⚠️ The host fires it AGAIN after a compaction and on a resume, so the
+#: event alone never says *opening* — `first_footprint_read` does (corrected the day it shipped).
+OPEN_EVENT = "SessionStart"
 
 WRITING_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 
@@ -117,6 +149,28 @@ def footprint(base: str, hook: dict | None = None) -> Footprint:
     # ⚠️ INCOMPLETE either way: one tool call reports ONE file, so `cmd_work_auto` must never release
     # from its absence. The source says WHAT KIND of touch it was, never how much of it we can see.
     return Footprint(frozenset(paths), "tool-edit" if wrote else "tool-calls", False)
+
+
+def written_path(base: str, hook: dict | None) -> str:
+    """The repo-relative path the tool call in `hook` WROTE, as `git status` spells it — or `""`."""
+    import subprocess
+    from pathlib import Path as _P
+
+    hook = hook or {}
+    raw = hook.get("tool_input") or {}
+    if str(hook.get("tool_name") or "") not in WRITING_TOOLS or not isinstance(raw, dict):
+        return ""
+    f = raw.get("file_path") or raw.get("notebook_path")
+    if not f:
+        return ""
+    top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if top.returncode != 0 or not top.stdout.strip():
+        return ""
+    try:
+        return _P(str(f)).resolve().relative_to(_P(top.stdout.strip()).resolve()).as_posix()
+    except (ValueError, OSError):
+        return ""                       # silent-ok: outside this repository is not a path its status names
 
 
 INTENT_VERBS = ("editing", "reading", "blocking", "reviewing", "refactoring", "deleting")
@@ -189,6 +243,11 @@ def record_head(work_chain: Chain, sid: str, project: str, repo: str, sha: str, 
         return False
     work_chain.append(HEAD_KIND, project, _SEP.join([sid, repo, sha]), at)
     return True
+
+
+def first_footprint_read(work_chain: Chain, sid: str) -> bool:
+    """Whether this session's footprint has NEVER been read: it has recorded no repo head and has no claim."""
+    return not head_of(work_chain, sid) and not claims_of(work_chain, sid)
 
 
 def head_of(work_chain: Chain, sid: str) -> str:
@@ -273,9 +332,8 @@ def shared_checkouts(work_chain: Chain, claims: list[WorkClaim]) -> dict[str, st
     claim there cannot be attributed to one session — it is shown once, and it is not contention among
     them. Repo = each session's last recorded head (`record_head`).
     """
-    git_label = SOURCE_LABEL["git"]
     heads = _heads(work_chain)
-    repo_of = {sid: heads[sid][-1][0] for sid in {c.session for c in claims if c.claim == git_label} if heads.get(sid)}
+    repo_of = {sid: heads[sid][-1][0] for sid in {c.session for c in claims if c.claim in GIT_LABELS} if heads.get(sid)}
     by_repo: dict[str, set[str]] = {}
     for sid, repo in repo_of.items():
         by_repo.setdefault(repo, set()).add(sid)
@@ -295,7 +353,7 @@ def contention(claims: list[WorkClaim], min_sessions: int = 2,
     shared = shared or {}
     for wc in claims:
         # git claims from one SHARED checkout are one PARTY — git cannot tell those sessions' changes apart.
-        party = (f"checkout:{shared[wc.session]}" if wc.session in shared and wc.claim == SOURCE_LABEL["git"]
+        party = (f"checkout:{shared[wc.session]}" if wc.session in shared and wc.claim in GIT_LABELS
                  else wc.session)
         by_project.setdefault(wc.project, []).append(
             (normalize_subsystem(wc.subsystem), wc.subsystem, wc.session, party))
@@ -622,7 +680,7 @@ def done_of(work_chain: Chain, sid: str) -> list[WorkDone]:
     """Every completion THIS session sealed, in chain order."""
     out: list[WorkDone] = []
     # only lines holding this session's id are parsed — `arc.derive` asks four times in one save.
-    for e in work_chain.events(contains=sid):
+    for e in _lines_of(work_chain, sid):                 # from the session's first line
         if e.kind != DONE_KIND or not e.page:
             continue
         parts = str(e.content_hash or "").split(_SEP)

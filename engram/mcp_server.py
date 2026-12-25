@@ -365,7 +365,119 @@ def _slow_s() -> float:
     return min(20.0, _call_budget_s() * 0.5)
 
 
-def _record_call(root: Path, name: str, wall_s: float, is_error) -> None:
+#: WHERE a failed or refused call was answered. The tool server turned it away before any command ran
+#: a command ran and exited · the server itself raised · a newer build's server answered for a tool this one lacks.
+ANSWERED_BY_SERVER, ANSWERED_BY_COMMAND, RAISED_IN_SERVER, ANSWERED_BY_DELEGATE = "server", "command", "raised", "delegate"
+_WHERES = frozenset({ANSWERED_BY_SERVER, ANSWERED_BY_COMMAND, RAISED_IN_SERVER, ANSWERED_BY_DELEGATE})
+#: The longest reason a call record keeps: one line, enough for a check's sentence or three stack lines.
+WHY_MAX = 160
+#: An argument value shorter than this is left as it is: masking one or two characters would blank the line it sits in.
+_MASK_MIN = 3
+
+
+def _argument_strings(tool: str, args) -> "list[tuple[str, str]]":
+    """`(label, text)` for every string the caller sent, at any depth: values, list items, and the KEYS of
+    a nested object (a slot's name is the caller's text as much as its content). The label is the top-
+    level argument's name when the tool declares one by that name, and `argument` otherwise: an
+    undeclared key is the caller's text too.
+    """
+    from engram import schema as _schema
+    declared = next((set((t.get("inputSchema") or {}).get("properties") or {}) for t in TOOLS if t["name"] == tool), set())
+    slot_names = {n for k in _schema.authorable() for n in _schema.get(k).slot_names}
+    out: list[tuple[str, str]] = []
+
+    def walk(label: str, value) -> None:
+        if isinstance(value, str):
+            out.append((label, value))
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                if str(k) not in slot_names:
+                    walk(label, str(k))
+                walk(label, v)
+        elif isinstance(value, (list, tuple)):
+            for v in value:
+                walk(label, v)
+
+    for key, value in (args.items() if isinstance(args, dict) else ()):
+        walk(str(key) if key in declared else "argument", value)
+    return out
+
+
+def _masked(text: str, tool: str, args) -> str:
+    """`text` with every argument value replaced by `‹its argument's name›` — as the caller wrote it, and
+    as `{value!r}` prints it. ONE pass, longest first, so a placeholder is never masked again; the
+    tool's own name is kept whole, or a `project` of `engram` would eat it. Exact match only: a value
+    the engine transformed before printing it (a page name made from a title) is not found, and the
+    reader of this line defangs it.
+    """
+    import re
+    forms: dict[str, str] = {}
+    for label, value in _argument_strings(tool, args):
+        for form in (value, repr(value)[1:-1]):
+            if len(form) >= _MASK_MIN:
+                forms.setdefault(form, f"‹{label}›")
+    if not forms:
+        return text
+    keep = [tool] if tool else []
+    pattern = "|".join(re.escape(x) for x in keep + sorted(forms, key=len, reverse=True))
+    return re.sub(pattern, lambda m: forms.get(m.group(0), m.group(0)) if m.group(0) not in keep else m.group(0), text)
+
+
+#: What `argparse` puts before a refused command's reason: its usage text first, then `<command>: error: <reason>`.
+_USAGE, _ARGPARSE_ERROR = "usage:", ": error: "
+
+
+def _first_line(text: str) -> str:
+    """The one line that says why, cut at `WHY_MAX`: the first line with anything on it — unless the output
+    opens with the command's USAGE text, which says how to call it and never what was wrong. Then it is
+    the line `argparse` prints after the usage, kept behind whatever led the first line (`FAILED (exit
+    2): `).
+    """
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    lead, usage, _rest = lines[0].partition(_USAGE)
+    if usage:
+        said = next((ln for ln in lines[1:] if _ARGPARSE_ERROR in ln), "")
+        if said:
+            return (lead + said)[:WHY_MAX]
+    return lines[0][:WHY_MAX]
+
+
+def _died_of(printed: str, exc: "BaseException | None" = None) -> str:
+    """`FileNotFoundError — at store.py:1073 in _stream_page ← …`: the exception's TYPE and the engine's
+    own lines, innermost first (`lanes.what_failed`, the one reader of a traceback). Never its message:
+    a message carries the path or the value that broke it. `""` when `printed` holds no traceback.
+    """
+    from engram import lanes as _lanes
+    if exc is not None:
+        import traceback
+        printed = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    at = printed.rfind(_lanes._TRACEBACK)
+    if at < 0:
+        return ""
+    said, where = _lanes.what_failed(printed[at:])
+    kind = type(exc).__name__ if exc is not None else said.split(":", 1)[0].strip()
+    if not kind.replace(".", "").replace("_", "").isalnum():
+        kind = "an exception"                           # the last line was not `Type: message`: say no more than is known
+    return (f"{kind} — at {where}" if where else kind)[:WHY_MAX]
+
+
+def _cause(name: str, args, text: str, is_error) -> dict:
+    """WHERE a failed or refused call was answered and WHY, in one bounded line with no argument value."""
+    if isinstance(is_error, _RanAndFailed):
+        if is_error.cause:
+            return dict(is_error.cause)                 # a delegated call: said by the build that ran it
+        if is_error.raised is not None:
+            return {"where": RAISED_IN_SERVER, "why": _died_of("", is_error.raised)}
+        why = _died_of(text) or _first_line(_masked(text, name, args))
+        if is_error.exit is not None:
+            return {"where": ANSWERED_BY_COMMAND, "exit": int(is_error.exit), "why": why}
+        return {"where": ANSWERED_BY_COMMAND, "why": why}
+    return {"where": ANSWERED_BY_SERVER, "why": _first_line(_masked(text, name, args))}
+
+
+def _record_call(root: Path, name: str, wall_s: float, is_error, text: str = "", args=None) -> None:
     """Record one failed, timed-out or slow tool call."""
     if not is_error and wall_s < _slow_s():
         return
@@ -377,8 +489,10 @@ def _record_call(root: Path, name: str, wall_s: float, is_error) -> None:
         from engram.store import Store as _Store
         timed_out = wall_s >= _child_budget_s()
         refused = not timed_out and (is_error is True or getattr(is_error, "refused", False))
-        _telemetry.record(_Store(root), CALL_EVENT, {"tool": str(name), "wall_s": round(wall_s, 2), "error": bool(is_error),
-                                                     "timed_out": timed_out, "refused": refused})
+        row = {"tool": str(name), "wall_s": round(wall_s, 2), "error": bool(is_error), "timed_out": timed_out, "refused": refused}
+        if is_error and not timed_out:
+            row.update(_cause(str(name), args, text, is_error))
+        _telemetry.record(_Store(root), CALL_EVENT, row)
     except Exception as exc:                            # noqa: BLE001 — recording never breaks the call it measures
         from engram import logs as _logs
         _logs.swallowed("mcp", "recording a failed or slow tool call", exc)
@@ -495,11 +609,20 @@ def _staleness_note(root: Path) -> str:
 class _RanAndFailed:
     """Truthy marker: the tool RAN and FAILED — as opposed to *the request was invalid*."""
 
-    def __init__(self, refused: bool = False) -> None:
+    def __init__(self, refused: bool = False, *, exit: "int | None" = None, raised: "BaseException | None" = None,
+                 cause: "dict | None" = None) -> None:
         self.refused = refused
+        self.exit, self.raised, self.cause = exit, raised, cause     # what the call record says of it
 
     def __bool__(self) -> bool:
         return True
+
+    def because(self, *, exit: "int | None" = None, raised: "BaseException | None" = None,
+                cause: "dict | None" = None) -> "_RanAndFailed":
+        """The same verdict, carrying what ended the call: a command's exit code, the exception this server
+        raised, or the cause a delegated server already worked out. The module's two markers stay bare.
+        """
+        return _RanAndFailed(self.refused, exit=exit, raised=raised, cause=cause)
 
 
 RAN_AND_FAILED = _RanAndFailed()
@@ -535,7 +658,7 @@ def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
         err = (proc.stderr or "").strip()
         from engram import exits as _exits
         marker = RAN_AND_REFUSED if proc.returncode in _exits.REFUSALS else RAN_AND_FAILED
-        return f"FAILED (exit {proc.returncode}): {out or err or '<no output>'}", marker
+        return f"FAILED (exit {proc.returncode}): {out or err or '<no output>'}", marker.because(exit=proc.returncode)
     return out, False
 
 
@@ -579,6 +702,23 @@ _DELEGATED_ENV = "ENGRAM_MCP_DELEGATED"
 #: call, and a refusal is counted apart from a failure. Written only by a delegated child, under MCP's own
 #: `_meta` member, so no host is ever sent it.
 _REFUSED_META = "engram/refused"
+#: and what the child worked out about a call that failed: only the child holds the exception it raised.
+_CAUSE_META = "engram/cause"
+
+
+def _cause_said(meta: dict) -> "dict | None":
+    """The cause a delegated server sent, held to this record's own bounds: a known `where`, one bounded
+    line, an integer exit. Anything else is dropped and this server works the cause out from the text it
+    was handed.
+    """
+    said = meta.get(_CAUSE_META)
+    if not isinstance(said, dict) or not isinstance(said.get("why"), str):
+        return None
+    out: dict = {"where": said.get("where") if said.get("where") in _WHERES - {ANSWERED_BY_DELEGATE} else ANSWERED_BY_DELEGATE,
+                 "why": _first_line(said["why"])}
+    if isinstance(said.get("exit"), int) and not isinstance(said.get("exit"), bool):
+        out["exit"] = said["exit"]
+    return out
 
 
 def _delegate_call(root: Path, name: str, args: dict) -> tuple[str, bool]:
@@ -619,7 +759,12 @@ def _delegate_call(root: Path, name: str, args: dict) -> tuple[str, bool]:
             # the child's verdict travels. This read the text and dropped `isError`, so the same refused
             # save was an error when sent directly and a SUCCESS when delegated (on the one path it missed).
             refused = (result.get("_meta") or {}).get(_REFUSED_META) is True
-            return content[0].get("text", ""), (RAN_AND_REFUSED if refused else RAN_AND_FAILED)
+            marker = (RAN_AND_REFUSED if refused else RAN_AND_FAILED)
+            _text = content[0].get("text", "")
+            # the child's own account of the call; from a child that sent none, the first line of what it said.
+            _said = _cause_said(result.get("_meta") or {}) or {"where": ANSWERED_BY_DELEGATE,
+                                                               "why": _first_line(_masked(_text, name, args))}
+            return _text, marker.because(cause=_said)
         return content[0].get("text", ""), False
     return f"unknown tool {name!r}", True
 
@@ -820,7 +965,7 @@ def _bounded_call(root: Path, name: str, args: dict) -> tuple[str, object]:
         exc = box["err"]
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise exc                                      # an operator stopping us is not a tool fault
-        return (f"FAILED: {name} raised {type(exc).__name__}: {exc}", RAN_AND_FAILED)
+        return (f"FAILED: {name} raised {type(exc).__name__}: {exc}", RAN_AND_FAILED.because(raised=exc))
     return box["out"]                                      # type: ignore[return-value]
 
 
@@ -857,15 +1002,18 @@ def handle(root: Path, msg: dict) -> dict | None:
                 return _error(mid, -32602, f"unknown tool {name!r}")
         import time as _time
         _t0 = _time.monotonic()
+        _args = params.get("arguments") or {}
         text, is_error = _bounded_call(root, name, params.get("arguments") or {})
-        _record_call(root, name, _time.monotonic() - _t0, is_error)       # what the caller met is counted
+        _record_call(root, name, _time.monotonic() - _t0, is_error, text, _args)   # what the caller met is counted
         if isinstance(is_error, _RanAndFailed):
             # the tool RAN and the work failed — the model must READ this, so it rides a
             # result with `isError`, not a protocol error about a request that was in fact valid.
             payload: dict = {"content": [{"type": "text", "text": text}], "isError": True}
             import os
-            if is_error.refused and os.environ.get(_DELEGATED_ENV):
-                payload["_meta"] = {_REFUSED_META: True}        # only to the parent that will count this call
+            if os.environ.get(_DELEGATED_ENV):                  # only to the parent that will count this call
+                payload["_meta"] = {_CAUSE_META: _cause(str(name), _args, text, is_error)}
+                if is_error.refused:
+                    payload["_meta"][_REFUSED_META] = True
             return _result(mid, payload)
         if is_error:
             return _error(mid, -32602, text)

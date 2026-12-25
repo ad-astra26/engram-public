@@ -200,6 +200,31 @@ class Stages:
         self.current: "str | None" = None
         self._t0 = 0.0
         self._at = 0.0
+        self.mem: dict[str, dict] = {}
+        self.steps: dict[str, dict] = {}
+        self.step_now: "str | None" = None
+        self._s0 = 0.0
+        from engram import procs as _procs
+        self.peak_mb: "int | None" = _procs.memory_mb()[1]     # the process's high-water mark at the last boundary
+        self.peak_at: "str | None" = None                      # the stage, or `stage/step`, that last raised it
+
+    @classmethod
+    def resumed(cls, lane: str) -> "Stages | None":
+        """The recorder for the REST of a cycle whose first stages this same process already closed — the slow
+        cycle's once-a-day work, which begins after `daemon.tick` has closed its own. What was recorded
+        stays: a kill there names its part AND the stages before it.
+        """
+        import os
+        if _read_lane(lane).get("running_pid") != os.getpid():
+            return None
+        st = cls(lane)
+        try:
+            doc = json.loads(_stage_path(lane).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}                                  # silent-ok: nothing recorded before — it starts empty
+        if doc.get("pid") == st.pid and doc.get("running_since") == st.since:
+            st.done, st.mem, st.steps = dict(doc.get("done") or {}), dict(doc.get("mem") or {}), dict(doc.get("steps") or {})
+        return st
 
     def enter(self, name: str) -> None:
         self._end()
@@ -212,8 +237,32 @@ class Stages:
         self._write()
         return dict(self.done)
 
+    def step(self, name: str) -> None:
+        """Open step `name` inside the current stage; outside a stage it is nothing."""
+        if self.current is None:
+            return
+        self._boundary()
+        self.step_now, self._s0 = name, time.perf_counter()
+        self._write()
+
+    def _boundary(self) -> None:
+        """Read the process's memory and book it to the current stage, and to the step open in it."""
+        from engram import procs as _procs
+        now, peak = _procs.memory_mb()
+        seen: dict[str, int] = {} if now is None else {"rss_mb": now}
+        if peak is not None and peak > (self.peak_mb or 0):
+            seen["peak_mb"] = self.peak_mb = peak              # the mark rose HERE: this stage and step raised it
+            self.peak_at = f"{self.current}/{self.step_now}" if self.step_now else self.current
+        self.mem.setdefault(self.current, {}).update(seen)
+        if self.step_now is not None:
+            entry = self.steps.setdefault(f"{self.current}/{self.step_now}", {"ms": 0})
+            entry["ms"] += int((time.perf_counter() - self._s0) * 1000)
+            entry.update(seen)
+
     def _end(self) -> None:
         if self.current is not None:
+            self._boundary()
+            self.step_now = None
             self.done[self.current] = self.done.get(self.current, 0) + int((time.perf_counter() - self._t0) * 1000)
 
     def _write(self) -> None:
@@ -221,13 +270,13 @@ class Stages:
             from engram import paths
             paths.atomic_write(_stage_path(self.lane), json.dumps({
                 "pid": self.pid, "running_since": self.since, "stage": self.current, "stage_since": self._at,
-                "done": self.done}), private=True)
+                "done": self.done, "step": self.step_now, "mem": self.mem, "steps": self.steps}), private=True)
         except Exception as exc:                      # a stage record may never stop the cycle it describes
             from engram import logs as _logs
             _logs.swallowed("lanes", f"recording a {self.lane} cycle's stage", exc, advisory=True)
 
 
-def _stage_note(lane: str, entry: dict) -> str:
+def _stage_note(lane: str, entry: dict, *, gone: bool = False) -> str:
     """` in stage X (N s in it; before it: a 1,200 s, b 300 s)` for the cycle `entry` describes — or `""`
     when its own process never recorded a stage (a record left by another cycle is never quoted).
     """
@@ -240,7 +289,12 @@ def _stage_note(lane: str, entry: dict) -> str:
         return ""
     before = ", ".join(f"{k} {v / 1000:,.0f} s" for k, v in sorted((doc.get("done") or {}).items(),
                                                                      key=lambda kv: -kv[1]))
-    return (f" in stage {doc['stage']} ({max(0.0, time.time() - float(doc.get('stage_since') or 0)):,.0f} s in it"
+    step = f", step {doc['step']}" if doc.get("step") else ""          # the step inside it, when it has one
+    if gone:
+        return (f" — last recorded in stage {doc['stage']}{step}, entered "
+                f"{max(0.0, time.time() - float(doc.get('stage_since') or 0)):,.0f} s before this was noticed"
+                + (f" (before it: {before})" if before else ""))
+    return (f" in stage {doc['stage']}{step} ({max(0.0, time.time() - float(doc.get('stage_since') or 0)):,.0f} s in it"
             + (f"; before it: {before}" if before else "") + ")")
 
 
@@ -503,6 +557,14 @@ def fast_cycle(root: Path) -> dict:
     out = {"sessions": 0, "promoted": 0}
     try:
         out["swept"] = _queue.sweep_promotable()
+        # 🔑 A CAPTURE THAT RAN OUT OF TIME HANDED ITS TURN OVER, and it is written here: BEFORE the closes
+        # below, so a session's last turn is in its record when its page is rendered.
+        try:
+            from engram import handover as _handover
+            out["handover"] = _handover.drain(root)
+        except Exception as exc:                 # noqa: BLE001 — the rest of the cycle still runs
+            from engram import logs as _logs
+            _logs.swallowed("lanes", "writing the handed-over captures", exc, advisory=False)
         # 🔑 THE DAEMON CLOSES A SESSION: the SessionEnd hook only wrote a request (a terminal kills it at
         # ≈ 1.4–1.7 s); here every requested session that is OVER is torn down, plus the owner-death backstop.
         try:
@@ -791,6 +853,8 @@ def run_cycle_fresh(lane: str, root, stop=None) -> dict:
         # 🔑 THE CYCLE'S OWN WORDS FIRST, the code's dictionary entry last. The entry for exit 1, 2 or 3 is
         # 201–203 characters and the lane record kept 200, so the record held none of what the cycle said.
         exited = f"exited {_exits.describe(p.returncode)}"
+        if p.returncode < 0:                                   # killed by a signal — it said nothing itself
+            exited += _stage_note(lane, _read_lane(lane), gone=True)
         return {"pid": p.pid, "rc": p.returncode,
                 "error": (f"{lane} cycle failed: {said}{' — at ' + where if where else ''} · {exited}" if said
                           else f"{lane} cycle {exited}")}
@@ -871,6 +935,95 @@ def _collect(pid: int) -> None:
         pass                                             # silent-ok: not our child — another process reaps it
 
 
+def _service_path() -> Path:
+    return _state_dir() / "service.json"
+
+
+def _read_service() -> dict:
+    try:
+        doc = json.loads(_service_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}                                     # silent-ok: no service has recorded itself here yet
+    return doc if isinstance(doc, dict) else {}
+
+
+def _write_service(doc: dict) -> None:
+    try:
+        from engram import paths
+        paths.atomic_write(_service_path(), json.dumps(doc), private=True)
+    except Exception as exc:                          # a status record may never stop the daemon it describes
+        from engram import logs as _logs
+        _logs.swallowed("lanes", "recording the service's stop or start", exc, advisory=False)
+
+
+def record_service_stop(pid: int, started: "int | None" = None) -> None:
+    """The daemon is ending in an ORDERLY way — a stop signal, an asked-for exit, its run finished. Records
+    who and when, and which cycles were ALIVE at this moment: only those were cut off by the stop.
+    """
+    alive: dict[str, list] = {}
+    for lane in LANES:
+        entry = _read_lane(lane) if _lane_path(lane).exists() else {}
+        if entry.get("running_pid") and _cycle_running(entry):
+            alive[lane] = [entry.get("running_pid"), entry.get("running_since")]
+    doc = _read_service()
+    doc["stop"] = {"at": time.time(), "pid": int(pid), "started": started, "alive": alive}
+    _write_service(doc)
+
+
+def _stopped_with_its_service(lane: str, entry: dict) -> bool:
+    """Was THIS cycle alive when its service was asked to stop?"""
+    alive = ((_read_service().get("stop") or {}).get("alive") or {}).get(lane)
+    return bool(alive) and alive == [entry.get("running_pid"), entry.get("running_since")]
+
+
+def record_interrupted(lane: str, why: str) -> None:
+    """Close the mark of a cycle that did not fail: it was ended with its service. No error is counted; the
+    next cycle does the work.
+    """
+    try:
+        entry = _read_lane(lane)
+        for key in ("running_since", "running_pid", "running_started", "running_record"):
+            entry.pop(key, None)
+        entry["last_interrupted"], entry["last_interrupted_at"] = why[:LAST_ERROR_MAX], time.time()
+        _write_lane(lane, entry)
+    except Exception as exc:
+        from engram import logs as _logs
+        _logs.swallowed("lanes", f"recording that a {lane} cycle was interrupted", exc, advisory=False)
+
+
+def record_service_start(pid: int, started: "int | None" = None) -> "dict | None":
+    """A daemon takes the store. Returns what it found when the service BEFORE it ended without stopping —
+    and records it, for the one fault that says so — or `None`.
+    """
+    doc = _read_service()
+    mine = {"pid": int(pid), "started": started}
+    before = doc.get("daemon")
+    if before == mine:
+        return None
+    found = None
+    stop = doc.get("stop") or {}
+    if before and not (stop.get("pid") == before.get("pid") and stop.get("started") == before.get("started")):
+        in_flight: dict[str, str] = {}
+        for lane in LANES:
+            entry = _read_lane(lane) if _lane_path(lane).exists() else {}
+            if entry.get("running_pid") and not _cycle_running(entry):
+                where = _stage_note(lane, entry, gone=True)
+                in_flight[lane] = where
+                record_interrupted(lane, f"the service ended without stopping while this {lane} cycle ran{where}")
+        found = doc["unclean_end"] = {"noticed_at": time.time(), "in_flight": in_flight}
+    doc["daemon"] = mine
+    _write_service(doc)
+    return found
+
+
+def unclean_end(window_s: float = 86400.0) -> "dict | None":
+    """The service's last end without a stop, while it is news (24 h) — for `health.verdict`."""
+    found = _read_service().get("unclean_end")
+    if not isinstance(found, dict) or time.time() - float(found.get("noticed_at") or 0) >= window_s:
+        return None
+    return found
+
+
 def reap_overdue(lane: str) -> bool:
     """the hang backstop for a cycle no thread is waiting on (one detached across a re-exec). Past its
     lane's `ceiling_s` it is killed and recorded; a recorded cycle whose process is gone without
@@ -884,7 +1037,12 @@ def reap_overdue(lane: str) -> bool:
         return False
     if not _cycle_running(entry):
         _collect(pid)
-        record_completion(lane, 0, error=f"{lane} cycle (pid {pid}) ended without recording its completion")
+        if _stopped_with_its_service(lane, entry):         # asked to stop while it ran: interrupted, not failed
+            record_interrupted(lane, f"{lane} cycle (pid {pid}) was stopped with the service"
+                                     + _stage_note(lane, entry, gone=True))
+            return False
+        record_completion(lane, 0, error=f"{lane} cycle (pid {pid}) ended without recording its completion"
+                                         + _stage_note(lane, entry, gone=True))    # and WHERE it was
         return True
     if awake_running_s(lane, entry) < ceiling_s(lane):     # awake time, never the night a laptop slept
         return False

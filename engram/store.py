@@ -11,6 +11,7 @@ from pathlib import Path
 from engram import schema as _schema
 from engram.chain import content_hash
 from engram.paths import atomic_write, atomic_write_stream, partial_path  # their one home
+from engram.termtable import TermTable
 
 _WIKILINK = re.compile(r"\[\[([a-z0-9][a-z0-9-]*)\]\]")
 
@@ -494,7 +495,19 @@ def _sorted_json_chunks(rec: dict):
     for i, k in enumerate(sorted(rec)):
         v = rec[k]
         yield ("" if i == 0 else ", ") + _json.dumps(k) + ": "
-        if isinstance(v, dict) and v:
+        if isinstance(v, TermTable):
+            yield "{"
+            batch: dict = {}
+            first = True
+            for term, count in v.sorted_items():
+                batch[term] = count
+                if len(batch) == _JSON_BATCH:
+                    yield ("" if first else ", ") + _json.dumps(batch, sort_keys=True)[1:-1]
+                    batch, first = {}, False
+            if batch:
+                yield ("" if first else ", ") + _json.dumps(batch, sort_keys=True)[1:-1]
+            yield "}"
+        elif isinstance(v, dict) and v:
             keys = sorted(v)
             yield "{"
             for b in range(0, len(keys), _JSON_BATCH):
@@ -554,6 +567,19 @@ def _row_keywords_ranked(page: "Page", doc_freq: dict[str, int], total: int,
     scored.sort(key=lambda s: (-s[0], s[1]))       # best score first, then stable by name
     top = scored[:MAX_ROW_KEYWORDS]
     return [term for _score, term in top], ([-top[-1][0], top[-1][1]] if len(top) == MAX_ROW_KEYWORDS else None)
+
+
+def _own_counts(table: "TermTable", page: "Page", counts: dict) -> dict:
+    """how many unsearched pages hold each term the ranking of `page`'s row LOOKS UP, fetched from the on-
+    disk table in one go: the page's own terms (`_row_keywords_ranked`) and the terms of the questions
+    asked of it (`_row_ask_keywords_ranked`). The answer refuses any other term (`termtable.OwnCounts`),
+    so a lookup added to either ranking without its terms here fails the build instead of reading as *in
+    no page*.
+    """
+    asked = set(counts)
+    for ask in page.contexts or ():
+        asked |= _terms(ask)
+    return table.of(asked)
 
 
 def _row_ask_keywords(page: "Page", doc_freq: dict[str, int], total: int, taken: set[str]) -> list[str]:
@@ -1011,8 +1037,14 @@ class Store:
         import stat
         if os.name == "nt" or not self.root.exists():
             return True
-        paths = [self.root, *self.root.rglob("*")]
-        return all(stat.S_IMODE(os.stat(p).st_mode) & 0o077 == 0 for p in paths)
+        for p in [self.root, *self.root.rglob("*")]:
+            try:
+                mode = os.stat(p).st_mode
+            except FileNotFoundError:
+                continue                    # silent-ok: removed since it was listed — nothing is left for anyone to read
+            if stat.S_IMODE(mode) & 0o077:
+                return False
+        return True
 
     def _admit(self, path: Path) -> "Page | None":
         """Parse AND classify one page for a walk — `None`, recorded, if it cannot be."""
@@ -1824,9 +1856,10 @@ class Store:
 
     _DOCFREQ_STAMP = ".doc-frequencies.json"
 
-    def _accumulate_doc_freq(self, entries, *, deep: bool, scored_ns, known=None) -> tuple[dict, dict, dict]:
+    def _accumulate_doc_freq(self, entries, *, deep: bool, scored_ns, known=None,
+                             unsearched: "TermTable | None" = None) -> tuple[dict, dict, dict]:
         """`(df, n, counts)` — THE ONE DEFINITION of the corpus's term statistics."""
-        df: dict[bool, dict[str, int]] = {True: {}, False: {}}
+        df: dict = {True: ({} if unsearched is None else unsearched), False: {}}
         n: dict[bool, int] = {True: 0, False: 0}
         counts: dict[str, dict[str, int]] = {}
         for page in entries:
@@ -1836,6 +1869,9 @@ class Store:
                 continue
             # `known`: a ledger's counts for an unchanged page file; the sidecar read is the same answer.
             c = known[page.name] if known and page.name in known else self._term_counts_for(page)
+            if un and unsearched is not None:
+                unsearched.add(c)                                  # counted on disk
+                continue
             tgt = df[un]
             for term in c:
                 tgt[term] = tgt.get(term, 0) + 1
@@ -1894,7 +1930,15 @@ class Store:
                 return raw["c"]
         except (OSError, ValueError, KeyError):
             pass                            # silent-ok: any miss recomputes — see the docstring
-        counts = _term_counts_of(page.path)
+        try:
+            counts = _term_counts_of(page.path)
+        except FileNotFoundError as exc:
+            # The page was removed after this build listed it: a thread grown under a new name, a merge, a rename.
+            # Every other reader of this walk takes a page deleted under it as empty (`Page.raw`); this one opened
+            # the file bare, and three slow cycles died here. The next build no longer lists the page.
+            from engram import logs as _logs
+            _logs.swallowed("store", f"counting the terms of {page.path.name}, removed since this build listed it", exc)
+            return {}
         try:
             d = self.root / self._TERMS_DIR
             d.mkdir(parents=True, exist_ok=True)
@@ -1907,11 +1951,15 @@ class Store:
             _logs.swallowed("store", "writing a term sidecar", exc)
         return counts
 
-    def build_index(self, *, deep: bool = False, stats: dict | None = None) -> int:
+    def build_index(self, *, deep: bool = False, stats: dict | None = None, step=None) -> int:
         """Write the DERIVED `index.md` router; return the number of pages indexed."""
         import time as _time
         _cpu0 = _time.process_time()
         _opened_before = _PARSE_COUNTS["disk"]
+        # the build names its own steps to whoever is timing it (the slow cycle's `lanes.Stages.step`), so
+        # the cycle's record says which part of the build took the time and the memory. No caller, no cost.
+        _step = step or (lambda _name: None)
+        _step("inputs")
         _walk = self._input_walk()                      # the build's ONE walk of its inputs
         fingerprint = self._index_fingerprint(_walk)
 
@@ -1938,6 +1986,7 @@ class Store:
         if stats is not None:
             stats["ledger"] = _led is not None
         _known_threads: dict = {}
+        _step("pages")
         if _led is not None:
             entries, _known_counts, _ctx_keys, _known_threads, _rederived = self._pages_from_ledger(_led, _stamps, _page_stamps)
             if stats is not None:
@@ -1961,12 +2010,17 @@ class Store:
         _threads = {pg.name: (_known_threads[pg.name] if pg.name in _known_threads else _open_thread_of(pg))
                     for pg in entries if pg.kind == "session-frame"}
         _scored_ns = {ns for ns in NAMESPACES if deep or ns not in UNSEARCHED}
+        _step("term-counts")
+        # the unsearched half of the term table lives ON DISK for the build that ranks against it (the deep
+        # one), and a page's row is ranked against the counts of its own terms (`_own_counts`). Closed after the rows.
+        _table = TermTable(self.root) if deep else None
         _df, _n, _counts = self._accumulate_doc_freq(entries, deep=deep, scored_ns=_scored_ns,
-                                                      known=_known_counts)
+                                                      known=_known_counts, unsearched=_table)
         self._save_doc_freq(fingerprint, _df, _n, deep=deep)
         # the manifest had no product reader once the ledger held each page's
         # (kind, mtime_ns, size); one left by an older build is removed — the ledger is the one home.
         (self.root / ".index-manifest.json").unlink(missing_ok=True)
+        _step("rows")
         _opened = _PARSE_COUNTS["disk"] - _opened_before
         if stats is not None:
             # 📏 `pages_parsed` is what this rebuild had to OPEN — the number
@@ -2052,8 +2106,8 @@ class Store:
                     for page in kw_by_kind[kind]:
                         _un = namespace in UNSEARCHED
                         _pc = _counts.get(page.name) or self._term_counts_for(page)
-                        keywords, asks = self._row_parts(page, _pc, _df[_un], _n[_un], None if _un else _rc,
-                                                         searched=not _un)
+                        keywords, asks = self._row_parts(page, _pc, _own_counts(_df[_un], page, _pc) if _un else _df[_un],
+                                                         _n[_un], None if _un else _rc, searched=not _un)
                         kw_lines.append(_index_row(page) + (" · kw:" + " ".join(keywords) if keywords else "")
                                         + (" · asks:" + " ".join(asks) if asks else ""))
                     kw_lines.append("")
@@ -2077,6 +2131,9 @@ class Store:
                 meta_lines.append(f"- [[{page.name}]] · {page.kind or ''} · {page.status} · "
                                   + ",".join(page.links))
             atomic_write(self.meta_index_path_for(namespace), "\n".join(meta_lines) + "\n")
+        if _table is not None:
+            _table.close()                                         # every row is ranked; nothing reads it after
+        _step("side-indexes")
         by_session: dict[str, list[Page]] = {}
         for page in entries:
             if page.session:
@@ -2115,7 +2172,9 @@ class Store:
                                 + _json.dumps(t, ensure_ascii=False))
         atomic_write(self.open_threads_index_path(), "\n".join(thread_lines) + "\n")
 
+        _step("ledger")
         self._save_ledger(_stamps, entries, _counts, _ctx_keys, _threads, _page_stamps)
+        _step("dedup")
         # the duplicate check's index moves WITH the pages: the same entries, ledes and start-of-build stamps
         # the ledger rows above are made of (a page the listing did not see gets no entry, and is read next time).
         try:

@@ -100,10 +100,11 @@ def verify_against_anchor(store: Store) -> bool:
     """
     sealed = sealed_roots(store)
     if not sealed:
-        return True                                      # nothing anchored yet — no commitment to violate
-    present = {e.this_hash for e in Chain(store.log_path).events()}
+        return True
+    wanted = {head for _root, heads in sealed for head in heads.values() if head != GENESIS}
+    present = {e.this_hash for e in Chain(store.log_path).each() if e.this_hash in wanted}
     for name in _sidechains(store):
-        present |= {e.this_hash for e in Chain(store.chain_path(name)).events()}
+        present |= {e.this_hash for e in Chain(store.chain_path(name)).each() if e.this_hash in wanted}
     for root, heads in sealed:
         if genesis_root(heads) != root:                  # the root must commit to its recorded heads
             return False
@@ -239,20 +240,40 @@ def upgrade_pending(store: Store) -> dict:
     return report
 
 
-def anchor_status(store: Store, root_hex: str) -> str:
-    """Report the Bitcoin-attestation status of a genesis root's.ots proof."""
-    path = store.root / "anchors" / f"{root_hex[:16]}.ots"
-    if not path.exists():
-        return "no proof on disk"
-    try:
-        from opentimestamps.core.serialize import BytesDeserializationContext
-        from opentimestamps.core.timestamp import Timestamp
-        ctx = BytesDeserializationContext(path.read_bytes())
-        ts = Timestamp.deserialize(ctx, bytes.fromhex(root_hex))
-        kinds = [type(a).__name__ for _, a in ts.all_attestations()]
-        return "pending (calendar aggregating; Bitcoin confirms in ~hours)" if "PendingAttestation" in kinds \
-            else f"attestations: {kinds}"
-    except Exception as exc:
-        from engram import logs as _logs
-        _logs.swallowed("anchor", "anchor status", exc, advisory=True)
-        return f"unreadable proof: {exc!r}"
+def resolve_root(store: Store, given: str) -> "str | None":
+    """The sealed root `given` names: its whole hex, or the start of exactly one root on record (every
+    surface prints the first 16 characters). `None` for anything else — a path, a typo, a start two
+    roots share.
+    """
+    want = (given or "").strip().lower()
+    if len(want) < 8 or any(ch not in "0123456789abcdef" for ch in want):
+        return None
+    hits = sorted({root for root, _heads in sealed_roots(store) if root.startswith(want)})
+    return hits[0] if len(hits) == 1 else None
+
+
+def summary(store: Store) -> dict:
+    """Every sealed root's verdict, counted: `{roots, confirmed, pending, faults, blocks, rows}` — `blocks`
+    the lowest and highest Bitcoin block named (or `None`), `rows` the verdicts that are NOT confirmed,
+    oldest first. ONE definition of what a proof says: `attestation_verdict`.
+    """
+    verdicts = [attestation_verdict(store, root) for root, _heads in sealed_roots(store)]
+    heights = [v["bitcoin_height"] for v in verdicts if v["verdict"] == "CONFIRMED"]
+    return {"roots": len(verdicts), "confirmed": len(heights),
+            "pending": sum(1 for v in verdicts if v["verdict"] == "PENDING"),
+            "faults": sum(1 for v in verdicts if v["fault"]),
+            "blocks": (min(heights), max(heights)) if heights else None,
+            "rows": [v for v in verdicts if v["verdict"] != "CONFIRMED"]}
+
+
+def last_anchor(store: Store) -> dict:
+    """The newest sealed root as `anchor` reports one: `{root, chains, ots}` — `ots` its proof's path when
+    the file is on disk. What the once-a-day pass records when its anchor step already ran today: the
+    step that ran, never the skipped step's empty answer.
+    """
+    sealed = sealed_roots(store)
+    if not sealed:
+        return {"root": "", "chains": [], "ots": None}
+    root, heads = sealed[-1]
+    path = _proof_path(store, root)
+    return {"root": root, "chains": sorted(heads), "ots": str(path) if path.exists() else None}

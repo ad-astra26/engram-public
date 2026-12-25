@@ -299,7 +299,7 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
     chain = Chain(store.log_path)
     auto_atomized: list[str] = []
     merged: list[str] = []
-    pages = store.build_index(deep=True)
+    pages = store.build_index(deep=True, step=_stages.step)    # the build's own steps, in this cycle's record
     _stages.enter("seal")
     newly_sealed = seal_changed(store, chain)
     _stages.enter("attestations")
@@ -433,6 +433,10 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
             "reclaimed %d abandoned claim(s) — a worker died mid-drain and nothing else would have "
             "handed them back", out_maint["reclaimed"])
     status["stage_ms"] = _stages.close()                       # where this cycle's time went
+    status["stage_mem"], status["stage_steps"] = _stages.mem, _stages.steps   # and its memory, by stage and step
+    status["peak_mb"], status["peak_at"] = _stages.peak_mb, _stages.peak_at
+    from engram import procs as _procs_mem
+    status["memory_cap_mb"] = _procs_mem.memory_cap_mb()       # the cap this cycle ran under, as the kernel applies it
     atomic_write(store.root / "daemon_status.json", json.dumps(status, indent=2))
     from engram import telemetry
     telemetry.record(store, "tick", status)   # log the snapshot for the article's real numbers
@@ -444,8 +448,11 @@ def daily_boundary(root: Path, stamp: bool = True) -> dict:
     """The once-a-day cadence: seal a genesis block + Bitcoin-anchor it, and run the embedding-backed link
     pass (too heavy for the hourly tick).
     """
+    from engram import lanes as _lanes_day
+    stages = _lanes_day.Stages.resumed(_lanes_day.SLOW)
+    _enter = stages.enter if stages is not None else (lambda name: None)
     from engram import vault
-    from engram.anchor import anchor, upgrade_pending as anchor_upgrade
+    from engram.anchor import anchor, last_anchor, upgrade_pending as anchor_upgrade
     from engram.links import suggest_links
     store = Store(root)
     cfg = config.load(root)
@@ -456,23 +463,28 @@ def daily_boundary(root: Path, stamp: bool = True) -> dict:
     anchoring_on = cfg.enables("anchor")
     timings: dict[str, float] = {}                # every component names its own cost
     _t = time.perf_counter()
-    a = anchor(store, stamp=stamp and anchoring_on) if "anchor" not in done \
-        else {"root": "", "ots": False, "chains": []}
+    _enter("daily-anchor")
+    a = anchor(store, stamp=stamp and anchoring_on) if "anchor" not in done else last_anchor(store)
     if "anchor" not in done:
         _mark_daily(store, "anchor")
     timings["anchor"] = round(time.perf_counter() - _t, 3); _t = time.perf_counter()
     embeddings_on = cfg.enables("embeddings")
-    links = suggest_links(store, backend="embed") if embeddings_on else []
+    _enter("daily-links")
+    _step = stages.step if stages is not None else None       # the pass says which of its parts it is in
+    links = suggest_links(store, backend="embed", step=_step) if embeddings_on else []
     timings["embed_links"] = round(time.perf_counter() - _t, 3); _t = time.perf_counter()
+    _enter("daily-anchor-upgrade")
     upgrade = anchor_upgrade(store) if ("upgrade" not in done and anchoring_on) \
         else {"skipped": "profile" if not anchoring_on else "done today"}
     if "upgrade" not in done:
         _mark_daily(store, "upgrade")
     timings["upgrade"] = round(time.perf_counter() - _t, 3); _t = time.perf_counter()
+    _enter("daily-backup")
     backup_path = vault.backup(store.root) if ("backup" not in done and cfg.backup_enabled) else None
     if "backup" not in done:
         _mark_daily(store, "backup")
     timings["backup"] = round(time.perf_counter() - _t, 3); _t = time.perf_counter()
+    _enter("daily-paraphrases")
     paraphrases = None
     if "paraphrases" not in done:
         try:
@@ -482,6 +494,8 @@ def daily_boundary(root: Path, stamp: bool = True) -> dict:
         except Exception as exc:              # a maintenance extra may never fail the daily run
             logs.swallowed("daemon", "measuring the paraphrase recall set", exc, advisory=False)
     timings["paraphrases"] = round(time.perf_counter() - _t, 3)
+    if stages is not None:
+        stages.close()                                # the once-a-day work is over: the record says no stage
     status = {"anchored_root": a["root"][:16], "ots": bool(a["ots"]),
               "chains": a["chains"], "backup": str(backup_path) if backup_path else (
                   "off by config (backup_enabled)" if not cfg.backup_enabled else "(already done today)"),
@@ -491,6 +505,8 @@ def daily_boundary(root: Path, stamp: bool = True) -> dict:
               "paraphrases": (paraphrases or {}).get("rate") if paraphrases else ("done today" if "paraphrases" in done else "not configured"),
               "embed_suggestions": len(links) if embeddings_on else None,
               "timings": timings,
+              # where the parts' own time went, and the memory held there (`lanes.Stages.step`) — the link pass's
+              "steps": {k: v for k, v in (stages.steps if stages is not None else {}).items() if k.startswith("daily-")},
               "ots_upgrade": upgrade,
               "anchoring": ("disabled (stamp=False)" if not stamp else
                             "enabled" if anchoring_on else f"disabled (profile={cfg.profile})")}
@@ -658,6 +674,12 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
     _started = _procs.started_at(os.getpid())
     (store.root / "daemon.pid").write_text(
         str(os.getpid()) if _started is None else f"{os.getpid()} {_started}", encoding="utf-8")
+    # The service BEFORE this one: did it stop, or did it end without stopping? Its cycles' marks are read by that.
+    from engram import lanes as _lanes_svc
+    _ended = _lanes_svc.record_service_start(os.getpid(), _started)
+    if _ended is not None:
+        logs.get("daemon").error("the service before this one ended without stopping; in flight: %s",
+                                 ", ".join(f"{k}{v}" for k, v in _ended["in_flight"].items()) or "no cycle")
     # the control socket. `None` if it cannot be bound — the API is an accelerator, and a daemon
     # that cannot open it must still run its cadence.
     server = control.listen(root) if max_ticks is None else None
@@ -725,6 +747,12 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
     except _Shutdown:
         stopping = True               # asked to exit (`engram update`): drain like a release move, then do NOT re-exec
     finally:
+        # An ORDERLY end — a stop signal (`sys.exit(0)` above), an asked-for exit, the run finished — leaves its mark,
+        # with the cycles alive at this moment. A crash leaves none, and the next daemon says so. A release move is
+        # the same service going on in the same process: no stop.
+        _ending = sys.exc_info()[0]
+        if not moved and (_ending is None or issubclass(_ending, (SystemExit, KeyboardInterrupt, _Shutdown))):
+            _lanes_svc.record_service_stop(os.getpid(), _started)
         lane_stop.set()               # ask the lane threads to finish their current wait and exit
         if moved or stopping:
             _drain_lanes(list(lane_threads.values()))

@@ -141,6 +141,18 @@ class Event:
     hlc: str | None = None
 
 
+def _text_from(path: Path, start: int = 0) -> str:
+    """The text of a chain file from byte `start` to its end — the ONE place `Chain._read` takes the file's
+    content, so what a read cost is countable. `start` is the first byte of a line (a fold's recorded
+    position).
+    """
+    if not start:
+        return path.read_text()
+    with path.open("rb") as fh:
+        fh.seek(start)
+        return fh.read().decode()
+
+
 def _event_of_line(raw: bytes) -> "Event | None":
     """One COMPLETE chain line → its `Event`; `None` when it is not a record — skipped exactly as `_read`
     skips it. The ONE parse `Chain.fold` makes per line, so its cost is countable.
@@ -149,6 +161,21 @@ def _event_of_line(raw: bytes) -> "Event | None":
         return Event(**json.loads(raw))
     except (ValueError, TypeError):
         return None
+
+
+def _records(path: Path):
+    """Every non-blank line of a chain file, in order, as `(line number, raw bytes, Event or None)` — ONE
+    pass that keeps nothing. `None` marks a line that is not a record, by the same parse `Chain.fold`
+    makes. A file that cannot be opened has no lines.
+    """
+    try:
+        fh = path.open("rb")
+    except OSError:
+        return                                        # silent-ok: an absent file is an empty chain, as `_read` has it
+    with fh:
+        for lineno, raw in enumerate(fh, 1):
+            if raw.strip():
+                yield lineno, raw, _event_of_line(raw)
 
 
 def _line_ending_at(fh, offset: int) -> bytes:
@@ -221,7 +248,7 @@ class Chain:
     _TORN: dict = {}
     _CACHE_MAX = 32
     #: filtered reads (`events(contains=…)`), keyed `(path, text)` and validated by the same `(size, mtime)`.
-    _FCACHE: dict[tuple[Path, str], tuple[tuple[int, int], list[Event]]] = {}
+    _FCACHE: dict[tuple[Path, str, int], tuple[tuple[int, int], list[Event]]] = {}
 
     @classmethod
     def _forget_cached_reads(cls) -> None:
@@ -232,7 +259,7 @@ class Chain:
         cls._FCACHE.clear()
 
     @staticmethod
-    def _read(path: Path, contains: str | None = None) -> list[Event]:
+    def _read(path: Path, contains: str | None = None, start: int = 0) -> list[Event]:
         try:
             st = path.stat()
         except OSError:
@@ -243,12 +270,14 @@ class Chain:
         if hit is not None and hit[0] == rev:
             return hit[1]                    # a superset of any `contains` filter
         if contains is not None:
-            fhit = Chain._FCACHE.get((path, contains))
+            fhit = Chain._FCACHE.get((path, contains, start))
             if fhit is not None and fhit[0] == rev:
-                return fhit[1]
+                return fhit[1]               # the same filtered read of an unchanged file
+        else:
+            start = 0
         events: list[Event] = []
         torn: list[tuple[Path, int, str]] = []
-        for lineno, ln in enumerate(path.read_text().splitlines(), 1):
+        for lineno, ln in enumerate(_text_from(path, start).splitlines(), 1):
             if not ln.strip():
                 continue
             if contains is not None and contains not in ln:
@@ -261,21 +290,13 @@ class Chain:
             # A FILTERED read is never the chain: kept apart from `_CACHE`, and its torn lines are not recorded.
             if len(Chain._FCACHE) >= Chain._CACHE_MAX:
                 Chain._FCACHE.clear()
-            Chain._FCACHE[(path, contains)] = (rev, events)
+            Chain._FCACHE[(path, contains, start)] = (rev, events)   # keyed on where the read began
             return events
         Chain._TORN[path] = torn
         if len(Chain._CACHE) >= Chain._CACHE_MAX:
             Chain._CACHE.clear()
         Chain._CACHE[path] = (rev, events)
         return events
-
-    def torn_lines(self) -> list[tuple[Path, int, str]]:
-        """`(file, line, first bytes)` of every line in this chain that is NOT a record."""
-        out: list[tuple[Path, int, str]] = []
-        for f in self._device_files():
-            self._read(f)
-            out.extend(Chain._TORN.get(f, []))
-        return out
 
     def _migrate_locked(self) -> Path:
         """Move a legacy single-file chain into this device's slot. Caller MUST hold `_exclusive`."""
@@ -297,13 +318,15 @@ class Chain:
         """The TOTAL order, and it must be computable identically on every machine."""
         return (ev.hlc is not None, ev.hlc or "", dev, ev.seq)
 
-    def events(self, contains: str | None = None) -> list[Event]:
+    def events(self, contains: str | None = None, start: int | None = None) -> list[Event]:
         """Every device's events in ONE order, identical on every machine."""
         files = self._device_files()
 
         def read(f):                         # the unfiltered call keeps its one-argument shape
             return self._read(f) if contains is None else self._read(f, contains)
         if len(files) == 1:
+            if contains is not None and start:
+                return self._read(files[0], contains, start)
             return read(files[0])
         rows = [(self._sort_key(ev, f.stem), ev)
                 for f in files for ev in read(f)]
@@ -322,7 +345,7 @@ class Chain:
         """Where a fold of this chain keeps its checkpoint: `<store>/.folds/<name>.json`."""
         return self._store_root() / ".folds" / f"{name}.json"
 
-    def fold(self, checkpoint: Path, version: str, init, step):
+    def fold(self, checkpoint: Path, version: str, init, step, positions: bool = False):
         """`step(state, event)` over every event, from `init` — resumed from `checkpoint` when that is provably
         safe.
         """
@@ -330,7 +353,7 @@ class Chain:
         if len(files) != 1:
             state = init()
             for ev in self.events():                # multi-device: the merged total order, never resumed
-                state = step(state, ev)
+                state = step(state, ev, None) if positions else step(state, ev)
             return state
         f = files[0]
         ck = None
@@ -357,12 +380,14 @@ class Chain:
             fh.seek(start)
             data = fh.read()
         end = data.rfind(b"\n") + 1                 # complete lines only — a torn tail waits for its newline
+        pos = start
         for raw in data[:end].split(b"\n"):
+            here, pos = pos, pos + len(raw) + 1     # where this line starts; the next one starts after its newline
             if not raw.strip():
                 continue
             ev = _event_of_line(raw)
             if ev is not None:
-                state = step(state, ev)
+                state = step(state, ev, here) if positions else step(state, ev)
         if end:
             tail_sha = _sha(data[data.rfind(b"\n", 0, end - 1) + 1:end])
         if (end or not resumed) and not _readonly():
@@ -482,14 +507,32 @@ class Chain:
 
     def verify(self) -> bool:
         """True iff EVERY device's chain recomputes exactly (tamper-evident)."""
+        return self.check()[0]
+
+    def each(self):
+        """Every record of this chain from ONE pass over each device's file, keeping nothing — for a reader
+        that asks one thing of each record and needs no chain afterwards. File order per device, never the
+        merged order `events` gives; a line that is not a record is skipped, as everywhere.
+        """
         for f in self._device_files():
-            prev = GENESIS
-            for i, ev in enumerate(self._read(f)):
+            for _lineno, _raw, ev in _records(f):
+                if ev is not None:
+                    yield ev
+
+    def check(self) -> "tuple[bool, int, list[tuple[Path, int, str]]]":
+        """`(verifies, records, torn lines)` from ONE pass over each device's file, keeping nothing."""
+        ok, records, torn = True, 0, []
+        for f in self._device_files():
+            prev, i = GENESIS, 0
+            for lineno, raw, ev in _records(f):
+                if ev is None:
+                    torn.append((f, lineno, raw.decode(errors="replace").rstrip("\r\n")[:80]))
+                    continue
                 expect = _event_hash(ev.seq, ev.kind, ev.page, ev.content_hash, ev.ts, prev, ev.hlc)
                 if not (ev.seq == i and ev.prev_hash == prev and ev.this_hash == expect):
-                    return False
-                prev = ev.this_hash
-        return True
+                    ok = False
+                prev, i, records = ev.this_hash, i + 1, records + 1
+        return ok, records, torn
 
     def sealed_keys(self) -> set[tuple[str, str]]:
         """Every `(page, content_hash)` pair the chain carries, from ONE read."""
@@ -506,12 +549,11 @@ def verify_all(store) -> list[dict]:
     for name in store.chain_names():
         chain = store.chain_for(name)
         try:
-            events = chain.events()
-            ok = chain.verify()
-            torn = [(str(f.relative_to(store.root)), ln) for f, ln, _ in chain.torn_lines()]
+            ok, records, torn_at = chain.check()       # one pass, nothing kept: the sweep counts, it does not read
+            torn = [(str(f.relative_to(store.root)), ln) for f, ln, _ in torn_at]
         except Exception as exc:  # silent-ok: REPORTED in the row — `ok=False` and the exception text in `torn`; a sweep names, never dies
-            events, ok, torn = [], False, [(f"{name}: {type(exc).__name__}: {exc}", 0)]
-        out.append({"name": name, "ok": ok, "events": len(events), "torn": torn})
+            records, ok, torn = 0, False, [(f"{name}: {type(exc).__name__}: {exc}", 0)]
+        out.append({"name": name, "ok": ok, "events": records, "torn": torn})
     # A chain the store's OWN records say must exist, and which does not, is a fault — deleting it is not "fewer
     # chains". The FORMAT file is sealed on `store`; every saved page is sealed on `log` at save.
     # Before this, deleting `chains/` passed as soon as any other chain survived (found when `log` began to fill at save).

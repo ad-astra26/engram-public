@@ -64,9 +64,9 @@ def test_init_stamps_a_new_store_current_and_an_old_one_format_1(tmp_path, monke
 
 
 def test_a_store_with_no_FORMAT_file_is_the_format_its_content_shows(store, capsys):
-    """🔴. A store made by code other than `init` has no FORMAT file. Pages with a `log` chain: format 2,
-    runs. Pages with NO `log` chain: format 1, the one store that owes the sealing step — still refused
-    until migrated.
+    """A store made by code other than `init` has no FORMAT file. Pages with a `log` chain: format 2, runs.
+    Pages with NO `log` chain: format 1, the one store that owes the sealing step — still refused until
+    migrated.
     """
     import shutil
     (store / storefmt.FORMAT_FILE).unlink()

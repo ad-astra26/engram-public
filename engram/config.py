@@ -159,7 +159,8 @@ def _comment_start(rest: str) -> int:
     return -1
 
 
-def edit_key(path: Path, key: str, value: object, table: str | None = None, header: str = "") -> Path:
+def edit_key(path: Path, key: str, value: object, table: str | None = None, header: str = "",
+             adopt_default: bool = False) -> Path:
     """Set ONE key in a TOML file by editing its ONE line — the only writer of engram's config files."""
     import copy
     from engram import paths
@@ -200,11 +201,17 @@ def edit_key(path: Path, key: str, value: object, table: str | None = None, head
                 tail = (gap or " ") + rest[c:]
             lines[hit] = f"{m.group(1)}{key}{m.group(2)}{rendered}{tail}{m.group(4) or chr(10)}"
         else:
-            kv = [i for i in range(start, end) if lines[i].strip() and not lines[i].lstrip().startswith("#")]
-            at = (kv[-1] + 1) if kv else start
-            if at > 0 and not lines[at - 1].endswith("\n"):
-                lines[at - 1] += "\n"
-            lines.insert(at, f"{key} = {rendered}\n")
+            default_line = re.compile(rf"^[^\S\n]*#[^\S\n]*{re.escape(key)}[^\S\n]*=")
+            held = [i for i in range(start, end) if default_line.match(lines[i])] if adopt_default else []
+            if held:
+                eol = "\r\n" if lines[held[0]].endswith("\r\n") else "\n"
+                lines[held[0]] = f"{key} = {rendered}{eol}"
+            else:
+                kv = [i for i in range(start, end) if lines[i].strip() and not lines[i].lstrip().startswith("#")]
+                at = (kv[-1] + 1) if kv else start
+                if at > 0 and not lines[at - 1].endswith("\n"):
+                    lines[at - 1] += "\n"
+                lines.insert(at, f"{key} = {rendered}\n")
         new_text = "".join(lines)
     try:
         after = tomllib.loads(new_text)
@@ -381,7 +388,8 @@ class Config:
     #: the PUBLIC site this box deploys (`https://engram.is`): the slow tick checks it serves the commit's bytes.
     #: Set only on that box (machine config); unset, nothing is checked and no `site-deployed` fault can exist.
     site_origin: str = ""
-    #: the address the site deploy ships to; the check fails, naming both, when DNS sends the public elsewhere.
+    #: where the site deploy ships to (an address, an ssh alias or a name — `site_check.addresses_of`); the check
+    #: fails, naming both, when DNS sends the public elsewhere.
     site_host: str = ""
     recall_eval_set: str = ""
 
@@ -464,12 +472,26 @@ class ConfigKeyError(ValueError):
     """An unknown setting name, or a value that cannot be its field's type."""
 
 
+def _unknown_setting(key: str, known) -> ConfigKeyError:
+    """What an unknown top-level name is told: its dotted name when a section declares it ( — the bare
+    `heavy_max_output_tokens` is what its own description invites a person to type), else every known
+    setting.
+    """
+    meant = [dotted for dotted, _d, _m in describe_sections() if dotted.split(SECTION_SEP, 1)[1] == key]
+    if meant:
+        return ConfigKeyError(f"unknown setting {key!r} — did you mean {' or '.join(meant)}? "
+                              f"A section's setting is named <section>{SECTION_SEP}<key>.")
+    return ConfigKeyError(f"unknown setting {key!r}. Known: {', '.join(sorted(known))} — and the section settings "
+                          f"`engram config` lists (<section>{SECTION_SEP}<key>)")
+
+
 def set_value(root: Path, key: str, raw: str) -> object:
     """Set ONE setting in `<root>/config.toml` and return the stored value."""
+    if SECTION_SEP in key:
+        return set_section_value(root, key, raw)          # `llm.heavy_max_output_tokens` — a section's setting
     known = {f.name: getattr(Config(), f.name) for f in fields(Config)}
     if key not in known:
-        raise ConfigKeyError(
-            f"unknown setting {key!r}. Known: {', '.join(sorted(known))}")
+        raise _unknown_setting(key, known)
     default = known[key]
     try:
         if isinstance(default, bool):                 # MUST precede int — bool is a subclass of int
@@ -501,6 +523,72 @@ def _toml_scalar(v: object) -> str:
 
 
 OWNED_SECTIONS = ("threads", "frames", "llm")        # `[llm]` is owned by `llm.config_block`
+
+
+#: what joins a section to its setting in the name the config commands take: `llm.heavy_max_output_tokens`.
+#: No top-level setting holds one, so the two kinds of name cannot collide.
+SECTION_SEP = "."
+
+
+def _owned_settings() -> dict:
+    """Each owned section's declared `SETTINGS` — named STATICALLY (see `owned_block`)."""
+    from engram import frames as _frames, llm as _llm, threads as _threads
+    return {"threads": _threads.SETTINGS, "frames": _frames.SETTINGS, "llm": _llm.SETTINGS}
+
+
+def _owned_values(root: Path, name: str) -> dict:
+    """A section's settings as its owner reads them now. Each reader is named STATICALLY: a call through a
+    module picked at run time is one `check_wiring` cannot see, and the reader would count as an orphan.
+    """
+    from engram import frames as _frames, llm as _llm, threads as _threads
+    return {"threads": _threads.settings, "frames": _frames.settings, "llm": _llm.settings}[name](root)
+
+
+def describe_sections() -> list[tuple[str, object, str]]:
+    """`(section.key, default, meaning)` for every setting a section declares — beside `describe`, which
+    lists the top-level ones. Derived from each owner's `SETTINGS`, so a setting added there is
+    settable, readable and listed.
+    """
+    owned = _owned_settings()
+    return [(f"{name}{SECTION_SEP}{key}", default, meaning)
+            for name in OWNED_SECTIONS for key, default, meaning in owned[name]]
+
+
+def _section_key(dotted: str) -> tuple[str, str]:
+    """`(section, key)` of a dotted name, or `ConfigKeyError` naming what there is."""
+    section, _sep, key = dotted.partition(SECTION_SEP)
+    if section not in OWNED_SECTIONS:
+        raise ConfigKeyError(f"unknown section {section!r} in {dotted!r}. Sections: {', '.join(OWNED_SECTIONS)} "
+                             f"(`engram config` lists every setting)")
+    known = [k for k, _d, _m in _owned_settings()[section]]
+    if key not in known:
+        raise ConfigKeyError(f"unknown setting {dotted!r}. [{section}] has: "
+                             f"{', '.join(f'{section}{SECTION_SEP}{k}' for k in known)}")
+    return section, key
+
+
+def section_value(root: Path, dotted: str) -> object:
+    """ONE section setting as the product reads it now — through its owner's own reader."""
+    section, key = _section_key(dotted)
+    return _owned_values(root, section)[key]
+
+
+def set_section_value(root: Path, dotted: str, raw: str) -> object:
+    """Set ONE section setting in `<root>/config.toml` and return the stored value."""
+    section, key = _section_key(dotted)
+    try:
+        if section == "llm":
+            from engram import llm as _llm
+            value: object = _llm.parse_setting(key, raw)
+        else:
+            try:
+                value = int(raw.strip())
+            except ValueError:
+                raise ValueError(f"[{section}] {key} must be an integer, got {raw!r}") from None
+    except ValueError as exc:
+        raise ConfigKeyError(str(exc)) from exc
+    edit_key(Path(root) / "config.toml", key, value, table=section, adopt_default=True)
+    return value
 
 
 def section_values(root, name: str, settings) -> dict[str, int]:

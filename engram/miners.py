@@ -1,4 +1,4 @@
-"""THE THREE LOOPS — what the daemon does with the queue. `Q3 –` ·."""
+"""THE THREE LOOPS — what the daemon does with the queue."""
 from __future__ import annotations
 
 import re
@@ -79,7 +79,7 @@ def reconcile_deletions(root: Path) -> dict:
 # ── 2 · FAILED ASK — repair the unreachable ───────────────────────────────────────────────────────
 
 def repair_failed_ask(root: Path, record: dict, propose) -> dict | None:
-    """Find an engram for a question that found nothing, and ADD the edge. Q3"""
+    """Find an engram for a question that found nothing, and ADD the edge."""
     from engram import context as _context
     subject = record.get("subject") or {}
     node_id = subject.get("id")

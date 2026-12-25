@@ -503,7 +503,7 @@ def is_a_human_ask(text: str) -> bool:
 
 
 def remember_failure(root: Path, ask: str, *, src: str = SRC_FAILURE, scrub=None) -> str | None:
-    """Record a FAILED ask — a context node whose interpretation has an **EMPTY `answers` list**. Q3"""
+    """Record a FAILED ask — a context node whose interpretation has an **EMPTY `answers` list**."""
     if not is_a_human_ask(ask):
         return None                        # the harness typed it, not a person
     # the other door: a failed ask that is MARKUP is a live question nobody

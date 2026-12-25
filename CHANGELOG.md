@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.9 — a hook has a time limit and a recorder never loses its turn to it; the upkeep cycle needs half the memory
+
+- **Every hook has a time limit.** Each command the plugin wires now carries one: 60 seconds for the session-start
+  card and for the hooks that record your session, 30 seconds for the hooks that speak to the model, 5 seconds for
+  the session-end signal. Before, a hook ran under the terminal's own default, ten minutes in Claude Code, so one
+  stalled hook could hold a turn that long. On our machine the slowest hook in four days took 20 seconds.
+  `scripts/install_session_hook.py`, for a terminal without the plugin, writes the same limits.
+- **A recorder that runs out of time hands its turn over.** The hook that records a prompt or a tool call gives up
+  by itself after 25 seconds, well before its limit. What it held is written to a file, and the daemon writes it into
+  the session's record within about a minute, once. A turn still waiting after ten minutes is a fault,
+  `capture-handover`, and `engram doctor` names the command that writes it. `engram doctor` also says when the plugin
+  your terminal loads carries no limits yet.
+- **The arc ask is short after the first time.** The request to write the session's arc is given whole once a
+  session and in one line after that; after a compaction it is whole again. A hook that has nothing to report no
+  longer prints a status line.
+- **The upkeep cycle needs about half the memory.** The index build ranks pages against a table kept on disk: on our
+  store its peak went from 1,510 MB to 773 MB, with the same rows. Verifying the chains reads each file once and keeps
+  none of them in memory.
+- **A cycle says where its memory went, and where it stopped.** The slow cycle records its memory by stage.
+  `engram doctor` shows how close the cycle ran to its service's memory cap and warns from 70%. A cycle that ended
+  without completing names the stage it was in. A cycle cut off because its service was stopped is recorded as
+  interrupted, not as failed. A page removed while the cycle was running no longer ends the cycle.
+- **`engram --help` shows the commands you type by hand.** The whole list is `engram help --all`, grouped.
+- **A setting inside a section is a setting.** `engram config-set`, `engram config-get` and `engram config` reach the
+  keys of `[llm]`, `[threads]` and `[frames]` as `<section>.<key>`.
+- **`engram anchor-status` says what a proof holds.** A proof that names a Bitcoin block is reported as confirmed in
+  that block; before, every proof read as pending. What is not a root on record is refused.
+- **A failed or refused tool call is on record** with where it was answered and why, in one line that holds no
+  argument value. `engram doctor` shows it.
+- **The gate on shell commands is a declared hook.** `engram doctor` says when it is missing. If the gate itself
+  fails, the failure is recorded and the command is not refused.
+- **Files changed before a session opened are not counted as its work.** They get their own label and do not make
+  the session owe an arc. A compaction is not treated as a new opening.
+- The check that runs at the end of every reply reads one session's lines, not the whole work record (on our store
+  193 ms became 63 ms).
+- No store migration in this release. After updating the engine, update the plugin (it is 0.1.36) and start a new
+  session: hooks are read when a session starts.
+
 ## 0.3.8 — a fault says what to do about it, and the tool door has every way out it names
 
 - **Every fault says what to do.** Under each fault `engram doctor` now shows one sentence of one honest kind: a

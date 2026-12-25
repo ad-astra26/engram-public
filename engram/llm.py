@@ -156,12 +156,58 @@ def tiers(store_root: Path | None = None) -> dict[str, list[str]]:
         value = cfg.get(key)
         if value is None:
             value = [legacy[key]] if legacy.get(key) else list(default)
-        if isinstance(value, str):
-            value = [value]
-        if not (isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
-            raise ValueError(f"[llm] {key} must be a non-empty list of model names, got {value!r}")
-        out[key] = [v.strip() for v in value]
+        out[key] = _checked_models(key, value)
     return out
+
+
+def _checked_models(key: str, value) -> list[str]:
+    """A tier's candidates, or `ValueError` naming the setting. ONE check: `tiers` reads through it and
+    `parse_setting` writes through it, so the command cannot store what the reader refuses.
+    """
+    if isinstance(value, str):
+        value = [value]
+    if not (isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
+        raise ValueError(f"[llm] {key} must be a non-empty list of model names, got {value!r}")
+    return [v.strip() for v in value]
+
+
+def _checked_cap(key: str, value) -> int:
+    """An output cap, or `ValueError` naming the setting — the reader's check and the writer's, as above."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"[llm] {key} must be a positive integer, got {value!r}")
+    return value
+
+
+def settings(store_root: Path | None = None) -> dict:
+    """Every `[llm]` setting as the product reads it NOW — each through its own reader, so the legacy keys
+    a tier falls back to are in the answer. What `engram config` and `config-get` show.
+    """
+    cfg, default = _store_config(store_root).get("llm", {}), {k: d for k, d, _m in SETTINGS}
+    out: dict = dict(tiers(store_root))
+    for key in default:
+        if key.endswith("_reasoning"):
+            out[key] = reasoning_level(key.removesuffix("_reasoning"), store_root)
+        elif key.endswith("_max_output_tokens"):
+            out[key] = _checked_cap(key, cfg.get(key, default[key]))
+    return {key: out[key] for key in default}
+
+
+def parse_setting(key: str, raw: str):
+    """The value `engram config-set llm.<key> <raw>` stores, or `ValueError` saying what is accepted."""
+    if key in ("light", "heavy"):
+        return _checked_models(key, [part.strip() for part in raw.split(",") if part.strip()])
+    if key.endswith("_reasoning"):
+        word = raw.strip().lower()
+        if word in ("false", "off", "none", "no"):
+            return False
+        if word in _EFFORTS:
+            return word
+        raise ValueError(f"[llm] {key} must be false or one of {' / '.join(_EFFORTS)}, got {raw!r}")
+    try:
+        number = int(raw.strip())
+    except ValueError:
+        raise ValueError(f"[llm] {key} must be a positive integer, got {raw!r}") from None
+    return _checked_cap(key, number)
 
 
 def config_block(values: dict | None = None) -> str:
@@ -373,10 +419,7 @@ def max_output_tokens(op: str, store_root: Path | None = None) -> int:
     if OP_NEEDS.get(op, "") == "lookup":
         return LOOKUP_MAX_OUTPUT_TOKENS
     key = f"{_tier_of(op)}_max_output_tokens"
-    value = _store_config(store_root).get("llm", {}).get(key, dict((k, d) for k, d, _m in SETTINGS)[key])
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError(f"[llm] {key} must be a positive integer, got {value!r}")
-    return value
+    return _checked_cap(key, _store_config(store_root).get("llm", {}).get(key, dict((k, d) for k, d, _m in SETTINGS)[key]))
 
 
 def _fetch_thinking(base_url: str, key: str, model: str, timeout: int = 15) -> list:

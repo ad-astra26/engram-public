@@ -168,16 +168,27 @@ def verdict(root: Path) -> "list[Fault]":
                                  brief=f"the {lane} lane is {state}",
                                  todo=_lane_todo(lane, state, why)))
             elif blk.get("errors_24h"):
-                said = (f"{blk['errors_24h']} {lane} cycle(s) failed or were killed in 24 h — that work did "
-                        f"not happen")
                 # the evidence is the last failure in the cycle's own words — the count alone sent
                 # a reader to the logs. The short line stays the count; nothing here can be run, so the row says so.
                 last, at = blk.get("last_error"), blk.get("last_error_at")
                 since = bool(at and blk.get("last_completed") and blk["last_completed"] > at)
+                # What a session is TOLD says which it is: the lane has done the work since, or it has not.
+                said = (f"{blk['errors_24h']} {lane} cycle(s) failed or were killed in 24 h — "
+                        + ("the lane has completed since" if since else "that work did not happen"))
                 todo = ("Nothing to run: " + ("the lane has completed since, and " if since else "")
                         + "this row clears 24 h after the last failure.")
                 out.append(Fault(f"lane-{lane}-errors", int(blk["errors_24h"]),
                                  said + (f" · the last, {at}: {last}" if last else ""), brief=said, todo=todo))
+        ended = _lanes.unclean_end()
+        if ended:
+            when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(ended["noticed_at"])))
+            flying = ", ".join(f"{lane}{where}" for lane, where in (ended.get("in_flight") or {}).items())
+            short = "the engram service ended without being stopped (killed, crashed, or the machine went down)"
+            out.append(Fault("service-ended-unclean", 1,
+                             f"{short} — noticed {when}; in flight: {flying or 'no cycle'}", brief=short,
+                             todo=("Nothing to run: the service is running again and its next cycles redo that work. "
+                                   "The service manager's log says what ended it (with systemd: `journalctl --user -u "
+                                   "engram.service`). This row clears 24 h after it was noticed.")))
     except Exception as exc:                            # noqa: BLE001 — one source failing is itself a fault
         _logs.swallowed("health", "reading the lanes", exc, advisory=False)
         out.append(Fault("lanes-unreadable", 1, f"lane health could not be read ({type(exc).__name__})",
@@ -228,6 +239,14 @@ def verdict(root: Path) -> "list[Fault]":
             out.append(Fault("mcp-calls", 1, msg, brief=short, todo=todo))
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the MCP calls", exc, advisory=False)
+    try:
+        from engram import handover as _handover                  # a handed-over capture left waiting
+        for msg in _handover.faults(root):
+            out.append(Fault("capture-handover", 1, msg, brief=msg,    # one line already
+                             todo="`engram lane-run fast` runs the cycle that writes them and prints how many it wrote "
+                                  "and how many still wait."))
+    except Exception as exc:                            # noqa: BLE001
+        _logs.swallowed("health", "reading the handed-over captures", exc, advisory=False)
     try:
         from engram import endings as _endings                    # 6: a session-end request left waiting
         for msg in _endings.faults(root):

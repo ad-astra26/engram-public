@@ -172,6 +172,13 @@ engram config-reload             # make the running daemon apply it now, without
 
 `engram config` shows the default beside the current value, so you can always see what you've changed.
 
+Some settings live in a section of the config file — the models (`[llm]`), threads, frames. Their key is
+`<section>.<key>`, and they need no reload: they are read from the file each time they are used.
+
+```bash
+engram config-set llm.heavy_max_output_tokens 65536
+```
+
 One setting to know about: **advisor cards** — a page offered while you work, at a prompt or before a
 command, when the work matches one. They are off unless you turn them on:
 

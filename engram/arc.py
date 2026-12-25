@@ -537,13 +537,67 @@ NOTICES_BEFORE_BLOCK = 2
 _NOTICES_KEY = "arc_notices"
 
 
-def arc_call(session_id: str) -> str:
+def arc_call(session_id: str, short: bool = False) -> str:
     """The exact call that updates THIS session's arc — the ONE home of that text. The `Stop` block and the
     prompt-time notice both print it; it names the session because the tool refuses to guess between
     two.
     """
+    if short:       # `next` keeps its one instruction: a fresh reader took a bare `next=…` for "more arguments elided"
+        return f"engram_arc_so_far(session=\"{session_id}\", next=\"<blocker first>\")"
     return (f"engram_arc_so_far(session=\"{session_id}\", next=\"<blocker first>\"[, did=…][, avoid=…]"
             f"[, confirm=\"did,next\"])")
+
+
+LATER_ASK_BUDGET_CHARS = 150
+
+#: Per session: which of the arc ask's forms it has been given WHOLE (`internal_store`, machine-local).
+_TOLD_KEY = "arc_told"
+#: The two forms: the one line at a prompt, and the Stop block.
+TOLD_ASK, TOLD_BLOCK = "ask", "block"
+
+
+def told(root: Path, session_id: str, form: str) -> bool:
+    """Has this session been given `form` whole? rule 3: the full form once a session, the short one after."""
+    from engram.sync import internal_store as _internal
+    try:
+        return form in ((_internal.read(root, _TOLD_KEY) or {}).get(session_id) or [])
+    except Exception as exc:
+        from engram import logs as _logs
+        _logs.swallowed("arc", "reading which arc ask forms a session was given", exc, advisory=True)
+        return False
+
+
+def forget_told(root: Path, session_id: str) -> None:
+    """The session's context was compacted: what it was told whole is no longer in front of it, so each
+    form is said whole once more ( rule 3). Never raises: a record that stays means one short form too
+    many, and the short form still carries the call.
+    """
+    from engram.sync import internal_store as _internal
+
+    def _apply(rec: dict) -> dict:
+        rec.pop(session_id, None)
+        return rec
+    try:
+        _internal.update(root, _TOLD_KEY, _apply)
+    except Exception as exc:
+        from engram import logs as _logs
+        _logs.swallowed("arc", "forgetting which arc ask forms a session was given", exc, advisory=True)
+
+
+def mark_told(root: Path, session_id: str, form: str) -> None:
+    """Record that this session has now been given `form` whole. Never raises: an unrecorded telling is
+    told again.
+    """
+    from engram.sync import internal_store as _internal
+
+    def _apply(rec: dict) -> dict:
+        rec[session_id] = sorted(set(rec.get(session_id) or []) | {form})
+        return rec
+    try:
+        _internal.update(root, _TOLD_KEY, _apply)
+    except Exception as exc:
+        from engram import logs as _logs
+        _logs.swallowed("arc", "recording which arc ask forms a session was given", exc, advisory=True)
 
 
 def counted_since(root: Path, session_id: str) -> list:
@@ -632,6 +686,10 @@ def notice(root: Path, session_id: str, project: str) -> str:
         _set_ask_state(root, session_id, n=said, reminded=True)
     else:
         return ""
+    if told(root, session_id, TOLD_ASK):
+        return (f"\U0001f9e0 engram · arc: {len(counted)} completion(s) since you last wrote it — "
+                f"{arc_call(session_id, short=True)}")
+    mark_told(root, session_id, TOLD_ASK)
     return (f"\U0001f9e0 engram · arc: {len(counted)} completion(s) since you last wrote it — update it in this turn:\n"
             f"   {arc_call(session_id)}")
 
@@ -655,6 +713,7 @@ def block_asked(root: Path, session_id: str) -> None:
     counted = counted_since(root, session_id)
     seen = max([d.seq for d in counted] + [int(_ask_state(root, session_id).get("seen", -1))])
     _set_ask_state(root, session_id, n=0, seen=seen, turn=False, reminded=True)
+    mark_told(root, session_id, TOLD_BLOCK)        # the next block of this session is the short one (`draft(short=)`)
 
 
 def boundary(root: Path, session_id: str, project: str):
@@ -726,7 +785,7 @@ def _preview(text: str, limit: int = SLOT_PREVIEW_CHARS) -> str:
     return f"{text[:limit]}… [{len(text):,} chars total]"
 
 
-def draft(root: Path, session_id: str, project: str, finished=None) -> str:
+def draft(root: Path, session_id: str, project: str, finished=None, short: bool = False) -> str:
     """The ASK — over an arc that is ALREADY WRITTEN, so it asks me to REFINE, not to compose."""
     page = page_of(root, project, session_id)
     body = page.read_text(encoding="utf-8", errors="ignore") if page is not None else ""
@@ -803,14 +862,16 @@ def draft(root: Path, session_id: str, project: str, finished=None) -> str:
             # the session is NAMED. With two sessions live in one project the tool refuses a call
             # that leaves it out, so the call printed here must run as printed.
             f"  {arc_call(session_id)}\n"
-            f"  Slots left out are carried unchanged; confirm records that they were checked and "
-            f"still hold. Read the page only if needed.\n"
+            + ("" if short else
+               "  Slots left out are carried unchanged; confirm records that they were checked and "
+               "still hold. Read the page only if needed.\n")
             + (f"  \u26a0\ufe0f `{'` and `'.join(_derived)}` "
                f"{'are' if len(_derived) > 1 else 'is'} still DERIVED - engram proposed "
                f"{'them' if len(_derived) > 1 else 'it'} and nobody has stood behind "
                f"{'them' if len(_derived) > 1 else 'it'} yet.\n" if _derived else "")
-            + f"  No MCP? engram arc-so-far --session {session_id} … — SINGLE-quote every slot: "
-            + f"inside double quotes the shell EXECUTES backticks in the prose.\n"
+            + ("" if short else
+               f"  No MCP? engram arc-so-far --session {session_id} … — SINGLE-quote every slot: "
+               f"inside double quotes the shell EXECUTES backticks in the prose.\n")
             + _mark
             + _lesson_line)
 

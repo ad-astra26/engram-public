@@ -224,6 +224,29 @@ def _wired_subcommands() -> dict[str, set[str]]:
     return wired
 
 
+def _wired_limits() -> "list[tuple[str, str, object]]":
+    """`(hook event, engram subcommand, its `timeout` or None)` for every hook entry of the plugin copy the
+    terminal LOADS — the active install the host's registry names (`installed_plugin.engram_installs`).
+    """
+    from engram import installed_plugin as _installed
+    out = []
+    try:
+        installs = _installed.engram_installs(Path.home() / ".claude")
+    except (OSError, ValueError):                      # silent-ok: `plugin_install` reports a registry nobody can read
+        return out
+    for install in installs:
+        try:
+            data = json.loads((install.install_path / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):                  # silent-ok: `plugin_install` reports an install tree that is missing or broken
+            continue
+        for event, entries in (data.get("hooks") or {}).items():
+            for entry in entries or []:
+                for hook in (entry.get("hooks") or []):
+                    if hook.get("args") and Path(str(hook.get("command") or "")).name == "engram":
+                        out.append((event, " ".join(str(a) for a in hook["args"]), hook.get("timeout")))
+    return out
+
+
 def hooks() -> tuple[str, str]:
     """Does the terminal call everything the TRANSCRIPT depends on?"""
     from engram import hooks_contract
@@ -251,10 +274,13 @@ def hooks() -> tuple[str, str]:
                      f"MODEL: {worst}. They run and exit 0, so every other check calls this "
                      f"healthy, and the feature is silently dead.")
     soft = hooks_contract.missing_advised(wired)
+    unlimited = hooks_contract.unlimited(_wired_limits())
     n = sum(len(v) for v in wired.values())
     return OK, (f"{n} engram hook reference(s); every REQUIRED hook is wired and the binary resolves"
                 + (f" · {len(soft)} advised hook(s) absent: "
-                   f"{', '.join(f'{ev}:{c}' for ev, c, _ in soft[:3])}" if soft else ""))
+                   f"{', '.join(f'{ev}:{c}' for ev, c, _ in soft[:3])}" if soft else "")
+                + (f" · {len(unlimited)} hook(s) carry no time limit of their own, so a stalled one can hold a turn "
+                   f"for the terminal's default: update the plugin, then start a new session" if unlimited else ""))
 
 
 def _current_uid():
@@ -275,7 +301,7 @@ def _user_name(uid) -> str:
 
 
 def store_owner(root):
-    """Can the person ASKING actually use this store? (` §E`)"""
+    """Can the person ASKING actually use this store?"""
     from pathlib import Path
     uid = _current_uid()
     if uid is None:
@@ -477,6 +503,20 @@ def mcp_calls(root: Path) -> tuple[str, str]:
     return status, message
 
 
+#: How many reasons the tool-call row names, commonest first.
+MCP_REASONS_SHOWN = 3
+
+
+def _reasons(rows: list, lead: str) -> str:
+    """`<lead>engram_ask×4 “<why>”, …` — the commonest reasons the calls in `rows` carry, or `""`."""
+    from collections import Counter
+    from engram import digest as _digest
+    said = Counter((str(r.get("tool")), str(r.get("why"))) for r in rows if r.get("why"))
+    if not said:
+        return ""
+    return lead + ", ".join(f"{tool}×{n} “{_digest._defang(why)}”" for (tool, why), n in said.most_common(MCP_REASONS_SHOWN))
+
+
 def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
     """`(status, short, message, todo)` for the tool calls sessions MET as failures: timed out, failed, or
     slow, over the last `MCP_CALLS_DAYS`. ⚠️ when any timed out or failed — the one place a timeout
@@ -500,7 +540,8 @@ def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
     failed = [r for r in rows if r.get("error") and not r.get("timed_out") and not r.get("refused")]
     slow = [r for r in rows if not r.get("error") and not r.get("timed_out")]
     counted = timed + failed + slow
-    answered = f" · {len(refused)} refused (a duplicate or an invalid request, not a fault)" if refused else ""
+    answered = (f" · {len(refused)} refused (a duplicate or an invalid request, not a fault{_reasons(refused, ': ')})"
+                if refused else "")
     if not counted:
         return OK, "", f"no failed or slow tool call in {MCP_CALLS_DAYS} days{answered}", ""
     top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in counted).most_common(3))
@@ -508,8 +549,12 @@ def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
     # 2: the count is the fault's SHORT line; the three tools it happened to most are its detail.
     short = (f"{len(timed)} engram tool call(s) timed out, {len(failed)} failed, {len(slow)} were slow in "
              f"{MCP_CALLS_DAYS} days (worst {worst:.0f} s)")
+    unexplained = sum(1 for r in failed if not r.get("why"))
     msg = (f"{len(timed)} timed out, {len(failed)} failed, {len(slow)} slow in {MCP_CALLS_DAYS} days "
-           f"(worst {worst:.0f} s) — {top}{answered}")
+           f"(worst {worst:.0f} s) — {top}{_reasons(failed, ' · failed because: ')}"
+           + (f" · {unexplained} of {len(failed)} failed with no reason on record (the tool server that answered "
+              f"started before reasons were kept)" if failed and unexplained else "")
+           + answered)
     todo = ""
     if timed or failed:
         newest = max(str(r.get("ts") or "") for r in timed + failed)
@@ -626,6 +671,34 @@ SECTION_LIST_OVER = 4
 SECTION_LIST_UNBOUNDED = "engram does not bound this list yet"
 
 
+CYCLE_MEMORY_WARN_PERCENT = 70
+
+
+def cycle_memory(root: Path) -> tuple[str, str]:
+    """How close the last upkeep cycle ran to the memory the system lets its service hold."""
+    try:
+        doc = json.loads((Path(root) / "daemon_status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):        # silent-ok: reports outward as UNKNOWN — absent is the answer
+        return UNKNOWN, "no upkeep cycle has completed yet, so nothing is measured"
+    if "memory_cap_mb" not in doc:
+        return UNKNOWN, "the last upkeep cycle ran before memory was recorded: the next cycle measures it"
+    peak, cap, at = doc.get("peak_mb"), doc.get("memory_cap_mb"), str(doc.get("peak_at") or "")
+    where = f", reached in {at.replace('/', ', step ')}" if at else ""
+    if not cap:
+        return OK, ("no memory cap applies to the upkeep cycle on this system"
+                    + (f" (it peaked at {peak:,} MB{where})" if peak else ""))
+    if not peak:
+        return UNKNOWN, f"the service may hold {cap:,} MB; the last upkeep cycle recorded no memory figure of its own"
+    said = (f"the upkeep cycle peaked at {peak:,} MB{where} — {peak * 100 // cap}% of the {cap:,} MB the service "
+            f"may hold")
+    if peak * 100 < CYCLE_MEMORY_WARN_PERCENT * cap:
+        return OK, said
+    need = -(-peak * 100 // CYCLE_MEMORY_WARN_PERCENT // 1024)   # the smallest whole-GB cap this peak is under the share of
+    return UNKNOWN, (f"{said}. Past the cap the system kills the cycle, and that hour's upkeep does not happen. "
+                     f"`engram config-set daemon_memory_max {need}G`, then `engram init`, writes a higher cap into the "
+                     f"service; this row clears on the first cycle under {CYCLE_MEMORY_WARN_PERCENT}%.")
+
+
 def section_lists(root: Path) -> tuple[str, str]:
     """"""
     from engram import opened as _opened, paths as _paths, router as _router, schema as _schema
@@ -704,6 +777,7 @@ def report(root: Path, *, recall_live: bool = False) -> int:
             ("disk", *disk(root)),                       # above the daemon, see `disk`
             ("owner", *store_owner(root)),
             ("daemon", *daemon(root)), ("cron", *cron(root)),   # a frozen watchdog line
+            ("memory", *cycle_memory(root)),             # how close the upkeep cycle ran to the service's cap
             ("identity", *identity(root)),                    # every session slot holds engram's id
             ("mcp", *mcp_registration()), ("mcp-calls", *mcp_calls(root)),   # what sessions MET
             ("verdict", *told(root)),                         # what every session is being TOLD

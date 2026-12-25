@@ -192,7 +192,7 @@ def select(index_text: str, query: str, k: int = 3, authority: dict[str, int] | 
 
 
 def select_for_project(pages: list, project: str) -> list:
-    """Pages whose `projects` include the current project — the session-start autosearch surface."""
+    """Pages whose `projects` include the current project."""
     from engram import schema as _schema
     hidden = set(_schema.never_surfaced())
     return [p for p in pages if project in p.projects and p.kind not in hidden]

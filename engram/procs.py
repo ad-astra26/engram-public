@@ -7,6 +7,56 @@ from pathlib import Path
 MAX_ANCESTRY_HOPS = 16
 
 
+def memory_mb() -> "tuple[int | None, int | None]":
+    """THIS process's resident memory — `(now, the highest it has been)`, whole MB. `None` is a figure this
+    system does not give without a dependency; nothing is estimated.
+    """
+    import re
+    try:
+        text = Path("/proc/self/status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""                        # silent-ok: no /proc (not Linux) — `resource` answers below
+    found = {k: int(v) // 1024 for k, v in re.findall(r"^(VmRSS|VmHWM):\s+(\d+) kB", text, re.M)}
+    if "VmHWM" in found:
+        return found.get("VmRSS"), found["VmHWM"]
+    try:
+        import resource
+    except ImportError:
+        return None, None                # silent-ok: Windows has no `resource`; the record carries no figure
+    import sys
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return None, int(peak // ((1 << 20) if sys.platform == "darwin" else (1 << 10)))
+
+
+#: Where Linux says which control group this process is in, and where the groups live (cgroup v2). Named, so a test
+#: reads a tree of its own.
+_CGROUP_OF_SELF = Path("/proc/self/cgroup")
+_CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def memory_cap_mb() -> "int | None":
+    """The most memory the system lets THIS process's control group hold, whole MB: the tightest
+    `memory.max` from its own group up to the root, which is where the kernel applies it — for a lane
+    cycle, the cap of the service it runs in. `None`: no group sets one, or the system has no such
+    groups (not Linux, or cgroup v1).
+    """
+    try:
+        own = next(ln.split("::", 1)[1].strip() for ln in _CGROUP_OF_SELF.read_text(encoding="utf-8").splitlines()
+                   if ln.startswith("0::"))
+    except (OSError, StopIteration):
+        return None                      # silent-ok: no cgroup v2 here — there is no cap of this kind to report
+    caps, node = [], _CGROUP_ROOT
+    for part in ["", *(p for p in own.split("/") if p and p != "..")]:
+        node = node / part if part else node
+        try:
+            raw = (node / "memory.max").read_text(encoding="utf-8").strip()
+        except OSError:                  # silent-ok: a group with no such file sets no cap
+            continue
+        if raw.isdigit():
+            caps.append(int(raw))
+    return min(caps) // (1 << 20) if caps else None
+
+
 def _fields_after_comm(pid: int) -> list[str] | None:
     """The whitespace-split fields of `/proc/<pid>/stat` AFTER `comm`, or `None` if unreadable."""
     try:

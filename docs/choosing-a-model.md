@@ -73,9 +73,13 @@ Models are chosen per **tier**: `light` for short judgements, `heavy` for framin
 an ordered list, and the first model your provider actually serves is used:
 
 ```bash
-engram config               # every setting, its value, its default, and what it does
-engram config-set ...       # change one
+engram config                                               # every setting, its value, its default, and what it does
+engram config-set llm.heavy deepseek-v4.1-flash             # the heavy tier: one model
+engram config-set llm.heavy deepseek-v4.1-flash,gemma4:31b  # or several, tried in order
 ```
+
+A setting that lives in a section of the config file is named `<section>.<key>`, as above. The file itself
+(`config.toml` in your store) can also be edited by hand.
 
 Two safeguards are built in: when a configured model is retired by the provider, Engram moves only to a
 newer version of the **same** model line, and says so; and every call carries an output cap, so a run-away

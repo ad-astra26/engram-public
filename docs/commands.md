@@ -3,8 +3,9 @@
 Most of the time you type **nothing at all**. Engram surfaces pages into your session on its own, and
 your assistant reaches for its [MCP tools](editors.md) when it wants to recall or record something.
 
-These are the handful worth knowing anyway — the ones you reach for yourself. Everything else lives in
-the [full reference](reference.md), which is generated from the program and lists all 73.
+These are the handful worth knowing anyway — the ones you reach for yourself. `engram --help` shows the
+same short list. Everything else is in `engram help --all`, and in the [full reference](reference.md), which
+is generated from the program and lists every command under the same groups.
 
 ---
 

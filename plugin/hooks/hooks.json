@@ -8,28 +8,32 @@
             "command": "engram",
             "args": [
               "session-start"
-            ]
+            ],
+            "timeout": 60
           },
           {
             "type": "command",
             "command": "engram",
             "args": [
               "session-open"
-            ]
+            ],
+            "timeout": 30
           },
           {
             "type": "command",
             "command": "engram",
             "args": [
               "session-catchup"
-            ]
+            ],
+            "timeout": 60
           },
           {
             "type": "command",
             "command": "engram",
             "args": [
               "work-auto"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       }
@@ -43,7 +47,8 @@
             "args": [
               "advise",
               "--stdin"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       },
@@ -54,7 +59,8 @@
             "command": "engram",
             "args": [
               "capture"
-            ]
+            ],
+            "timeout": 60
           }
         ]
       }
@@ -67,7 +73,8 @@
             "command": "engram",
             "args": [
               "session-ending"
-            ]
+            ],
+            "timeout": 5
           }
         ]
       }
@@ -82,7 +89,8 @@
             "args": [
               "guard",
               "--stdin"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       },
@@ -95,7 +103,8 @@
             "args": [
               "advise",
               "--stdin"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       }
@@ -109,7 +118,8 @@
             "command": "engram",
             "args": [
               "work-auto"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       },
@@ -121,7 +131,8 @@
             "command": "engram",
             "args": [
               "observe"
-            ]
+            ],
+            "timeout": 60
           },
           {
             "type": "command",
@@ -129,7 +140,8 @@
             "args": [
               "advise",
               "--stdin"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       },
@@ -140,7 +152,8 @@
             "command": "engram",
             "args": [
               "capture"
-            ]
+            ],
+            "timeout": 60
           }
         ]
       }
@@ -153,21 +166,24 @@
             "command": "engram",
             "args": [
               "capture"
-            ]
+            ],
+            "timeout": 60
           },
           {
             "type": "command",
             "command": "engram",
             "args": [
               "arc-gate"
-            ]
+            ],
+            "timeout": 30
           },
           {
             "type": "command",
             "command": "engram",
             "args": [
               "turn-end"
-            ]
+            ],
+            "timeout": 60
           }
         ]
       }
@@ -180,7 +196,8 @@
             "command": "engram",
             "args": [
               "capture"
-            ]
+            ],
+            "timeout": 60
           }
         ]
       }
@@ -193,7 +210,8 @@
             "command": "engram",
             "args": [
               "pre-compact"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       }
@@ -208,7 +226,8 @@
             "args": [
               "advise",
               "--stdin"
-            ]
+            ],
+            "timeout": 30
           }
         ]
       }

@@ -614,18 +614,20 @@ def _tool_verdict(store, root: Path, request, already, *, semantic_of):
                               exclude=already, semantic=sem_q,
                               hosts=getattr(request, "hosts", frozenset()))
         if verdict.offered:
-            return verdict, backend_q, sem_q
+            return verdict, backend_q, sem_q, {"scored": "question", "question": question}
         if request.checkpoint == schema.PRE_READ:
-            return verdict, backend_q, sem_q   # the path is evidence, never the query
+            # the path is evidence, never the query
+            return verdict, backend_q, sem_q, {"scored": "question", "question": question}
     elif request.checkpoint == schema.PRE_READ:
         # COST guard: no question and nothing worth matching, so return before reading any
         # index or scoring any row. This fires on every `Read`, the most frequent tool call there is.
-        return core.Verdict(None, core.SILENCE_NO_CANDIDATE), "", []
+        return core.Verdict(None, core.SILENCE_NO_CANDIDATE), "", [], {"scored": "question", "question": None}
 
     sem, backend = semantic_of(request.context)
-    return core.advise(store, request.context, request.project, request.checkpoint,
-                       exclude=already, semantic=sem,
-                       raw_command=request.raw_command, hosts=getattr(request, "hosts", frozenset())), backend, sem
+    return (core.advise(store, request.context, request.project, request.checkpoint,
+                        exclude=already, semantic=sem,
+                        raw_command=request.raw_command, hosts=getattr(request, "hosts", frozenset())), backend, sem,
+            {"scored": "context", "question": question or None})
 
 
 def cmd_advise(root: Path, terminal: str | None, from_stdin: bool, context: str | None,
@@ -755,12 +757,13 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
     if measure:
         from engram import chain as _chain
         with _chain.readonly():
-            verdict, backend, sem = _tool_verdict(
+            verdict, backend, sem, scored = _tool_verdict(
                 store, root, request, ledger.offered(store, request.session_id),
                 semantic_of=lambda q: _semantic_candidates(root, q))
         rendered = adapter.emit(verdict.card, request.checkpoint)
         print(json.dumps({"offered": verdict.offered, "page": verdict.card.name if verdict.card else None,
                           "score": round(verdict.best_score, 4), "reason": verdict.reason,
+                          **scored,                  # which query this verdict belongs to: the question, or the context
                           "backend": backend, "semantic_candidates": len(sem),
                           "rendered": rendered or ""}, indent=2))
         return 0
@@ -780,7 +783,7 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
         # cards are off: select nothing (it costs 0.5-2 s a call); the notices below still speak.
         verdict = core.Verdict(None, core.SILENCE_CARDS_OFF)
     else:
-        verdict, _backend, _sem = _tool_verdict(store, root, request, already,
+        verdict, _backend, _sem, _scored = _tool_verdict(store, root, request, already,
                                                 semantic_of=lambda q: _semantic_candidates(root, q))
     try:
         _claims = _active_claims(root)
@@ -1183,14 +1186,13 @@ def cmd_session_start(root: Path, project: str) -> int:
     conts = [c for c in work.live_contention(root, claims) if c[0] == project]    # one function, every reader
     if claims:
         out.append(f"## 🔧 Live work claims · {project}")
-        _git = work.SOURCE_LABEL["git"]
         _by_file: dict[str, list] = {}
         for c in claims:
             _by_file.setdefault(c.subsystem, []).append(c)
         _files = sorted(_by_file)
         for f in _files[:CLAIM_LINES]:
             cs = _by_file[f]
-            in_shared = [c for c in cs if c.claim == _git and c.session in _shared]
+            in_shared = [c for c in cs if c.claim in work.GIT_LABELS and c.session in _shared]
             others = [c for c in cs if c not in in_shared]
             parts = []
             if in_shared:
@@ -1608,7 +1610,13 @@ def cmd_session_open(root: Path, sid: str | None, project: str | None, at: str |
             from engram import logs as _logs
             _logs.swallowed("session", "recording where a session begins in its transcript", exc)
     project_now = session.project_for_session(root, minted)
-    banner = f"session-open {minted} [{project_now}] (host {host})"
+    # The terminal's own id is not on this line (the session's record keeps it as its alias, and
+    # no reader of the line used it — 44 of its 101 characters, at every start and after every compaction.
+    banner = f"session-open {minted} [{project_now}]"
+    if hook and str(hook.get("source") or "") == "compact":
+        # The context this session was told things in is gone: the arc ask's whole forms are said once more.
+        from engram import arc as _arc_told
+        _arc_told.forget_told(root, minted)
     if hook and project_now == _projects.UNASSIGNED and str(hook.get("source") or "") != "compact":
         where = str(hook.get("cwd") or Path.cwd())
         known = ", ".join(n for n in _projects.known(root) if n != _projects.UNASSIGNED) or "none registered yet"
@@ -1943,7 +1951,8 @@ def cmd_session_catchup(root: Path, transcript: str | None = None, cap: int = 3)
         print(f"session-catchup: triaged {_triaged} empty page(s) — see `engram doctor`")
 
     n = catch_up_sessions(root, live, cap)
-    print(f"session-catchup: {n} missed session(s) queued for digest [{session.project_for_session(root, live)}]")
+    if n:       # a non-event is not told (116 of 117 of these lines said "0 missed session(s)"
+        print(f"session-catchup: {n} missed session(s) queued for digest [{session.project_for_session(root, live)}]")
     return 0
 
 
@@ -2061,10 +2070,12 @@ def cmd_capture(root: Path) -> int:
         import threading as _threading
         _done: list[bool] = []
         _resolved: list[str] = []                  # the worker's door answer, for the escape path below
+        from engram import handover as _handover
+        _cap = _handover.new_id()                  # this capture's id — its turn's key, and its request's name
 
         def _record_the_turn() -> None:
             try:
-                _capture_one_turn(root, hook, _trace, _resolved)
+                _capture_one_turn(root, hook, _trace, _resolved, cap=_cap)
             except Exception as exc:               # noqa: BLE001 — a hook may never break the session
                 from engram import logs as _logs
                 _logs.swallowed("capture", "recording a turn", exc)
@@ -2074,16 +2085,22 @@ def cmd_capture(root: Path) -> int:
         _worker.start()
         _worker.join(CAPTURE_BUDGET_S)
         if not _done:
+            # 🔑 GIVING UP IS A HAND-OVER, NEVER A DROP. A prompt and a tool call exist only in this payload;
+            # the daemon's fast lane writes the turn from the request (`handover.drain`), once, within a cycle.
+            from engram.advise import adapters as _adapters
+            _host = _adapters.get().host_session_id(hook)
+            _handed = _handover.write_request(root, hook, cap=_cap, sid=_resolved[0] if _resolved else "",
+                                              host_session=_host)
             # 🔑 Safe to record HERE only because `telemetry.record` gives its lock up:
             # before that, the escape hatch took the very lock it was escaping.
             from engram import telemetry as _telemetry
             from engram.store import Store as _Store
-            from engram.advise import adapters as _adapters
             _telemetry.record_degraded(_Store(root), CAPTURE_DEGRADED_EVENT,
                                        session=_resolved[0] if _resolved else "",
-                                       host_session=_adapters.get().host_session_id(hook),
+                                       host_session=_host,
                                        budget_s=CAPTURE_BUDGET_S,
-                                       why=hook.get("hook_event_name") or "unknown-event")
+                                       why=hook.get("hook_event_name") or "unknown-event",
+                                       handed_over=bool(_handed))
         return 0
     except Exception as exc:                       # noqa: BLE001 — a hook may never break the session
         from engram import logs as _logs
@@ -2114,18 +2131,22 @@ def _capture_at_close(root: Path, sid: str, transcript: str) -> None:
                                    why="SessionEnd")
 
 
-def _capture_one_turn(root: Path, hook: dict, _trace, resolved: list | None = None) -> None:
+def _capture_one_turn(root: Path, hook: dict, _trace, resolved: list | None = None, *,
+                      cap: str = "", sid: str = "", handed_over: str = "") -> None:
     """The work `cmd_capture` runs UNDER its budget — extracted so the bound wraps ONE call."""
     try:
         event = hook.get("hook_event_name") or ""
-        sid = _hook_session(root, hook)
+        sid = sid or _hook_session(root, hook)
         if resolved is not None and sid:
             resolved.append(sid)
         if not sid:
             return
+        from engram import handover as _handover
+        _key = {"src": _handover.src_of(cap)} if cap else {}
+        _late = {"handed_over": handed_over} if handed_over else {}
 
         if event == "UserPromptSubmit":
-            _trace.append_turn(sid, _trace.USER, hook.get("prompt") or "")
+            _trace.append_turn(sid, _trace.USER, hook.get("prompt") or "", **_key, **_late)
         elif event in ("PostToolUse", "PreToolUse"):
             _trace.append_turn(
                 sid, _trace.TOOL, "",
@@ -2133,7 +2154,8 @@ def _capture_one_turn(root: Path, hook: dict, _trace, resolved: list | None = No
                 phase="post" if event == "PostToolUse" else "pre",
                 tool_use_id=hook.get("tool_use_id") or "",
                 input=hook.get("tool_input") or {},
-                output=hook.get("tool_response") if event == "PostToolUse" else None)
+                output=hook.get("tool_response") if event == "PostToolUse" else None,
+                **({} if hook.get("tool_use_id") else _key), **_late)
         elif event in ("Stop", "SubagentStop"):
             _said = _capture_transcript_tail(root, sid, hook.get("transcript_path"))
             # the lesson just VOICED is remembered here and handed back on the next tool call
@@ -2389,11 +2411,21 @@ def cmd_work_auto(root: Path, sid: str | None, project: str | None, at: str | No
     fp = work.footprint(base, hook)
     touched = set(fp.paths)
     chain = Chain(Store(root).chain_path("work"))
-    mine = {wc.subsystem for wc in work.active_claims(chain, {sid: project})}  # this session's live claims
+    held = {wc.subsystem: wc.claim for wc in work.active_claims(chain, {sid: project})}  # this session's live claims
+    mine = set(held)
     ts = at or datetime.now().isoformat()
-    label = work.SOURCE_LABEL.get(fp.source, f"auto ({fp.source})")
+    # at the session's opening nothing of its own has run: what `git status` shows was changed before it, and
+    # is claimed as that. The ledger still holds it (another session sees it); it is not this session's modification.
+    # The opening is the session's FIRST footprint read; a later session start (a compaction, a resume) is not one.
+    at_open = (fp.source == "git" and (hook.get("hook_event_name") or "") == work.OPEN_EVENT
+               and work.first_footprint_read(chain, sid))
+    label = work.SOURCE_LABEL["git-open"] if at_open else work.SOURCE_LABEL.get(fp.source, f"auto ({fp.source})")
     for p in sorted(touched - mine):                                          # newly touching ⇒ claim
         chain.append("work-claim", p, work.encode_claim(sid, project, label), ts)
+    if fp.source == "git" and not at_open and work.SOURCE_LABEL["git-open"] in held.values():
+        wrote = work.written_path(base, hook)       # a file changed before the session and now WRITTEN by it is its work
+        if wrote in touched and held.get(wrote) == work.SOURCE_LABEL["git-open"]:
+            chain.append("work-claim", wrote, work.encode_claim(sid, project, work.SOURCE_LABEL["git"]), ts)
     if fp.source == "git":
         import subprocess as _sp
         _h = _sp.run(["git", "-C", base, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -2713,6 +2745,14 @@ def cmd_rename(root: Path, old: str, new: str) -> int:
 
 def cmd_config_get(root: Path, key: str) -> int:
     """Print ONE resolved config value, for scripts that need it."""
+    if config.SECTION_SEP in key:                      # a section's setting, in the form `config-set` takes
+        try:
+            value = config.section_value(root, key)
+        except (config.ConfigKeyError, ValueError) as exc:
+            print(f"engram config-get: {exc}", file=sys.stderr)
+            return 2
+        print(_config_words(value))
+        return 0
     known = {f.name for f in dataclasses.fields(config.Config)}
     if key not in known:
         print(f"engram config-get: unknown key {key!r} — known keys: {', '.join(sorted(known))} "
@@ -2725,17 +2765,33 @@ def cmd_config_get(root: Path, key: str) -> int:
     return 0
 
 
+def _config_words(value: object) -> str:
+    """A section setting as `config-set` takes it: a list as comma-separated names, a boolean as its word."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return ",".join(str(v) for v in value)
+    return str(value)
+
+
 def cmd_config_list(root: Path) -> int:
     """`engram config` — every setting, its current value, its default, and what it does."""
     cfg = config.load(root)
     rows = config.describe()
-    width = max(len(n) for n, _, _ in rows)
+    sections = config.describe_sections()              # a section's settings are settings like the others
+    width = max(len(n) for n, _, _ in rows + sections)
     changed = 0
     print(f"settings for {root}")
     print(f"  (edit with `engram config-set <key> <value>`; the daemon applies it via "
           f"`engram config-reload`)\n")
-    for name, default, help_text in rows:
-        current = getattr(cfg, name)
+    for name, default, help_text in rows + sections:
+        if config.SECTION_SEP in name:
+            try:
+                current = config.section_value(root, name)
+            except ValueError as exc:                  # a hand-written value its reader refuses: shown, never hidden
+                current = f"UNREADABLE — {exc}"
+        else:
+            current = getattr(cfg, name)
         mark = " "
         if current != default:
             mark, changed = "*", changed + 1
@@ -2746,7 +2802,7 @@ def cmd_config_list(root: Path) -> int:
             for line in textwrap.wrap(help_text, 92):
                 print(f"   {'':<{width}}  {line}")
         print()
-    print(f"{len(rows)} setting(s); {changed} changed from default.")
+    print(f"{len(rows) + len(sections)} setting(s); {changed} changed from default.")
     return 0
 
 
@@ -2757,9 +2813,12 @@ def cmd_config_set(root: Path, key: str, value: str) -> int:
     except config.ConfigKeyError as exc:
         print(f"engram config-set: {exc}", file=sys.stderr)
         return 2
-    print(f"{key} = {stored!r}")
+    print(f"{key} = {_config_words(stored) if config.SECTION_SEP in key else repr(stored)}")
     print(f"  written to {Path(root) / 'config.toml'}")
-    print("  apply it to the running daemon:  engram config-reload")
+    if config.SECTION_SEP in key:
+        print("  read from the file at its next use: no reload is needed")
+    else:
+        print("  apply it to the running daemon:  engram config-reload")
     return 0
 
 
@@ -4113,7 +4172,8 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
             return 0
         if finished is not None or floor:
             import json as _json
-            reason = _arc_mod.draft(root, sid, project, finished)
+            reason = _arc_mod.draft(root, sid, project, finished,
+                                    short=_arc_mod.told(root, sid, _arc_mod.TOLD_BLOCK))
             _arc_mod.block_asked(root, sid)          # 4: the block is its own ask
             emit(_json.dumps({"decision": "block", "reason": reason}))
             return 0
@@ -4431,10 +4491,41 @@ def cmd_anchor(root: Path, stamp: bool) -> int:
     return 0
 
 
-def cmd_anchor_status(root: Path, root_hex: str) -> int:
+def cmd_anchor_status(root: Path, given: "str | None") -> int:
+    """What the proofs HOLD. With a root: that root's verdict. With none: every sealed root, counted, and
+    the ones that are not confirmed listed. Exit 1 on a fault (a proof gone, unreadable, or pending past
+    its window), 2 for an argument that is no root on record.
+    """
     from engram import anchor as anc
-    print(anc.anchor_status(Store(root), root_hex))
-    return 0
+    store = Store(root)
+
+    def _row(v: dict) -> str:
+        mark = {"CONFIRMED": "✓", "PENDING": "·"}.get(v["verdict"], "🚨")
+        return f"  {mark} {v['root']} {v['verdict']:9} {v['detail']}"
+
+    if given is not None:
+        root_hex = anc.resolve_root(store, given)
+        if root_hex is None:
+            print(f"{given!r} is not a root this store has anchored ({len(anc.sealed_roots(store))} on record). "
+                  "`engram anchor-status` with no root lists what is.")
+            return 2
+        v = anc.attestation_verdict(store, root_hex)
+        print(_row(v))
+        return 1 if v["fault"] else 0
+    s = anc.summary(store)
+    if not s["roots"]:
+        print("nothing anchored yet — `engram anchor` seals the first root")
+        return 0
+    parts = [f"{s['roots']} anchored root{'s' if s['roots'] != 1 else ''}",
+             f"{s['confirmed']} confirmed in Bitcoin" + (f" (blocks {s['blocks'][0]} … {s['blocks'][1]})" if s["blocks"] else "")]
+    if s["pending"]:
+        parts.append(f"{s['pending']} pending")
+    if s["faults"]:
+        parts.append(f"{s['faults']} at fault")
+    print(" · ".join(parts))
+    for v in s["rows"]:
+        print(_row(v))
+    return 1 if s["faults"] else 0
 
 
 def cmd_secret_reveal(root: Path, handle: str) -> int:
@@ -4878,6 +4969,122 @@ UNPUBLISHED: frozenset[str] = frozenset({
     "sync-device", "sync-recover",
 })
 
+HELP_SHORT: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("while you work", ("ask", "save", "extend", "note", "used", "missed", "arc-so-far",
+                        "work-list", "work-claim", "work-done", "work-release", "transcript")),
+    ("setup and health", ("init", "doctor", "stats", "config", "update", "backup")),
+)
+#: The ONE grouping of the command surface: `engram help --all` and the site's generated reference both read it
+#: (`command_groups`). The hook-run commands are not named here — their group is derived (`HOOK_SUBCOMMANDS`).
+COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Recall and writing", ("ask", "save", "note", "idea", "ideas", "idea-promote", "command", "extend", "atomize",
+                            "rename", "title", "scope", "suggest-links", "arc-so-far", "used", "missed", "judge")),
+    ("Setup and health", ("init", "doctor", "stats", "help", "update", "store-path", "config", "config-get",
+                          "config-set", "config-reload", "reindex", "lint", "oracle", "bootstrap", "migrate", "repair",
+                          "repair-capture", "repair-projects", "dedupe", "project", "dedupe-hooks", "uninstall")),
+    ("Backups and export", ("backup", "backup-verify", "restore", "export")),
+    ("Integrity and trust", ("seal", "attest", "verify-chain", "anchor", "anchor-status", "anchor-upgrade",
+                             "secret-reveal")),
+    ("Sessions and capture", ("sessions", "transcript", "signature", "queue-framing", "reframe", "backfill-prompts",
+                              "retract-continuation")),
+    ("Parallel sessions", ("work-list", "work-claim", "work-done", "work-release")),
+    ("Running it", ("mcp", "daemon", "watchdog", "daemon-call", "tick", "lane-run", "daily", "advisor-serve",
+                    "arc-refresh", "derive-pending", "release", "telemetry")),
+)
+HOOK_GROUP = "Run by hooks, not by hand"
+LEFTOVER_GROUP = "Everything else"
+
+
+def _subcommands(ap: argparse.ArgumentParser):
+    return next(a for a in ap._actions if a.dest == "cmd" and getattr(a, "choices", None))
+
+
+def _offered(ap: argparse.ArgumentParser) -> dict[str, str]:
+    """Every command the listing offers, in the order declared → its one-line help, whole."""
+    return {a.dest: " ".join((a.help or "").split()) for a in _subcommands(ap)._choices_actions}
+
+
+def command_groups(ap: argparse.ArgumentParser | None = None) -> list[tuple[str, list[str]]]:
+    """Every offered command under one group title. A command no group names is never dropped: it is listed
+    under `LEFTOVER_GROUP`, and a test fails while that group exists.
+    """
+    offered = _offered(ap or build_parser())
+    hooks = [n for n in offered if n in HOOK_SUBCOMMANDS]     # derived from the hooks' one declaration
+    seen, out = set(hooks), []
+    for title, names in COMMAND_GROUPS:
+        rows = [n for n in names if n in offered and n not in seen]
+        seen.update(rows)
+        if rows:
+            out.append((title, rows))
+    if hooks:
+        out.append((HOOK_GROUP, hooks))
+    leftover = [n for n in offered if n not in seen]
+    if leftover:
+        out.append((LEFTOVER_GROUP, leftover))
+    return out
+
+
+def _help_width() -> int:
+    import shutil
+    return min(max(shutil.get_terminal_size((100, 24)).columns, 70), 110) - 2
+
+
+def _help_rows(names, helps: dict[str, str]) -> list[str]:
+    import textwrap
+    pad = max(len(n) for n in names) + 2
+    out: list[str] = []
+    for n in names:
+        out.extend(textwrap.wrap(helps.get(n) or "", width=_help_width(), initial_indent=f"  {n:<{pad}}",
+                                 subsequent_indent=" " * (pad + 2), break_long_words=False,
+                                 break_on_hyphens=False) or [f"  {n}"])
+    return out
+
+
+def short_help(ap: argparse.ArgumentParser) -> str:
+    """`engram --help` — the commands typed by hand, and where the rest is."""
+    helps = _offered(ap)
+    out = [ap.format_usage().rstrip(), "", ap.description or "", ""]
+    for title, names in HELP_SHORT:
+        out += [f"{title}:", *_help_rows([n for n in names if n in helps], helps), ""]
+    fmt = ap._get_formatter()
+    fmt.start_section("options")
+    fmt.add_arguments(ap._optionals._group_actions)
+    fmt.end_section()
+    out += [f"every command ({len(helps)}), grouped:   engram help --all",
+            "one command's options:         engram <command> -h",
+            "", fmt.format_help().rstrip(), "",
+            "getting started:",
+            '  New here?  engram init  ->  engram ask "<your question>"']
+    return "\n".join(out) + "\n"
+
+
+def full_help(ap: argparse.ArgumentParser) -> str:
+    """`engram help --all` — every offered command, under its group."""
+    helps = _offered(ap)
+    out = [f"engram — every command ({len(helps)}), grouped. One command's options: engram <command> -h", ""]
+    for title, names in command_groups(ap):
+        out += [f"{title}:", *_help_rows(names, helps), ""]
+    return "\n".join(out)
+
+
+class _TopParser(argparse.ArgumentParser):
+    """The top-level parser: its help is the short one. Subcommands keep argparse's own."""
+
+    def format_help(self) -> str:
+        return short_help(self)
+
+
+def cmd_help(ap: argparse.ArgumentParser, topic: str | None, everything: bool) -> int:
+    if topic:
+        choices = _subcommands(ap).choices
+        if topic not in choices:
+            print(f"engram: no command named {topic!r} — `engram help --all` lists every command", file=sys.stderr)
+            return 2
+        choices[topic].print_help()
+        return 0
+    print(full_help(ap) if everything else short_help(ap), end="")
+    return 0
+
 
 def _installed_version() -> str:
     """The version of the code this process runs: `engram.__version__`, its one home."""
@@ -4887,24 +5094,20 @@ def _installed_version() -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     """The `engram` command surface, as ONE object."""
-    ap = argparse.ArgumentParser(
+    # `engram --help` is `short_help`: the commands typed by hand, the start-here line, and where the whole
+    # list is. The list of every command is `engram help --all`.
+    ap = _TopParser(
         prog="engram", description="A private, cross-project knowledge base for AI coding agents.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        # the subcommand list is long and build-phase-ordered, so `--help` alone leaves a
-        # newcomer with no "start here". This epilog names the everyday path + the core few, so the
-        # daily loop is legible against the rest (mcp, chains, sessions, work-ledger, digest, anchoring).
-        epilog='getting started:\n'
-               '  New here?  engram init  ->  engram ask "<your question>"\n'
-               '  Run  engram <command> -h  for help on any command.\n'
-               '\n'
-               'everyday commands: init - reindex - ask - lint'
-               '   (everything else is advanced: mcp, chains, sessions, work-ledger, digest, anchoring).')
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"engram {_installed_version()}")
     ap.add_argument("--store", type=Path, default=None,
                     help="the page store root. Default resolution order: $ENGRAM_STORE, "
                          "then `store` in ~/.engram/config.toml, then ~/.engram/store. "
                          "`engram store-path` prints the answer.")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=argparse.ArgumentParser)
+    p_help = sub.add_parser("help", help="this list; `--all` for every command, grouped; or one command's options")
+    p_help.add_argument("topic", nargs="?", default=None, metavar="command", help="show this command's options")
+    p_help.add_argument("--all", action="store_true", help="list every command, grouped")
     p_init = sub.add_parser("init", help="one-command setup + self-test: create/harden the store, write config")
     p_init.add_argument("--projects", choices=["folder", "repo", "declared"], default=None,
                         help="how to tell projects apart. Omit to be asked, or to get "
@@ -5041,8 +5244,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cg.add_argument("key", help="a key from docs/CONFIG.md, e.g. daemon_interval")
     sub.add_parser("config", help="show EVERY setting: value, default, and what it does")
     p_cs = sub.add_parser("config-set", help="change one setting in <store>/config.toml")
-    p_cs.add_argument("key", help="the setting name (`engram config` lists them all)")
-    p_cs.add_argument("value", help="the new value; booleans accept true/false/on/off/yes/no")
+    p_cs.add_argument("key", help="the setting name (`engram config` lists them all); a section's setting is "
+                                  "<section>.<key>, e.g. llm.heavy_max_output_tokens")
+    p_cs.add_argument("value", help="the new value; booleans accept true/false/on/off/yes/no; a list of models is "
+                                    "comma-separated")
     sub.add_parser("config-reload", help="make the RUNNING daemon apply the config now (no restart)")
     p_title = sub.add_parser("title", help="write the label every surface shows for a page; \"\" clears it")
     p_title.add_argument("page", help="the exact page name")
@@ -5252,8 +5457,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("watchdog", help="start the daemon if it is not running — what the crontab line runs")
     p_anc = sub.add_parser("anchor", help="seal a genesis block over all chains + Bitcoin-anchor it ")
     p_anc.add_argument("--no-stamp", dest="stamp", action="store_false", help="skip the OTS network call")
-    p_as = sub.add_parser("anchor-status", help="Bitcoin-attestation status of a genesis root ")
-    p_as.add_argument("root")
+    p_as = sub.add_parser("anchor-status", help="what the Bitcoin proofs hold: every sealed root, or one")
+    p_as.add_argument("root", nargs="?", default=None,
+                      help="a sealed root, whole or as its first 16 characters; none: every root on record")
     p_daily = sub.add_parser("daily", help="run the daily boundary: genesis anchor + embedding pass")
     p_daily.add_argument("--no-stamp", dest="stamp", action="store_false")
     p_sr = sub.add_parser("secret-reveal",
@@ -5333,14 +5539,18 @@ def build_parser() -> argparse.ArgumentParser:
                             "--stdin the adapter reports it from the payload, because which hook "
                             "fired is a fact the terminal owns")
     p_adv.add_argument("--project", default=None,
-                       help="which project the caller is working in — the ranking TIE-BREAK, never a "
-                            "filter. DECLARED, never inferred from the process's cwd (the "
-                            "same query answered differently depending on the NAME of the directory "
-                            "it ran in, at an identical score). Only meaningful with --context; with "
+                       help="which project the caller is working in — the FILTER: only pages of this "
+                            "project, and pages whose scope applies on this machine (`engram scope`), are "
+                            "candidates; without it only the scoped pages are. DECLARED, never inferred "
+                            "from the process's cwd (the same query answered differently depending on the "
+                            "NAME of the directory it ran in). Only meaningful with --context; with "
                             "--stdin the terminal reports its own cwd in the payload")
     p_adv.add_argument("--measure", action="store_true",
                        help="score and report as JSON but seal NOTHING — measuring the "
-                            "advisor must not write to the chain it is measured by")
+                            "advisor must not write to the chain it is measured by. `scored` says which "
+                            "query the verdict belongs to: at a tool checkpoint, run from inside a session, "
+                            "that session's own last question is asked first (`question`) and the context "
+                            "given is scored only when the question offers nothing")
     p_mcp = sub.add_parser("mcp", help="run the MCP stdio server — the universal adapter for any AI coding CLI")
     p_mcp.add_argument("--print-tools", action="store_true",
                        help="print the tool roster as JSON and exit (how a live server reads its own "
@@ -5410,6 +5620,8 @@ def _run(argv: list[str] | None = None) -> int:
     os.umask(0o077)   # every file/dir this process creates is owner-only (the store is private)
     ap = build_parser()
     args = ap.parse_args(argv)
+    if args.cmd == "help":                 # answered before any store gate, exactly as `--help` is
+        return cmd_help(ap, args.topic, args.all)
     if args.store is None:                 # resolve the default store at call time (reads env now)
         args.store = _default_store()
     refused = _refuse_an_absent_store(getattr(args, "cmd", None), args.store)   # 2: before ANY command runs
