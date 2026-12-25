@@ -537,11 +537,17 @@ def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
                 "The row says why the record cannot be read.")
     timed = [r for r in rows if r.get("timed_out")]
     refused = [r for r in rows if r.get("refused") and not r.get("timed_out")]
-    failed = [r for r in rows if r.get("error") and not r.get("timed_out") and not r.get("refused")]
+    errors = [r for r in rows if r.get("error") and not r.get("timed_out") and not r.get("refused")]
+    failed = [r for r in errors if "refused" in r]                      # a server that tells the two apart said: failed
+    unjudged = [r for r in errors if "refused" not in r]                # a server too old to tell: counted, never alarmed on
     slow = [r for r in rows if not r.get("error") and not r.get("timed_out")]
     counted = timed + failed + slow
     answered = (f" · {len(refused)} refused (a duplicate or an invalid request, not a fault{_reasons(refused, ': ')})"
                 if refused else "")
+    if unjudged:
+        answered += (f" · {len(unjudged)} could not be judged (an error from a tool server started before a refusal was "
+                     f"told apart from a failure; it ends with its session: "
+                     + ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in unjudged).most_common(3)) + ")")
     if not counted:
         return OK, "", f"no failed or slow tool call in {MCP_CALLS_DAYS} days{answered}", ""
     top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in counted).most_common(3))

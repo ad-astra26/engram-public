@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.10 — a tool call the recorder missed is rebuilt; the tool-call warning no longer stands on records nobody could judge
+
+- **A tool call its hook never recorded is rebuilt at the end of the turn.** A failed call was already rebuilt from
+  the transcript. A successful one is now rebuilt too, once, and only after the model has answered past it, so the
+  hook of a call that is still running is never raced. A turn that was handed over to the daemon is left to the
+  daemon. On our machine, of 15,680 calls the hook recorded, none was written after the model's next message.
+- **The tool-call warning no longer stands on records nobody could judge.** A tool server keeps the code it started
+  with until its session ends. One started under an older engine records a request it turned away as an error and
+  nothing more, and each such record kept the warning standing for seven days in every session's opening card.
+  `engram doctor` now counts these apart, as *could not be judged*, and raises no warning for them. A failure that a
+  current tool server reports still warns.
+- **`engram --help` says what `note` and `used` do for you.** `note` writes a sealed note that `ask` can find;
+  `used` says that a card you were shown answered the question.
+- **The hook before a compaction records how long it took**, one figure for each of its two halves, so its
+  30-second limit can be judged from a record.
+- No store migration in this release, and the plugin is unchanged (0.1.36). A session that is already open keeps its
+  old tool server; start a new session to get the current one.
+
 ## 0.3.9 — a hook has a time limit and a recorder never loses its turn to it; the upkeep cycle needs half the memory
 
 - **Every hook has a time limit.** Each command the plugin wires now carries one: 60 seconds for the session-start

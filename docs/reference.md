@@ -15,7 +15,7 @@ Run `engram <command> -h` for the options on any of them.
 |---|---|
 | `ask` | recall: a question finds pages; a page's name or address opens it |
 | `save` | capture a typed engram from its judgement slots |
-| `note` | append a note to an ACT-R sidechain: proc/epi/idea/mile |
+| `note` | write a sealed note that `ask` can find — proc (how to do something), epi (what happened) or mile (a milestone); `idea` notes are sealed only |
 | `idea` | record an idea/optimization with honest attribution |
 | `ideas` | surface ideas with their neighbours |
 | `idea-promote` | turn a synthesised candidate into a real idea |
@@ -27,7 +27,7 @@ Run `engram <command> -h` for the options on any of them.
 | `scope` | set where a page applies beyond its projects: project | box | host:<name> |
 | `suggest-links` | propose latent links between similar unlinked pages |
 | `arc-so-far` | write or UPDATE this session's arc — at any moment, including at close. Repeated calls land on ONE page. |
-| `used` | declare a surfaced card was useful (C4's `used` stage) |
+| `used` | say that a card you were shown answered the question — its page then counts as used although you never opened it |
 | `missed` | declare that recall found nothing useful — the signal is DECLARED, never inferred |
 | `judge` | render a verdict on a disputed link — one edge, or a whole edited context_disputes.txt (Q10 D3) |
 

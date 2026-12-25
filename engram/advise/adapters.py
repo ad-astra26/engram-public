@@ -146,6 +146,14 @@ class TerminalAdapter:
         """
         return False
 
+    def model_spoke(self, record) -> bool:
+        """is this transcript RECORD a message of the model in the main conversation? A terminal asks the model
+        again only after the hooks of the calls it just ran have ended, so a tool result with such a record
+        after it has no hook of its own still running. The base says no: an unknown terminal never has a
+        call rebuilt on that ground.
+        """
+        return False
+
     def transcript_for(self, alias: str):
         """The host's transcript file for a session's host id, or `None` —. `None` = this terminal keeps no
         file for it, or it is gone; a caller must then say it CANNOT check, never guess.
@@ -323,6 +331,12 @@ class ClaudeCodeAdapter(TerminalAdapter):
             log.warning("transcript record type %r is not a known Claude Code record type — excluded from every "
                         "reader; if it carries the conversation, add it to ClaudeCodeAdapter.TURN_RECORDS", kind)
         return False
+
+    def model_spoke(self, record) -> bool:
+        """an `assistant` record of the conversation itself; a subagent's messages kept in the same file
+        (`isSidechain`) are another loop and say nothing about the main loop's hooks.
+        """
+        return isinstance(record, dict) and record.get("type") == "assistant" and not record.get("isSidechain")
 
     def records(self, lines) -> list[dict]:
         """Transcript LINES → the records `admits` keeps, parsed. Every reader that needs no byte offsets reads

@@ -48,6 +48,12 @@ HARVEST_WINDOW_BYTES = 262_144
 #: degrade for the same reason: a heuristic whose misses are counted HAS a reversal condition; one
 #: whose misses are invisible does not.
 HARVEST_MISS_EVENT = "harvest-window-miss"
+#: What a tool record says when the end-of-turn pass rebuilt a call that did NOT fail and that its own hook never
+#: recorded. Its `output` then has the transcript's shape, not the hook's.
+RECOVERED_AT_END_OF_TURN = "end-of-turn"
+#: One row per HALF of `engram pre-compact`, with how long it took: `phase` is `checkpoint` or `frame`, `run`
+#: joins the two. The first is written before the second half starts, so a run the terminal cuts there is one row.
+PRE_COMPACT_EVENT = "pre-compact"
 CAPTURE_BUDGET_S = 25.0
 
 #: Emitted when `capture` abandoned a turn. reversal condition reads the COUNT of these
@@ -2274,6 +2280,21 @@ def _harvest_tool_outcomes(root: Path, sid: str, transcript_path: str | None,
     _start = max(0, prior - HARVEST_WINDOW_BYTES)
     _missed = 0
     _admits = advise_adapters.get(None).admits
+    _model_spoke = advise_adapters.get(None).model_spoke
+    _held: list = []
+
+    def _rebuild_held() -> None:
+        from engram import handover as _handover
+        _waiting = _handover.waiting_calls(root)       # read BEFORE the record: a request leaves only after its write
+        _now = _trace.recorded(sid).tools              # … and the record again, the daemon may have written since `known`
+        for _tuid, _out in _held:
+            if _tuid in recorded or _tuid in _now or _tuid in _waiting:
+                continue
+            _name, _input = calls[_tuid]
+            _trace.append_turn(sid, _trace.TOOL, "", tool=_name, phase="post", tool_use_id=_tuid, input=_input,
+                               output=_out, recovered=RECOVERED_AT_END_OF_TURN)
+            recorded.add(_tuid)
+        _held.clear()
     _opened = _conversation_open_utc(root, sid)     # a verdict said before the conversation is not its own
     with Path(transcript_path).open("rb") as _fh:
         if _start:
@@ -2292,6 +2313,8 @@ def _harvest_tool_outcomes(root: Path, sid: str, transcript_path: str | None,
             continue
         if not _admits(obj):
             continue                          # by TYPE — a vendor copy is not the conversation
+        if _held and _model_spoke(obj):
+            _rebuild_held()
         content = (obj.get("message") or obj).get("content")
         for b in (content if isinstance(content, list) else []):
             if not isinstance(b, dict):
@@ -2315,6 +2338,8 @@ def _harvest_tool_outcomes(root: Path, sid: str, transcript_path: str | None,
                     # The call fell OUTSIDE the window. The verdict below is still recorded — a miss
                     # costs the reconstructed call, never the knowledge that it failed.
                     _missed += 1
+            elif tuid and tuid not in recorded and tuid in calls:
+                _held.append((tuid, b.get("content")))
             if not tuid or verdict is None or tuid in seen:
                 continue
             _trace.append(sid, "outcome", {"tool_use_id": tuid, "is_error": bool(verdict)})
@@ -4210,13 +4235,22 @@ def _checkpoint_at_compaction(root: Path, project: str | None) -> str:
 
 def cmd_pre_compact(root: Path, project: str | None) -> int:
     """`engram pre-compact` — REFRESH the frame while the context that explains it still exists."""
-    from engram import superarc as _superarc
+    import time as _time
+    from engram import superarc as _superarc, telemetry as _telemetry
+    from engram.store import Store as _Store
+    # THE HOOK SAYS HOW LONG EACH HALF TOOK. It has a 30-second limit and nothing else records its
+    # time: the terminal keeps no hook record for this moment. The first half says its time BEFORE the second starts,
+    # so a run cut in the second half leaves one row and no second, and a reader of the rows can count those.
+    _run, _t0 = f"{_time.time_ns()}-{os.getpid()}", _time.perf_counter()
     project = _checkpoint_at_compaction(root, project)  # first: it is the cheap, load-bearing half
+    _telemetry.record(_Store(root), PRE_COMPACT_EVENT,
+                      {"run": _run, "phase": "checkpoint", "ms": int((_time.perf_counter() - _t0) * 1000)})
     if not project:
         # (f)/(e): no session (the door counted it), or one no open sealed a project for — there is no
         # project this compaction belongs to, and refreshing the cwd's would be the defect (e) closes.
         print("engram pre-compact: no session project — frame NOT refreshed")
         return 0
+    _t1, _frame = _time.perf_counter(), "refreshed"
     try:
         _superarc.build(root, project)
         path = Path(root) / "pages" / f"{_superarc.page_name(project)}.md"
@@ -4228,6 +4262,9 @@ def cmd_pre_compact(root: Path, project: str | None) -> int:
         from engram import logs as _logs
         _logs.swallowed("arc", "refreshing the superarc before a compaction", exc)
         print("engram pre-compact: frame refresh FAILED — see ~/.engram/engram.log")
+        _frame = "failed"
+    _telemetry.record(_Store(root), PRE_COMPACT_EVENT,
+                      {"run": _run, "phase": "frame", "ms": int((_time.perf_counter() - _t1) * 1000), "frame": _frame})
     return 0
 
 
@@ -5230,7 +5267,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmd.add_argument("--why", default="", help="what it is for — this is what recall matches on")
     p_cmd.add_argument("--project", default=None, help="defaults to the current directory's name")
     p_cmd.add_argument("--links", default=None, help="comma-separated page names this command serves")
-    p_note = sub.add_parser("note", help="append a note to an ACT-R sidechain: proc/epi/idea/mile ")
+    p_note = sub.add_parser("note", help="write a sealed note that `ask` can find — proc (how to do something), epi (what "
+                                        "happened) or mile (a milestone); `idea` notes are sealed only")
     p_note.add_argument("chain")
     p_note.add_argument("text")
     p_sl = sub.add_parser("suggest-links", help="propose latent links between similar unlinked pages ")
@@ -5345,7 +5383,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_obs.add_argument("--command", default=None, help="defaults to the stdin hook's tool_input.command")
     p_obs.add_argument("--exit-code", type=int, default=None, dest="exit_code")
     sub.add_parser("capture", help="hook: record ONE turn of the session into the trace")
-    p_used = sub.add_parser("used", help="declare a surfaced card was useful (C4's `used` stage)")
+    p_used = sub.add_parser("used", help="say that a card you were shown answered the question — its page then counts as "
+                                        "used although you never opened it")
     p_used.add_argument("page")
     p_used.add_argument("--session", default=None)
     p_reframe = sub.add_parser("reframe", help="re-open ONE session for framing, with the reason logged")

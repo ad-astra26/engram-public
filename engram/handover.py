@@ -59,6 +59,22 @@ def requests() -> "list[Path]":
     return sorted(d.glob("*.json")) if d.is_dir() else []
 
 
+def waiting_calls(root) -> "set[str]":
+    """The tool calls whose capture waits here for `root`'s store, by call id. The end-of-turn pass leaves
+    these to the drain: the request holds the hook's own payload, which is more than the transcript's
+    result. Reads only; a request nobody can read is the drain's to set aside and report.
+    """
+    store, out = Path(root).resolve(), set()
+    for req in requests():
+        try:
+            doc = json.loads(req.read_text(encoding="utf-8"))
+            if Path(doc["store"]).resolve() == store and doc["hook"].get("tool_use_id"):
+                out.add(doc["hook"]["tool_use_id"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):   # silent-ok: the drain reads it next, logs it and sets it aside
+            continue
+    return out
+
+
 def _of(root, req: Path) -> "dict | None":
     """The request, when it belongs to `root`'s store. One nobody can read is set aside under another name,
     logged once and kept for a person: left in the queue it would be read, and fail, every cycle.
