@@ -100,7 +100,7 @@ def atomize(store: Store, page_name: str, min_atom_chars: int = 120, grouper=Non
             f"---\nname: {atom_name}\nkind: {page.kind or 'atom'}\n"
             f"projects: [{', '.join(page.projects)}]\ncreated: {date.today().isoformat()}\n"
             f"source_authority: inferred\nparent: {page_name}\n---\n"
-            f"# {heading.strip()}\n\n{sec_body.strip()}\n\n*Atom of [[{page_name}]].*\n")
+            f"# {heading.strip()}\n\n{sec_body.strip()}\n\n*Atom of [[{page_name}]].*\n", credentials=_pending.WRITER)
         chain.append("atomize", atom_name, content_hash(sec_body))   # provenance for the derived atom
         atoms.append((atom_name, heading.strip()))
 
@@ -108,5 +108,5 @@ def atomize(store: Store, page_name: str, min_atom_chars: int = 120, grouper=Non
     fm = page.path.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     index_body = (preamble.strip() + "\n\n## Atoms\n"
                   + "\n".join(f"- [[{n}]] — {h}" for n, h in atoms) + "\n")
-    _pending.write_page(page.path, f"{fm}\n---\n{index_body}")
+    _pending.write_page(page.path, f"{fm}\n---\n{index_body}", credentials=_pending.WRITER)
     return [n for n, _ in atoms]

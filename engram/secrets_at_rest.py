@@ -51,8 +51,8 @@ def _fernet():
         from cryptography.fernet import Fernet
     except ImportError as exc:                       # the `secrets` extra; the installers include it
         raise SecretUnavailable(
-            "storing a secret needs the `cryptography` package — install it with "
-            "`pip install 'engram-ai-memory[secrets]'`; refusing to write plaintext"
+            "storing a secret needs the `cryptography` package — add it with "
+            "`engram extras add secrets`; refusing to write plaintext"
         ) from exc
     try:
         return Fernet(_load_or_create_key())
@@ -91,6 +91,13 @@ def unseal(value: str) -> str:
         raise SecretUnavailable(
             "the secret cannot be decrypted with this key — the key was rotated or the page was "
             "copied from another machine") from exc
+
+
+def held(root: Path) -> int:
+    """How many `secret` pages the store holds: the pages whose value only this machine's key opens."""
+    from engram.store import Store
+
+    return sum(1 for page in Store(root).pages() if (page.kind or "") == "secret")
 
 
 def reveal(root: Path, handle: str) -> str:

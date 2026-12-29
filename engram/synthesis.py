@@ -229,7 +229,7 @@ def build_wiki(store, apply: bool = False, write_prose=None) -> dict:
             _sch.validate("wiki", name=name, summary=(prose or component.root), projects=projects)
             # attribution-ok: a `wiki` is 100% DERIVED — rebuilt from the
             # atoms beneath it, owned by no session. The atoms carry the provenance.
-            _pending.write_page(store.pages_dir / f"{name}.md", "\n".join(body) + "\n")
+            _pending.write_page(store.pages_dir / f"{name}.md", "\n".join(body) + "\n", credentials=_pending.WRITER)
         kept.add(name)
         written += 1
 
@@ -243,34 +243,33 @@ def build_wiki(store, apply: bool = False, write_prose=None) -> dict:
             "wiki_refused": refused, "wiki_unchanged": unchanged, "wiki_dropped": dropped}
 
 
-def build_session_brief(store, project: str, apply: bool = False) -> dict:
-    """The `SessionStart` orientation page — DERIVED, never authored."""
-    from engram import naming, session as _session
-    from engram.chain import Chain
-
-    sessions = [s for s in _session.sessions_from(Chain(store.chain_path("session")))
-                if s.project == project]
-    pages = store.pages()
-    unattested = sum(1 for p in pages if p.status == "provisional")
-    decayed = sum(1 for p in pages if p.status == "decayed")
-    name = naming.page_name("session-brief", project)
-    body = ["---", f"name: {name}", "kind: session-brief", f"projects: [{project}]",
-            f"generated: {date.today().isoformat()}", "---",
-            f"# {project} — where things stand", "",
-            "*Derived at every maintenance pass. Never authored.*", "",
-            f"- pages: **{len(pages)}** · provisional {unattested} · decayed {decayed}",
-            f"- sessions recorded: **{len(sessions)}**",
-            f"- last session: {max((s.start for s in sessions), default='—')}"]
-    if apply:
-        _pending.write_page(store.pages_dir / f"{name}.md", "\n".join(body) + "\n")
-    return {"brief_written": 1 if apply else 0}
+#: the kind of the page a retired derived layer wrote into every store, each hourly pass, for a project
+#: called `engram` whatever the store's owner works on. The schema declares the kind as never stored.
+RETIRED_KIND = "session-brief"
 
 
-def synthesise(store, project: str = "engram", apply: bool = False) -> dict:
-    """All three derived layers, in one pass — what the daemon calls."""
+def _take_out_the_retired_brief(store) -> dict:
+    """Remove the page(s) earlier versions derived here: nothing rebuilds them and nothing read them."""
+    removed = 0
+    for page in sorted(store.pages_dir.glob(f"{RETIRED_KIND}-*.md")):
+        try:
+            with page.open(encoding="utf-8", errors="replace") as fh:
+                head = fh.read(400)
+            if f"\nkind: {RETIRED_KIND}\n" in head:
+                page.unlink(missing_ok=True)
+                removed += 1
+        except OSError as exc:
+            from engram import logs as _logs
+            _logs.swallowed("synthesis", f"taking out the retired page {page.name}", exc)
+    return {"brief_removed": removed}
+
+
+def synthesise(store, apply: bool = False) -> dict:
+    """The derived layer, in one pass — what the daemon calls."""
     if apply:
         store.pages_dir.mkdir(parents=True, exist_ok=True)
     out = {}
     out.update(build_wiki(store, apply, write_prose=_llm_prose(store)))
-    out.update(build_session_brief(store, project, apply))
+    if apply:
+        out.update(_take_out_the_retired_brief(store))
     return out

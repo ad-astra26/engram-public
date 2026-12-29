@@ -138,15 +138,25 @@ def project_for_session(root, session_id: str) -> str:
 
 def sessions_from(chain: Chain) -> list[Session]:
     """Pair session-open/close events (by id) into Sessions; unclosed ones have end=None."""
-    return _sessions_of(chain.events())
+    from engram import projects as _projects
+    from engram.store import Store as _Store
+    # a name merged into another is READ as the one that survived. Sealed rows stay as written.
+    return _sessions_of(chain.events(), _projects.merged_into(_Store.root_of_chain(chain.path)))
 
 
-def _sessions_of(events) -> list[Session]:
+def _sessions_of(events, names: "dict[str, str] | None" = None) -> list[Session]:
     """`sessions_from` over events already in hand — the door's `present` check runs it UNDER the chain's
     lock, on the events `append` read there, so the check and the append see the same chain ( b).
     """
     events = list(events)
+    names = names or {}
     moved = {e.page: e.content_hash for e in events if e.kind == ASSIGNED}   # chain order: the latest wins
+
+    def _project(sid: str, content: str) -> str:
+        """`names` (`projects.merged_into`): applied HERE for the same reason the assignment is."""
+        was = moved.get(sid) or project_of(content)
+        return names.get(was, was)
+
     opens: dict[str, tuple[str, str]] = {}
     done: list[Session] = []
     for e in events:
@@ -155,9 +165,9 @@ def _sessions_of(events) -> list[Session]:
             continue
         if e.kind == "session-close" and e.page in opens:
             content, start = opens.pop(e.page)
-            done.append(Session(e.page, moved.get(e.page) or project_of(content), start, e.ts,
+            done.append(Session(e.page, _project(e.page, content), start, e.ts,
                                 alias_in(content, e.page), binding_of(content), device_in(content)))
-    done.extend(Session(sid, moved.get(sid) or project_of(content), start, None,
+    done.extend(Session(sid, _project(sid, content), start, None,
                         alias_in(content, sid), binding_of(content), device_in(content))
                 for sid, (content, start) in opens.items())
     return sorted(done, key=lambda s: s.start)
@@ -425,6 +435,17 @@ def is_over(root, rec: "Session") -> bool:
         return True
     if continues_on(root, Chain(_store_of(root).chain_path("session")), rec):
         return False
+    return owner_gone(rec)
+
+
+#: said beside a session that is not counted as running although it was active inside the window.
+OWNER_GONE = "its process is gone"
+
+
+def owner_gone(rec: "Session") -> bool:
+    """Is the process that owned this session KNOWN to be gone? The one question `is_over` and the liveness
+    view ask.
+    """
     from engram import device
     b = rec.binding
     if not b or not b.owner_pid or b.device_id != device.device_id():
@@ -611,6 +632,9 @@ def split_by_liveness(root, open_sessions, *, now: float | None = None):
     _linked = set(successors(_chain))
     for s in open_sessions:
         if s.id in _linked and continues_on(root, _chain, s):
+            continue
+        if owner_gone(s):
+            dead[s.id] = s.project
             continue
         seen = last_activity(s.id, getattr(s, "alias", "")) or 0.0
         try:

@@ -6,12 +6,13 @@ Honest answers to the questions people actually ask.
 
 ### Does my data leave my machine?
 
-**No.** The engine is open source, but your *store* — your pages, their key, your local config — is
-kept local only. It is gitignored, never pushed to any remote, and locked to owner-only permissions on
-disk. Recall, indexing, and sealing all happen on your machine.
+**By default, no.** Your *store* is plain files on your disk (the pages are Markdown), in its own
+folder outside any git repository (`~/.engram/store` unless you moved it), owner-only on Linux and
+macOS. Recall, indexing, and sealing all happen on your machine.
 
-The one time bytes can leave is if *you* choose to make a backup or an export — and a backup that
-leaves your machine is **encrypted**, so an off-machine copy is opaque without the key.
+Three things you can turn on send something: a hosted model receives the session text it works on;
+Bitcoin anchoring sends one hash; an OKF export is a readable copy you made. Backups are **encrypted**
+on this machine before they are written.
 
 ---
 
@@ -19,12 +20,13 @@ leaves your machine is **encrypted**, so an off-machine copy is opaque without t
 
 We are careful not to overclaim here, because a false privacy promise is worse than an honest one.
 
-- **What Engram does defend against:** a leak or an accidental push. The store is local-only,
-  gitignored, and no plaintext ever leaves your machine — anything that does leave, such as a backup, is encrypted on this machine first.
-- **What it does not defend against:** the host machine itself. The key that reads the store has to be
-  available to your agent when a session opens, so it lives on the machine. Anything the operating
-  system can see, it can see. Engram cannot cryptographically hide from the environment it runs in, and
-  it does not pretend to.
+- **What Engram does defend against:** a leak or an accidental push. The store is in its own folder
+  outside any git repository, and by default nothing in it is sent anywhere (the answer above names the
+  three things you can turn on). What is encrypted: backups (their key is `~/.engram/backup.key`) and
+  the value of a `secret` page.
+- **What it does not defend against:** the host machine itself. The store is not encrypted at rest, so
+  anything that can read your files can read it. Engram cannot cryptographically hide from the
+  environment it runs in, and it does not pretend to.
 
 In short: Engram closes the *leak-and-push* vector honestly. It does not claim to hide from your own
 computer.
@@ -39,7 +41,9 @@ local and key-free.
 Capturing sessions, saving pages, recall, the pages offered while you work, linting and sealing all run
 with no model. A model — local or hosted, opt-in — adds a background layer: it splits sessions into
 frames, turns the ones worth keeping into typed pages, and joins related work across sessions into
-threads. See **[Choosing a model](choosing-a-model.md)**.
+threads. That layer needs two switches: the model layer on (`engram config-set profile full`, and a key)
+and framing on (`engram config-set frames_enabled true`). See
+**[Choosing a model](choosing-a-model.md)**.
 
 ---
 
@@ -68,9 +72,10 @@ That is a narrower and more honest claim than "detects hallucinations."
 ### Why not just use `grep`?
 
 Grep returns every file that mentions your words — a large pile you still have to read and sift. Engram
-reads one index, opens only the few pages that answer your question, and cites them. On a real store
-that is on the order of **50% fewer bytes** than the lines `grep -rin` prints — and it is a
-measured number, computed from the actual command, not a figure you are asked to trust.
+reads its indexes, opens only the few pages that answer your question, and cites them. On a real store
+that is **at least 50% fewer bytes** than `grep` prints for the same question — and it is a
+measured number, computed from the actual command, not a figure you are asked to trust. A new store of
+a few pages shows no saving yet.
 
 More fundamentally, grep re-searches raw sources every time; Engram compiles what you have learned into
 a linked wiki once, so knowledge *compounds* instead of being rediscovered on every question.
@@ -93,7 +98,8 @@ Almost certainly not. **A fresh store is empty, so the first session or two look
 simply nothing relevant to surface yet. It fills as you work. You do not need to seed it by hand.
 
 If you want to confirm the install is healthy, run `engram doctor`. If you already keep notes in
-`CLAUDE.md` / `MEMORY.md`, `engram bootstrap` seeds the store from them.
+`CLAUDE.md` / `MEMORY.md`, `engram bootstrap --from <folder> --project <name>` seeds the store from
+them (the bare command reads `~/.claude` only).
 
 ---
 
@@ -101,8 +107,9 @@ If you want to confirm the install is healthy, run `engram doctor`. If you alrea
 
 **No.** Your memory works fully without it. Bitcoin anchoring is an optional layer that timestamps your
 memory's state against a public, environment-independent clock — useful when you want portable proof of
-*when* something entered your memory that holds up even on a brand-new machine. It proves provenance,
-never veracity, like every other seal.
+*when* something entered your memory that holds up even on a brand-new machine. The proof is a standard
+OpenTimestamps file. Anyone can check it against Bitcoin with an independent client; Engram itself
+reports which block the proof names. It proves provenance, never veracity, like every other seal.
 
 ---
 

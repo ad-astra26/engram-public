@@ -520,9 +520,17 @@ def _decide(store: Store, context: str, project: str | None = None,
             _logs.swallowed("advise", "ranking observed answers by edge evidence", exc)
             observed = list(_observed.answers)      # evidence unreadable ⇒ original order, never fewer
     
+    index_text = "\n".join(store.index_path_for(ns).read_text(encoding="utf-8")
+                            for ns in store.searched_namespaces())
+    rows = list(_index_rows(index_text))
+    _scopes = store.scopes()
+    home_rows = [(n, r) for n, r in rows if project in _projects_of_row(r) or _scope_applies(_scopes.get(n), hosts)]
+    _home_by_name = dict(home_rows)
+
+    # the pattern layer is told which pages may be offered in THIS call, by the filter above and no other.
     from engram import patterns as _patterns
     observed, _via_pattern = _patterns.consult(store.root, context, observed, project or "",
-                                               raw_command=raw_command)
+                                               raw_command=raw_command, in_scope=_home_by_name.__contains__)
     if observed and not _observed_score:
         _observed_score = _PATTERN_SCORE
 
@@ -534,12 +542,6 @@ def _decide(store: Store, context: str, project: str | None = None,
     ranked: list[tuple[float, int, str, str, int]] = []
     best_below = 0.0        # the near-miss: highest score that did NOT clear the floor
     excluded_hit = False    # did C5 dedup remove something that had actually matched?
-    index_text = "\n".join(store.index_path_for(ns).read_text(encoding="utf-8")
-                            for ns in store.searched_namespaces())
-    rows = list(_index_rows(index_text))
-    _scopes = store.scopes()
-    home_rows = [(n, r) for n, r in rows if project in _projects_of_row(r) or _scope_applies(_scopes.get(n), hosts)]
-    _home_by_name = dict(home_rows)
 
     _keyrows: dict[str, str] = {}
     try:

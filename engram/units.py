@@ -20,8 +20,15 @@ class ManagerUnreadable(RuntimeError):
     """A systemd manager that exists but could not be asked."""
 
 
+#: systemd's own answer to "was this machine booted with systemd?" (`sd_booted(3)`): this directory exists.
+SD_BOOTED = Path("/run/systemd/system")
+
+
 def _have_systemctl() -> bool:
-    return shutil.which("systemctl") is not None
+    """Is there a systemd here to ask? The program alone is not one: it is installed on machines systemd
+    does not run.
+    """
+    return shutil.which("systemctl") is not None and SD_BOOTED.is_dir()
 
 
 def _user_bus_env(env: dict) -> dict:

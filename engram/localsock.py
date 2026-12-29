@@ -1,12 +1,14 @@
 """The local channel between engram's own processes — the daemon's control API and the advisor."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import os
 import secrets
 import socket
 import struct
+import sys
 from pathlib import Path
 
 #: The handshake's greeting — a client that does not open with it is not engram, and is dropped.
@@ -201,12 +203,61 @@ class Listener:
         self._sock.close()
 
 
+SUN_PATH_MAX = 107 if sys.platform.startswith("linux") else 103
+
+
+def short_spelling() -> bool:
+    """Can a socket whose path does not fit `SUN_PATH_MAX` be named another way on this system? On Linux it
+    can: through an open descriptor of its folder, `/proc/self/fd/<n>/<name>`.
+    """
+    return sys.platform.startswith("linux") and os.path.isdir("/proc/self/fd")
+
+
+def path_reason(path: Path) -> str | None:
+    """Why a socket at `path` cannot be bound or reached on this system, or None. The ONE rule, for every
+    socket engram has: each measures ITS OWN path. (The control socket's check used to be the only one,
+    and it passed the advisor's name beside it, 8 bytes longer, which then died at `bind` unheard.)
+    """
+    if tcp_mode():
+        return None
+    n = len(os.fsencode(str(path)))
+    if n <= SUN_PATH_MAX or short_spelling():
+        return None
+    return (f"the socket path is {n} bytes, over this system's {SUN_PATH_MAX}-byte limit for a Unix socket — "
+            f"set ENGRAM_HOME to a shorter folder")
+
+
+@contextlib.contextmanager
+def _address(path: Path):
+    """What to hand the system as the address of the socket at `path`. The path itself when it fits. When
+    it does not, a SHORT SPELLING OF THE SAME PLACE: its folder is opened and the socket is named
+    through that descriptor. The socket never moves: it is created, found, chmod'ed and removed at
+    `path` like any other, inside the private home.
+    """
+    raw = str(path)
+    if len(os.fsencode(raw)) <= SUN_PATH_MAX:
+        yield raw
+        return
+    if (why := path_reason(path)):
+        raise OSError(why)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield f"/proc/self/fd/{fd}/{path.name}"
+    finally:
+        os.close(fd)
+
+
 def listen(path: Path, backlog: int) -> Listener:
     """Bind the channel at `path`. Raises `OSError` when it cannot; callers already treat that as "no API"."""
     path = Path(path)
     if not tcp_mode():
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.bind(str(path))
+        try:
+            with _address(path) as address:
+                s.bind(address)
+        except OSError:
+            s.close()
+            raise
         os.chmod(path, 0o600)                            # filesystem permission IS the authentication here
         s.listen(backlog)
         return Listener(s, None, path)
@@ -233,7 +284,8 @@ def connect(path: Path, timeout: float):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(timeout)
         try:
-            s.connect(str(path))
+            with _address(path) as address:
+                s.connect(address)
         except OSError:
             s.close()
             raise

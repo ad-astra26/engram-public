@@ -15,7 +15,7 @@ Run `engram <command> -h` for the options on any of them.
 |---|---|
 | `ask` | recall: a question finds pages; a page's name or address opens it |
 | `save` | capture a typed engram from its judgement slots |
-| `note` | write a sealed note that `ask` can find — proc (how to do something), epi (what happened) or mile (a milestone); `idea` notes are sealed only |
+| `note` | write a sealed, dated note — proc (how to do something; a question finds it), epi (what happened) or mile (a milestone), both opened by name; `idea` notes are sealed only |
 | `idea` | record an idea/optimization with honest attribution |
 | `ideas` | surface ideas with their neighbours |
 | `idea-promote` | turn a synthesised candidate into a real idea |
@@ -29,7 +29,7 @@ Run `engram <command> -h` for the options on any of them.
 | `arc-so-far` | write or UPDATE this session's arc — at any moment, including at close. Repeated calls land on ONE page. |
 | `used` | say that a card you were shown answered the question — its page then counts as used although you never opened it |
 | `missed` | declare that recall found nothing useful — the signal is DECLARED, never inferred |
-| `judge` | render a verdict on a disputed link — one edge, or a whole edited context_disputes.txt (Q10 D3) |
+| `judge` | render a verdict on a disputed link — one edge, or a whole edited context_disputes.txt |
 
 ## Setup and health
 
@@ -40,6 +40,7 @@ Run `engram <command> -h` for the options on any of them.
 | `stats` | live health + what Engram has saved you |
 | `help` | this list; `--all` for every command, grouped; or one command's options |
 | `update` | update engram: re-run the installer for this system (--check only compares versions) |
+| `extras` | the optional parts of this install (the local encoder, the Bitcoin stamp): which are installed, and `add <name>` to add one |
 | `store-path` | print the resolved store root (for scripts and service units) |
 | `config` | show EVERY setting: value, default, and what it does |
 | `config-get` | print one resolved config value (for scripts/units) |
@@ -110,12 +111,12 @@ Run `engram <command> -h` for the options on any of them.
 | `daemon-call` | ask the running daemon to act NOW |
 | `tick` | run one daemon maintenance cycle |
 | `lane-run` | run ONE cycle of one lane, in this process |
-| `daily` | run the daily boundary: genesis anchor + embedding pass |
+| `daily` | run the once-a-day work: seal and anchor the day, collect anchor proofs, back up, measure paraphrase recall |
 | `advisor-serve` | run the advisor in its OWN supervised process |
 | `arc-refresh` | refresh one session's arc, detached from the Stop that started it |
 | `derive-pending` | do the derived work saves queued (index, links, context) — the background drain |
-| `release` | materialise main (or --commit) as the release this box runs |
-| `telemetry` | summarize Engram's own logged metrics (for the article) |
+| `release` | materialise main (or --commit) as the release this machine runs |
+| `telemetry` | summarize Engram's own logged metrics |
 
 ## Run by hooks, not by hand
 
@@ -138,4 +139,4 @@ Run `engram <command> -h` for the options on any of them.
 
 ---
 
-*87 commands, generated from `engram.cli.build_parser()`.*
+*88 commands, generated from `engram.cli.build_parser()`.*

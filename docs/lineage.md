@@ -37,7 +37,8 @@ memory, a tool workshop it builds for itself, on isolated per-user infrastructur
 Engram is the memory the other three are developed with. Every working session in each of them is
 captured into Engram, and what one project learned — a trap, a fix, a decision and its reasons — is
 recalled when another project is about to hit the same thing. On the store this page was written from,
-that is **3,950 pages from aimate, 707 from Mnemosyne and 429 from Titan**, alongside Engram's own.
+as counted on 8 December 2026, that is **3,950 pages from aimate, 707 from Mnemosyne and 429 from
+Titan**, alongside Engram's own.
 
 The patterns Engram refined along the way — session continuity, the typed authoring door, recall that
 starts from the question rather than the answer's words — flow back into those projects through the same

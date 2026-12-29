@@ -9,8 +9,6 @@ from engram import localsock
 from pathlib import Path
 from typing import Callable
 
-SUN_PATH_MAX = 100          # conservative of the 108: leave room for the longest name we compose
-
 
 def socket_path(root: Path) -> Path:
     """Where this store's control socket lives — in the PRIVATE HOME, not in the store."""
@@ -62,11 +60,7 @@ def unavailable_reason(root: Path) -> str | None:
     """
     if (why := localsock.unavailable_reason()):
         return why
-    path = socket_path(root)
-    if not localsock.tcp_mode() and len(str(path).encode()) > SUN_PATH_MAX:
-        return (f"the control socket path is {len(str(path).encode())} bytes, over the "
-                f"~{SUN_PATH_MAX}-byte AF_UNIX limit — set $ENGRAM_HOME to a shorter directory")
-    return None
+    return localsock.path_reason(socket_path(root))        # the one rule, in the module that binds
 
 #: How long a client waits for the daemon. Deliberately short: every caller is on a path where the
 #: daemon is an optimisation, so a wedged daemon must cost the caller milliseconds, not a hang.

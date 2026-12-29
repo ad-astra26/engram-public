@@ -4,6 +4,7 @@ from __future__ import annotations
 from engram import portable as _portable
 import json
 import os
+import signal
 import socket
 
 from engram import localsock
@@ -53,7 +54,6 @@ def _stop_previous(root: Path) -> int | None:
     """STOP the server recorded beside this socket, before its address is taken —. Returns its pid, or
     `None` when there was nobody to stop.
     """
-    import signal
     import time
 
     from engram import procs
@@ -215,10 +215,17 @@ def _reexec(root: Path) -> None:
     os.execv(sys.executable, [sys.executable, "-m", "engram.cli", "--store", str(root), "advisor-serve"])
 
 
+#: How long `serve` waits for a connection before it looks whether it was asked to stop.
+STOP_CHECK_S = 1.0
+
+
 def serve(root: Path) -> int:
     """Run the advisor server until killed. `engram advisor-serve`."""
     from engram import chain as _chain
     from engram import procs
+
+    stopping = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stopping.set())
 
     path = socket_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -234,7 +241,13 @@ def serve(root: Path) -> int:
             path.unlink(missing_ok=True)           # nobody home now — the file is a corpse
 
             os.environ[SERVER_ENV] = "1"  # no request handled here may re-enter the socket
-            server = localsock.listen(path, 16)    # 0600 Unix socket, or the authenticated Windows channel
+            try:
+                server = localsock.listen(path, 16)    # 0600 Unix socket, or the authenticated Windows channel
+            except OSError as exc:
+                from engram import logs as _logs
+                _logs.get("advisor-server").error("cannot listen on %s — %s", path, exc)
+                print(f"engram advisor-serve: cannot listen on {path} — {exc}", file=sys.stderr)
+                return 3                           # a precondition is missing; nothing was done
             pid_path(root).write_text(f"{os.getpid()} {procs.started_at(os.getpid())}", encoding="utf-8")
         finally:
             _chain._unlock(lf)
@@ -242,16 +255,18 @@ def serve(root: Path) -> int:
 
     from engram import release as _release
     restart = False
+    server.settimeout(STOP_CHECK_S)
     try:
-        while True:
-            conn, _ = server.accept()
+        while not stopping.is_set():
+            try:
+                conn, _ = server.accept()
+            except TimeoutError:
+                continue                           # silent-ok: nobody called in this wait — look again for a stop
             if _release.stale():
                 _decline_stale(conn)
                 restart = True
                 break
             threading.Thread(target=_handle, args=(conn, root), daemon=True).start()
-    except KeyboardInterrupt:
-        return 0
     finally:
         server.close()
         # REMOVE ONLY WHAT IS STILL OURS. This unlinked whatever stood at the path, so a replaced server

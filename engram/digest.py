@@ -386,7 +386,7 @@ def _write_session_page(store: Store, facts: dict, *, project: str, session_id: 
     prefix = (f"---\nname: {name}\nkind: discussion\nprojects: [{project}]\n"
               f"session: {session_id}\n{_rendered}{_through}fidelity: {facts['fidelity']}\nwriter: producer\n"
               f"digested: {date.today().isoformat()}\n---\n{note}{incomplete}{header}")
-    _pending.write_page(page, _chain([prefix], turns))
+    _pending.write_page(page, _chain([prefix], turns), credentials=_pending.WRITER)
     facts["turns_at"] = len(prefix.encode("utf-8"))
     facts["page_bytes"] = page.stat().st_size
     return page

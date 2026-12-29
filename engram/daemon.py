@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 
 from engram import attest as _attest
@@ -16,7 +17,6 @@ from engram import config
 from engram import logs
 from engram import mcp_reap
 from engram.linter import Linter
-from engram.links import suggest_links
 from engram.store import Store, page_hash
 from engram.paths import atomic_write
 
@@ -329,7 +329,7 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
     infra = _probes.confirm_infra(store)
     _stages.enter("commits")
     commits = confirm_commits(store)
-    # phase 6 — the DERIVED layers (wiki hubs · arc skeletons · the session brief). Rebuilt
+    # phase 6 — the DERIVED layer (wiki hubs; the arc is authored, and the session brief is gone). Rebuilt
     # every pass so a summary can never disagree with what it summarises; bounded by MAX_WIKI_PAGES
     # because a synthesis that can write unboundedly is how turned 168 pages into 1,120.
     _stages.enter("synthesis")
@@ -337,8 +337,6 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
     derived = _synth.synthesise(store, apply=True)
     _stages.enter("lint")
     defects = Linter(store).run()
-    _stages.enter("link-suggestions")
-    suggestions = suggest_links(store, backend="lexical")
 
     drained = 0
     # control sockets are per-store and named by hash, so a deleted or moved store leaves one
@@ -372,7 +370,6 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
         # `engram stats` say "lint defects 692" where `engram lint` said 27, on the same corpus.
         "lint_defects": sum(1 for d in defects if not d.advisory),
         "lint_advisories": sum(1 for d in defects if d.advisory),
-        "link_suggestions": len(suggestions),
         # the SAME sweep `verify-chain` runs, never a second subset.
         "chain_ok": _chain_mod.all_ok(_chain_mod.verify_all(store)),
         "anchor_ok": _anchor_ok(store),                        # full-rewrite check vs anchored roots
@@ -445,15 +442,16 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
 
 
 def daily_boundary(root: Path, stamp: bool = True) -> dict:
-    """The once-a-day cadence: seal a genesis block + Bitcoin-anchor it, and run the embedding-backed link
-    pass (too heavy for the hourly tick).
+    """The once-a-day cadence: seal a genesis block and Bitcoin-anchor it, collect the anchors' proofs,
+    back the store up and measure paraphrase recall. No embedding pass: run here it embedded every page
+    again each day to keep a count that nothing read; `engram suggest-links` computes the suggestions
+    when asked.
     """
     from engram import lanes as _lanes_day
     stages = _lanes_day.Stages.resumed(_lanes_day.SLOW)
     _enter = stages.enter if stages is not None else (lambda name: None)
     from engram import vault
     from engram.anchor import anchor, last_anchor, upgrade_pending as anchor_upgrade
-    from engram.links import suggest_links
     store = Store(root)
     cfg = config.load(root)
     # each component records its own completion, so a retry redoes only what FAILED. Anchoring
@@ -468,11 +466,6 @@ def daily_boundary(root: Path, stamp: bool = True) -> dict:
     if "anchor" not in done:
         _mark_daily(store, "anchor")
     timings["anchor"] = round(time.perf_counter() - _t, 3); _t = time.perf_counter()
-    embeddings_on = cfg.enables("embeddings")
-    _enter("daily-links")
-    _step = stages.step if stages is not None else None       # the pass says which of its parts it is in
-    links = suggest_links(store, backend="embed", step=_step) if embeddings_on else []
-    timings["embed_links"] = round(time.perf_counter() - _t, 3); _t = time.perf_counter()
     _enter("daily-anchor-upgrade")
     upgrade = anchor_upgrade(store) if ("upgrade" not in done and anchoring_on) \
         else {"skipped": "profile" if not anchoring_on else "done today"}
@@ -499,14 +492,8 @@ def daily_boundary(root: Path, stamp: bool = True) -> dict:
     status = {"anchored_root": a["root"][:16], "ots": bool(a["ots"]),
               "chains": a["chains"], "backup": str(backup_path) if backup_path else (
                   "off by config (backup_enabled)" if not cfg.backup_enabled else "(already done today)"),
-              # SKIPPED and FOUND-NOTHING are different facts, and `daily_status.json` is what a human
-              # reads to judge the daemon healthy. Reporting 0 for both is the false-green shape.
-              "embeddings": "enabled" if embeddings_on else f"disabled (profile={cfg.profile})",
               "paraphrases": (paraphrases or {}).get("rate") if paraphrases else ("done today" if "paraphrases" in done else "not configured"),
-              "embed_suggestions": len(links) if embeddings_on else None,
               "timings": timings,
-              # where the parts' own time went, and the memory held there (`lanes.Stages.step`) — the link pass's
-              "steps": {k: v for k, v in (stages.steps if stages is not None else {}).items() if k.startswith("daily-")},
               "ots_upgrade": upgrade,
               "anchoring": ("disabled (stamp=False)" if not stamp else
                             "enabled" if anchoring_on else f"disabled (profile={cfg.profile})")}
@@ -599,6 +586,15 @@ def _keepalive_loop(root: Path) -> None:
 REEXEC_ENV = "ENGRAM_DAEMON_REEXEC_FOR"
 
 
+_STOP_ASKED = threading.Event()
+
+
+def _obey_a_stop() -> None:
+    """Make the exit AGAIN, in ordinary code, when the handler's own was discarded."""
+    if _STOP_ASKED.is_set():
+        raise SystemExit(0)
+
+
 class _ReleaseMoved(Exception):
     """`current` moved: unwind the loop through its `finally`, then re-execute (`run`)."""
 
@@ -688,11 +684,16 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
     # threads — which start whether or not the socket did — raised `UnboundLocalError` on it.
     import threading
 
+    _STOP_ASKED.clear()
     if server is not None:
         import signal
+
+        def _stop_asked(*_):
+            _STOP_ASKED.set()                      # recorded FIRST — the exit below can be discarded
+            sys.exit(0)
         for sig in (signal.SIGTERM, signal.SIGINT):
             try:
-                signal.signal(sig, lambda *_: sys.exit(0))
+                signal.signal(sig, _stop_asked)
             except (ValueError, OSError):
                 pass                               # not the main thread, or the platform disallows it
         threading.Thread(target=control.serve_forever, args=(server, root, pending.add),
@@ -722,6 +723,7 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
     moved = stopping = False
     try:
         while max_ticks is None or n < max_ticks:
+            _obey_a_stop()                           # BEFORE the release: a new image never heard the stop
             if max_ticks is None and _release_moved():
                 raise _ReleaseMoved()
             if max_ticks is not None:
@@ -858,6 +860,7 @@ def _wait_cadence(root: Path, interval: float, store: Store, pending: set,
         sync_state = _S()
     deadline = time.monotonic() + interval
     while time.monotonic() < deadline:
+        _obey_a_stop()                              # looked at every second of the wait
         if _release_moved():
             return                                  # the loop re-executes on the new release at its top
         if pending:
@@ -887,7 +890,9 @@ def _wait_cadence(root: Path, interval: float, store: Store, pending: set,
 
 def _work_llm(root: Path):
     """The model the work lane judges with — or `None` when none is configured."""
-    from engram import llm as _llm
+    from engram import config as _config, llm as _llm
+    if not _config.load(root).enables("llm"):         # `minimal` has no model, whatever key is reachable
+        return None
     if not _llm.provider_status(root).get("key"):
         return None
 

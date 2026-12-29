@@ -59,9 +59,10 @@ def _arcs(root: Path, project: str) -> list[dict]:
     pages = Path(root) / "pages"
     if not pages.exists():
         return out
+    slugs = set(_arc_id.slugs_of(root, project))      # with the names merged into this project
     for path in sorted(pages.glob("arc-*.md")):
         ident = _arc_id.parse_id(path.stem)
-        if not ident or ident["project"] != _arc_id.project_slug(project):
+        if not ident or ident["project"] not in slugs:
             continue
         head = path.read_text(encoding="utf-8", errors="ignore")
         if "kind: arc" not in head[:400]:
@@ -260,5 +261,5 @@ def build(root: Path, project: str) -> Path:
     _pending.write_page(
         path,
         f"---\nname: {page_name(project)}\nkind: superarc\nprojects: [{project}]\n"
-        f"arcs: {d['total']}\nowed: {len(d['owed'])}\n---\n\n{render(d)}")
+        f"arcs: {d['total']}\nowed: {len(d['owed'])}\n---\n\n{render(d)}", credentials=_pending.WRITER)
     return path

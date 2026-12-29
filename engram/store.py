@@ -470,16 +470,32 @@ _MAX_DOC_FRACTION = 0.20
 
 _WORD = re.compile(r"[a-z][a-z0-9-]{2,}")
 
+DATA_RUN_MIN = 200
+_DATA_RUN = re.compile(r"[A-Za-z0-9+/=_-]{%d,}" % DATA_RUN_MIN)
+
+#: the rule `_words` applies, as a number the stored term counts carry (`Store._term_counts_for`): counts
+#: written under another rule, or under none (a file from before the number existed), are counted again.
+WORD_RULE = 2
+
+
+def _words(text: str) -> list[str]:
+    """Every word-shaped piece of `text`, lowercased: THE ONE tokenisation (`_terms`, `_term_counts` and
+    `_term_counts_of` all count these). A run of encoded data holds none (`DATA_RUN_MIN`).
+    """
+    if len(text) >= DATA_RUN_MIN:
+        text = _DATA_RUN.sub(" ", text)
+    return _WORD.findall(text.lower())
+
 
 def _terms(text: str) -> set[str]:
     """Candidate index terms in `text` — lowercase words of usable length."""
-    return {w for w in _WORD.findall(text.lower()) if len(w) >= _MIN_KEYWORD_LEN}
+    return {w for w in _words(text) if len(w) >= _MIN_KEYWORD_LEN}
 
 
 def _term_counts(text: str) -> dict[str, int]:
     """How often each candidate term occurs — the `tf` half of the ranking."""
     counts: dict[str, int] = {}
-    for word in _WORD.findall(text.lower()):
+    for word in _words(text):
         if len(word) >= _MIN_KEYWORD_LEN:
             counts[word] = counts.get(word, 0) + 1
     return counts
@@ -527,7 +543,7 @@ def _term_counts_of(path: Path) -> dict[str, int]:
     counts: dict[str, int] = {}
 
     def _count(piece: str) -> None:
-        for word in _WORD.findall(piece.lower()):
+        for word in _words(piece):
             if len(word) >= _MIN_KEYWORD_LEN:
                 counts[word] = counts.get(word, 0) + 1
     _stream_page(path, _count)
@@ -1012,6 +1028,14 @@ class Store:
         """The path of an ACT-R sidechain (session / proc / epi / idea / mile)."""
         return self.chains_dir / f"{name}.jsonl"
 
+    @staticmethod
+    def root_of_chain(chain_path) -> Path:
+        """The store a sidechain belongs to: the inverse of `chain_path`, kept beside it so the two cannot
+        drift. A reader that is handed a chain and needs a store-wide fact (`projects.merged_into`) asks
+        here.
+        """
+        return Path(chain_path).parent.parent
+
     def harden(self) -> None:
         """Own the store's on-disk permissions: root + every subdir `0700`, every file `0600` — owner-only.
         This is the ON-BOX half of: on a shared box the store must not be world/group readable (it was
@@ -1235,12 +1259,15 @@ class Store:
         parts: list[str] = []
         for name in (*self._INDEX_INPUT_DIRS, *self._INDEX_INPUT_FILES):
             parts.extend(walk.get(name, ()))
+        # the RULES the index is built by are an input too. Without this an index built under earlier rules
+        # was "current" for as long as no file changed, whatever `_LEDGER_VERSION` said.
+        parts.append(f"rules:{self._LEDGER_VERSION}")
         return content_hash("\n".join(parts))
 
     _LEDGER = ".index-ledger"
     _LEDGER_V8 = ".index-ledger.json"
     _LEDGER_SHARDS = 64
-    _LEDGER_VERSION = 12                    # 12: a page's contexts are its ONE-answer questions; 11: a row's rendered parts + the df they were ranked under; 10: a command page's signature `g`; 9: sharded; 8: stamps relative to the store; 7: a page's lede for the duplicate check; 6: kept BY INPUT; 5: a frame's open thread; 4: complete summaries; 3: `scope` left the page
+    _LEDGER_VERSION = 13                    # 13: a run of encoded data holds no term; 12: a page's contexts are its ONE-answer questions; 11: a row's rendered parts + the df they were ranked under; 10: a command page's signature `g`; 9: sharded; 8: stamps relative to the store; 7: a page's lede for the duplicate check; 6: kept BY INPUT; 5: a frame's open thread; 4: complete summaries; 3: `scope` left the page
 
     _LEDGER_GROUPS: dict[str, tuple[str, ...]] = {"axes": ("chains/attest", "log"), "used": (), "ctx": ("context",)}
     _LEDGER_WHOLE = ("config.toml",)
@@ -1926,7 +1953,7 @@ class Store:
             st = page.path.stat()
             side = self.root / self._TERMS_DIR / f"{page.name}.json"
             raw = _json.loads(side.read_text(encoding="utf-8"))
-            if raw.get("m") == st.st_mtime_ns and raw.get("s") == st.st_size:
+            if raw.get("m") == st.st_mtime_ns and raw.get("s") == st.st_size and raw.get("w") == WORD_RULE:
                 return raw["c"]
         except (OSError, ValueError, KeyError):
             pass                            # silent-ok: any miss recomputes — see the docstring
@@ -1944,7 +1971,7 @@ class Store:
             d.mkdir(parents=True, exist_ok=True)
             st = page.path.stat()
             atomic_write(d / f"{page.name}.json",
-                         _json.dumps({"m": st.st_mtime_ns, "s": st.st_size, "c": counts},
+                         _json.dumps({"m": st.st_mtime_ns, "s": st.st_size, "w": WORD_RULE, "c": counts},
                                      separators=(",", ":")))
         except OSError as exc:              # an unwritable sidecar costs speed, never correctness
             from engram import logs as _logs

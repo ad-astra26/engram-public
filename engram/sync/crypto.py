@@ -24,7 +24,7 @@ def _sodium():
     except ImportError as exc:
         raise CryptoUnavailable(
             "engram sync needs libsodium bindings, which are not installed.\n"
-            "    Install the extra:  pip install 'engram-ai-memory[sync]'   (or: pip install pynacl)\n"
+            "    Add it:  engram extras add sync\n"
             "    Sync is REFUSED rather than run unencrypted — that is not a fallback we offer."
         ) from exc
     return b

@@ -22,30 +22,33 @@ the record intact?) and honest about what it cannot (is the world still like thi
 **memory confabulation** — an agent being unsure whether an event it "remembers" actually happened.
 With Engram, "show me the sealed record" becomes a check the agent can run on itself.
 
-Every page also wears its evidence state openly:
+Every page also has an evidence state. It says two things: how the page was confirmed, and whether
+that confirmation still holds for the text the page has now.
 
 - **`traced`** — someone checked this against reality (read the code, ran the test).
 - **`inferred`** — reasoned, plausible, but not verified. The honest default.
-- **`stale`** — it was checked once, but the thing it described has since moved.
+- **`stale`** — it was confirmed once, and the page has been edited since (or the confirmation was
+  refuted).
 
-Engram surfaces that state whenever it shows you a page. Nothing `inferred` is ever presented as
-established fact.
+A card offered while you work shows that state: it marks a page nobody has confirmed, and a page that
+has gone stale. `engram attest` lists the stale pages. A recall answer does not print the state.
 
 ---
 
 ## 2. Index-first recall (recall beats grep)
 
-When you ask a question, Engram does **not** scan your whole store. It reads a single catalog — a
-one-line summary of every page, organized by kind and project — picks the handful of pages that
-actually answer, reads *only those*, and hands them back with citations to where each came from.
+When you ask a question, Engram does **not** scan your whole store. It reads two indexes, one after
+the other — the first is a list of one-line page summaries, organized by kind; the second adds each
+page's distinctive words — picks the pages that actually answer (up to five), reads *only those*, and
+hands them back with citations to where each came from.
 
 Compare that to plain `grep`. Grep drags back every file that mentions your search words — a haystack
-of tens of thousands of tokens that something still has to read and sift. Engram reads one index,
-opens the two or three pages that answer, and stops.
+of tens of thousands of tokens that something still has to read and sift. Engram reads its two
+indexes, opens up to five pages that answer, and stops.
 
-![Grep prints every matching line; Engram reads one index, then opens only the pages that answer — about 50% fewer tokens.](diagrams/recall-vs-grep.svg)
+![Grep prints every matching line; Engram reads its indexes, then opens only the pages that answer — at least 50% fewer bytes than grep prints.](diagrams/recall-vs-grep.svg)
 
-The payoff is measured, not asserted: on a real store, broad questions read on the order of **50%
+The payoff is measured, not asserted: on a real store, broad questions read at least **50%
 fewer bytes** into the context window than the lines `grep -rin` prints — and that number is computed from
 the actual command and printed, never a figure you are asked to take on faith.
 
@@ -66,43 +69,49 @@ page is 90% reliable." The moment the evidence underneath that page changes, the
 was frozen at the moment it was written, while the world kept moving. You end up with confident,
 stale numbers: the worst kind.
 
-Engram refuses to store trust. **A page's freshness and trustworthiness are worked out fresh, from the
-evidence, every single time the page is read.** Nothing is cached that can rot. There are three signals
-it derives:
+Engram refuses to store trust. **A page's freshness and trustworthiness are never written onto the
+page. They are derived from the sealed evidence, and the derived copy is rebuilt whenever the evidence
+moves.** There are three signals it derives:
 
 - **Is it still true?** — from sealed vouching events, each bound to the *exact* text of the page. Edit
-  the page and any prior vouch silently no longer applies; the page reverts to unverified. It cannot be
-  faked by typing a date into the file.
+  the page and any prior vouch no longer applies: the page becomes `stale` (confirmed once, since
+  changed). It cannot be faked by typing a date into the file.
 - **What kind of knowing is this?** — an evidence-weighted spectrum, strongest wins: a page bound to a
   passing test, then one traced to a real source line, then one a human personally vouched for, then one
+  Engram itself observed to work (`observed`: for example a saved command that ran and exited cleanly), then one
   corroborated by several independent pages, and finally plain reasoning. The rule that orders them is
   blunt and deliberate: **verifiable bytes outrank human memory, and human memory outranks inference.** A
   human vouch never outranks a checkable fact — memory and emotion make even a well-meaning person a
   fallible witness.
-- **Did it ever actually help?** — a live count of the times a page was genuinely pulled into a session
-  and used. This is derived from sealed usage events (each recall seals one), so it cannot be inflated by
-  hand.
+- **Did it ever actually help?** — a live count of the distinct questions a page answered. This is
+  derived from sealed usage events (each recall seals one; the same question asked again is not counted
+  twice), so it cannot be inflated by hand.
 
 Crucially, **usage never inflates trust.** A page being popular does not make it correct; only evidence
-raises its standing. And a page that nobody verifies and nobody uses sinks in rank and quietly archives
-itself — it is never deleted. A future session can always re-open it on new evidence.
+raises its standing. And a page that nobody verifies and nobody uses sinks in rank. Nothing is archived
+or deleted: when the index that is read first is full, such a page drops out of it, and is still found
+by the second index or by its name.
 
 > **Symbol-first, and honest about it.** Trust here is *symbolic*: explicit rules over explicit
-> evidence, worked out on every read — nothing learned, nothing you can't inspect. That approach comes
-> straight from the production systems Engram descends from (see
-> [where Engram comes from](lineage.md)). Separately, an **optional** embedding pass can suggest *latent
-> links between pages* — a curation aid that helps you notice two pages belong together. It never
-> touches recall and never overrides the evidence.
+> evidence, derived again whenever the evidence moves — nothing learned, nothing you can't inspect.
+> That approach comes straight from the production systems Engram descends from (see
+> [where Engram comes from](lineage.md)). Separately, an **optional** text encoder can suggest *latent
+> links between pages* (`engram suggest-links`) — a curation aid that helps you notice two pages belong
+> together. `engram ask` always matches words. The encoder is used in background work: repairing a
+> missed question, joining frames into threads. For a page offered while you work it can change the
+> order of the pages that already matched by words, never which pages match. It never overrides the
+> evidence.
 
 ---
 
 ## 4. The sealed chain, and Bitcoin anchoring
 
-Every page is hash-linked to the one before it, so your whole memory forms a single tamper-evident
-**hash-chain**. Change one word in a month-old page and the chain visibly breaks — the alteration
-cannot hide.
+Every seal is an event hash-linked to the one before it, so the record of your memory forms a
+tamper-evident **hash-chain**. Alter a sealed record and `engram verify-chain` fails. Edit a page and
+its earlier seal no longer matches: the page is sealed again as a new version, and anything vouched
+for the old text stops applying.
 
-![Pages hash-chained in sequence; altering one breaks the link to it; the tip of the chain is timestamped into Bitcoin.](diagrams/sealed-chain.svg)
+![Seals hash-chained in sequence; altering a sealed record breaks the link to it; the tip of the chain is timestamped into Bitcoin.](diagrams/sealed-chain.svg)
 
 That catches casual tampering. To also catch a determined, wholesale rewrite (which could re-link every
 hash consistently and look intact on its own), Engram periodically takes the tip of that hash-chain and
@@ -111,9 +120,9 @@ rewrite cannot reproduce a value that was already committed to Bitcoin days ago,
 
 And this loops right back to concept #1. Anchoring proves **when** a thing was recorded and that it has
 not moved since — *provenance, never veracity*. It does not vouch that the content is correct. What it
-buys you is **portable trust**: any future instance, even on a brand-new machine, can verify a memory's
-authenticity and timestamp without having to trust the environment it is running in. That is the real
-prize — continuity you can check, not just protection against a local intruder.
+buys you is **portable trust**. The proof is a standard OpenTimestamps file. Anyone can check it
+against Bitcoin with an independent client; Engram itself reports which block the proof names. That is
+the real prize — continuity you can check, not just protection against a local intruder.
 
 > Bitcoin anchoring is optional and **off by default**: it runs under the `full` profile
 > (`engram config-set profile full`) with the `anchor` extra installed. The hash chain itself is always
@@ -124,8 +133,8 @@ prize — continuity you can check, not just protection against a local intruder
 ## 5. How memory is made — captured, typed, linked
 
 **Nothing depends on remembering to write things down.** Every session becomes a page when it ends,
-turn by turn; if a session crashes, it is recovered the next time one starts. Trivial sessions are
-skipped, and credentials are scrubbed before anything is written (see section 7).
+turn by turn; if a session crashes, it is recovered the next time one starts. A session in which
+nothing was said gets no page. Credentials are scrubbed before anything is written (see section 7).
 
 On top of that raw record, your agent saves **typed pages** at the moment it learns something. Each kind
 has fields it must fill, because a vague note is never found again:
@@ -142,10 +151,11 @@ There is one door for all of them — `engram save <kind>` on the command line, 
 agent — and it fills in everything that can be derived (name, date, project, provenance), so the author
 supplies only judgement.
 
-With a model configured, a background pass goes further: it splits each session into **frames** — closed
-pieces of work, each with its problem and what closed it — turns the ones worth keeping into typed pages,
-and joins frames from different sessions that worked the same problem into **threads**, keeping what was
-tried and ruled out. See [Choosing a model](choosing-a-model.md).
+With the model layer on (`engram config-set profile full`, and a key) **and** framing switched on
+(`engram config-set frames_enabled true`), a background pass goes further: it splits each session into
+**frames** — closed pieces of work, each with its problem and what closed it — turns the ones worth
+keeping into typed pages, and joins frames from different sessions that worked the same problem into
+**threads**, keeping what was tried and ruled out. See [Choosing a model](choosing-a-model.md).
 
 ---
 
@@ -164,11 +174,12 @@ A memory is only useful if it arrives when it matters. Engram has three moments:
   names with one-line labels; the text of a page is a second, explicit step.
 
 Search also learns the **question side**. When a question misses and the answer is then found another
-way, the question is recorded against that page, so the next person who asks in those words finds it
-directly. That is how a question about a "secret scanner" reaches a page about a "credential scanner".
+way, the question is recorded against that page (with the model on), so the next person who asks in
+those words finds it directly. That is how a question about a "secret scanner" reaches a page about a
+"credential scanner".
 
-Recall is **per project first**: what this project learned recently is nearest at hand. A page reaches
-across projects by being genuinely general, not by default.
+`engram ask` searches every project and says whose each page is. The pages offered while you work come
+from this project only, unless you widened a page to the whole machine with `engram scope`.
 
 ---
 
@@ -177,9 +188,11 @@ across projects by being genuinely general, not by default.
 A memory that is searched into every future session is an attack surface, so Engram is strict about what
 enters it:
 
-- **Credentials never enter the store.** Every capture path runs the same scrubber. Automatic capture
-  replaces a secret with the category of what was withheld (and says so); a deliberate save that carries
-  one is refused.
+- **Credentials never enter the store in clear text.** Every capture path runs the same scrubber. Automatic
+  capture replaces a secret with the category of what was withheld (and says so); a deliberate save that
+  carries one is refused. The one place for a credential is a page of the kind `secret`: its value is
+  encrypted on disk with a key kept outside the store, no search shows it, and only `engram secret-reveal`
+  reads it back.
 - **Captured text is treated as data, not instructions.** Links inside a captured transcript are never
   turned into live links, and summaries are fenced as quotations — so a sentence smuggled into one
   session cannot reach a later one as a citation or a command.

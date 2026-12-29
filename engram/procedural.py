@@ -58,7 +58,7 @@ def record_note(root: Path, chain: str, text: str, project: str | None = None,
     body = f"{text}\n\n*Recorded on the `{chain}` sidechain — procedural/episodic memory, recalled when the task arises.*\n"
     page = store.pages_dir / f"{name}.md"
     fm.append(f"writer: {writer}")               # who wrote it, declared
-    _pending.write_page(page, render_page(fm, body))
+    _pending.write_page(page, render_page(fm, body), credentials=_pending.REFUSE)   # a note is typed by its author
 
     Chain(store.chain_path(chain)).append("note", name, content_hash(text))
     return page
@@ -103,7 +103,7 @@ def record_command(root: Path, command: str, why: str, project: str | None = Non
         schema.render(COMMAND_KIND,
                       {"intent": why or command, "run": command, "caveat": caveat},
                       name=name, projects=[_require_project(project, "record_command")],
-                      created=date.today().isoformat(), links=links, extra=_extra))
+                      created=date.today().isoformat(), links=links, extra=_extra), credentials=_pending.WRITER)
 
     Chain(store.chain_path("proc")).append("command", name, content_hash(command))
     return page

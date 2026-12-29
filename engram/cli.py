@@ -10,7 +10,6 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import select
 import sys
 import textwrap
 
@@ -97,18 +96,39 @@ def _hook_stdin() -> dict:
     if sys.stdin.isatty():
         return {}
     try:
-        ready, _, _ = select.select([sys.stdin], [], [], _HOOK_STDIN_TIMEOUT_S)
-    except (OSError, ValueError):          # a closed or non-selectable stdin: nothing to read
+        fd = sys.stdin.fileno()
+    except (OSError, ValueError):          # a closed stdin, or one that is no file: nothing to read
         return {}
-    if not ready:
+    import threading
+    pieces: list[bytes] = []
+    arrived, ended = threading.Event(), threading.Event()
+
+    def _read() -> None:
+        try:
+            while True:
+                piece = os.read(fd, 1 << 16)
+                arrived.set()
+                if not piece:
+                    break
+                pieces.append(piece)
+        except OSError:                    # silent-ok: a stdin that cannot be read holds no payload — the answer is {}
+            pass
+        finally:
+            arrived.set()
+            ended.set()
+
+    threading.Thread(target=_read, name="engram-hook-stdin", daemon=True).start()
+    if not arrived.wait(_HOOK_STDIN_TIMEOUT_S):
         print(f"engram: no hook payload on stdin after {_HOOK_STDIN_TIMEOUT_S}s — continuing without "
               f"it. If this was a hook, it is broken; if you ran this by hand, pass the "
               f"arguments explicitly.", file=sys.stderr)
         return {}
+    ended.wait()                           # what remains unbounded: a payload that has started is read to its end
     try:
-        return json.loads(sys.stdin.read() or "{}")
+        payload = json.loads(b"".join(pieces).decode("utf-8", errors="replace") or "{}")
     except (json.JSONDecodeError, ValueError):
         return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def cmd_reindex(root: Path) -> int:
@@ -143,7 +163,7 @@ def _ask_project_strategy() -> str:
     return {"2": _projects.FOLDER, "3": _projects.DECLARED}.get(answer, _projects.REPO)
 
 
-def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) -> int:
+def cmd_init(root: Path, profile: str | None = None, projects: str | None = None) -> int:
     """One-command setup that SELF-TESTS. Idempotent: create + harden the store, write a default config,
     then verify the install is healthy (index builds, chain verifies, store is owner-only). A broken
     install must FAIL LOUDLY, not look fine. Prints the remaining setup (hooks, persistence).
@@ -159,12 +179,15 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
         _storefmt.write(root, _storefmt.read(root) if existed else _storefmt.STORE_FORMAT)
     cfg = root / "config.toml"
     from engram import config as _config_mod
-    _header = ("# engram config — see docs/CONFIG.md. Only known keys apply; an unknown key warns.\n"
+    _header = (f"# engram config — {_config_mod.SEE}. Only known keys apply; an unknown key warns.\n"
                "# A setting left out follows engram's default, and moves when that default does.\n")
     try:
-        # record the feature profile so the heavy pieces are gated by CHOICE, not just missing deps.
-        # through the ONE editor — one line each, every other byte kept, owner-only, aside then rename.
-        _config_mod.edit_key(cfg, "profile", profile, header=_header)
+        import tomllib as _toml_profile
+        _was = _toml_profile.loads(cfg.read_text(encoding="utf-8")).get("profile") if cfg.exists() else None
+        _profile = profile or "minimal"
+        if profile is None and _was in ("minimal", "full"):
+            _profile = _was
+        _config_mod.edit_key(cfg, "profile", _profile, header=_header)
 
         chosen = projects
         if chosen is None:
@@ -211,8 +234,9 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
             from engram import embed as _embed, links as _links
             _model = _links._embed_model()
             if _model is None:
-                print("  note: embeddings are enabled but no model is installed — recall stays "
-                      "lexical (pip install 'engram-ai-memory[embeddings]')")
+                from engram import extras as _extras
+                print("  note: embeddings are enabled but the local encoder is not installed — recall stays "
+                      f"lexical. Add it: `{_extras.hint('embeddings')}`")
             else:
                 print(f"  ✅ semantic cache warmed: {_embed.refresh(store, _model, budget=100000)} pages")
         except Exception as exc:
@@ -239,9 +263,31 @@ def cmd_init(root: Path, profile: str = "minimal", projects: str | None = None) 
             if persist.daemon_alive(root):
                 print("  ✅ daemon is running")
             else:
-                # Said per method: this line claimed "systemd now · cron within 5 min" on Windows, where neither runs.
-                when = {"systemd user unit": "now"}.get(result["method"], "within 5 minutes")
-                print(f"  · the background worker starts {when} ({result['method']})")
+                # with cron the worker would start at the next five-minute mark; after a reinstall, which
+                # stops it, that is up to five minutes with no worker. Init runs what the cron line runs, now.
+                pid = None
+                if result["method"] == persist.CRON_METHOD and not persist.is_disposable(root):
+                    try:
+                        pid = persist.watchdog(root)
+                    except Exception as start_exc:          # cron tries again within 5 minutes; the cause is said
+                        print(f"  ⚠ could not start the background worker now ({start_exc!r}); cron tries again")
+                if pid is not None:
+                    print(f"  · {persist.STARTED_NOW} (pid {pid}); cron keeps it running")
+                else:
+                    # Said per method: this line claimed "systemd now · cron within 5 min" on Windows, where neither runs.
+                    when = {"systemd user unit": "now"}.get(result["method"], "within 5 minutes")
+                    print(f"  · the background worker starts {when} ({result['method']})")
+        except persist.NoStarter as exc:                    # a known state of a machine, said in words
+            try:
+                pid = persist.start_unscheduled(root)       # nothing else will, so init does
+            except Exception as start_exc:                  # never let it fail init; the cause is said
+                pid = None
+                print(f"  ⚠ could not start the background worker ({start_exc!r}); run `engram daemon` to see why")
+            if pid is not None:
+                print(f"  · {persist.STARTED_NOW} (pid {pid})")
+            elif persist.is_disposable(root):
+                print("  · no background worker is started for a store in a temporary folder")
+            print(f"  ⚠ {exc}.\n      {persist.NO_STARTER_REMEDY[0].upper()}{persist.NO_STARTER_REMEDY[1:]}.")
         except Exception as exc:                            # never let a persistence hiccup fail init
             print(f"  ⚠ persistence: not installed ({exc!r}) — see docs; run `engram daemon` manually")
     else:
@@ -1135,6 +1181,15 @@ def cmd_session_start(root: Path, project: str) -> int:
     store = Store(root)
     _hook = _hook_stdin()
     _sid = _hook_session(root, _hook)
+    # where nothing on this machine starts the background worker by itself (no systemd user session, no cron,
+    # no Scheduled Task), the start of a session does. With the worker running, the usual case, it is one file read.
+    _started_worker = None                # the pid, kept: the card says that THIS session started it
+    try:
+        from engram import persist as _persist
+        _started_worker = _persist.start_unscheduled(root)
+    except Exception as exc:              # a session's start is never failed by the worker's
+        from engram import logs as _logs_ps
+        _logs_ps.swallowed("session-start", "starting the background worker", exc)
     if not any(store.index_path_for(ns).exists() for ns in store.searched_namespaces()):
         store.build_index()
     _index_behind = store._index_is_current(store._index_fingerprint()) is None
@@ -1175,12 +1230,13 @@ def cmd_session_start(root: Path, project: str) -> int:
         _logs.swallowed("unlanded", "deriving what has not landed", exc, advisory=True)
 
     from engram import diagnostic as _diag
-    if (_line := _diag.session_start_line(root)) and not _diag.reads_healthy(_line):
+    _by_me = {"started": _started_worker} if _started_worker else {}
+    if (_line := _diag.session_start_line(root, **_by_me)) and not _diag.reads_healthy(_line):
         out.append(_line + "\n")
     # an adopted successor, or a newer version live beside a configured model. Beside the health
     # line, never inside it: a healthy line is suppressed above, an adoption must still be said.
     out.extend(_ml + "\n" for _ml in _diag.model_lines(root))
-    if (_ready := _diag.readiness_line(root)) and not _diag.reads_healthy(_ready):
+    if (_ready := _diag.readiness_line(root, **_by_me)) and not _diag.reads_healthy(_ready):
         out.append(_ready + "\n")
 
     _anchor = len(out)
@@ -1228,7 +1284,8 @@ def cmd_session_start(root: Path, project: str) -> int:
 
     try:
         _sid_now = _sid
-        if _sid_now and work.needs_scope_nudge(Chain(store.chain_path("work")), _sid_now, project):
+        if (_sid_now and work.needs_scope_nudge(Chain(store.chain_path("work")), _sid_now, project)
+                and _has_had_a_turn(root, _sid_now)):
             from engram import naming as _naming, paths as _paths
             _seen = _paths.private_home() / "run" / f"scope-nudge-{_naming.slug(_sid_now)}"
             if not _seen.exists():
@@ -1899,13 +1956,13 @@ def repair_empty_page(root: Path, session_id: str, project: str, vendor: Path) -
         page = next((q for q in store.pages_dir.glob("discussion-*.md")
                      if f"session: {session_id}" in _paths.read_head(q, 400)), None)
         if page is not None and "UNRECOVERABLE" not in page.read_text(errors="replace"):
-            _pending.write_page(page, page.read_text(encoding="utf-8") + UNRECOVERABLE_NOTE)
+            _pending.write_page(page, page.read_text(encoding="utf-8") + UNRECOVERABLE_NOTE, credentials=_pending.WRITER)
         if page is not None and not _page_has_turns(page):
             text = page.read_text(encoding="utf-8")
             fixed = "\n".join(("fidelity: empty" if l.startswith("fidelity:") else l)
                                for l in text.splitlines())
             if fixed != text:
-                _pending.write_page(page, fixed + ("\n" if text.endswith("\n") else ""))
+                _pending.write_page(page, fixed + ("\n" if text.endswith("\n") else ""), credentials=_pending.WRITER)
         return False
     _fill_trace_from_events(session_id, events)
     page = _digest.page_from_trace(root, session_id, project, route="import")
@@ -2045,6 +2102,14 @@ def catch_up_sessions(root: Path, live: "str | None", cap: int, *, spawn=None) -
         spawn(sid)
         n += 1
     return n
+
+
+def _has_had_a_turn(root: Path, sid: str) -> bool:
+    """has this session said or done anything yet? Its trace holds a turn, read to the first one only."""
+    from engram import trace as _trace
+    rec = session.record_of(Chain(Store(root).chain_path("session")), sid)
+    ids = {sid, getattr(rec, "alias", "") or ""} - {""}
+    return any(p.exists() and _trace._has_turns(p) for p in (_trace.path_for(i) for i in ids))
 
 
 def _active_claims(root: Path) -> list:
@@ -2516,8 +2581,8 @@ def cmd_work_list(root: Path, project: str | None) -> int:
         for c in _all:
             _held.setdefault(c.session, []).append(c.subsystem)
         _window_h = session.presumed_dead_after_s(root) / 3600
-        print(f"🪦 presumed dead (no activity for over {_window_h:.0f}h — open on the chain, not "
-              f"working; the chain is NOT edited, only this view presumes):")
+        print(f"🪦 presumed dead (no activity for over {_window_h:.0f}h, or {session.OWNER_GONE} — open on the "
+              f"chain, not working; the chain is NOT edited, only this view presumes):")
         _sessions = {s.id: s for s in session.sessions_from(Chain(Store(root).chain_path("session")))}
         for sid, proj in _dead.items():
             _s = _sessions.get(sid)
@@ -2525,7 +2590,8 @@ def cmd_work_list(root: Path, project: str | None) -> int:
             _age = f"{(_time.time() - _seen) / 3600:.0f}h" if _seen else "never seen working"
             _subs = _held.get(sid) or []
             _what = f" — was holding {', '.join(_subs)}" if _subs else ""
-            print(f"  {sid} [{proj}] last activity {_age}{_what}")
+            _why = f" — {session.OWNER_GONE}" if _s and session.owner_gone(_s) else ""      # said, not implied
+            print(f"  {sid} [{proj}] last activity {_age}{_why}{_what}")
 
     if conts:
         print("🚨 CONTENTION — two live sessions on one subsystem (coordinate before you touch it):")
@@ -2558,6 +2624,7 @@ def cmd_sessions(root: Path) -> int:
 
 def cmd_note(root: Path, chain: str, text: str) -> int:
     """Record a note so it is BOTH sealed and recallable."""
+    from engram import secrets as _secrets
     if chain not in CHAINS:
         print(f"unknown chain {chain!r}; valid: {sorted(CHAINS)}")
         return 2
@@ -2565,6 +2632,11 @@ def cmd_note(root: Path, chain: str, text: str) -> int:
         # The idea chain ALREADY has a recallable surface — `engram idea` writes a page with the
         # honest `origin:` attribution refuses to guess. So this stays a plain sealed append:
         # page-ifying it here would give idea pages a SECOND definition with no origin.
+        try:
+            _secrets.refuse(text)      # this row keeps the note's first words, and no page write stands behind it
+        except _secrets.CredentialRefused as exc:
+            print(f"engram note: {exc}", file=sys.stderr)
+            return 2
         ch = Chain(Store(root).chain_path(chain))
         ch.append("note", text[:80], content_hash(text))
         print(f"noted on {chain} -> {ch.path}\n"
@@ -2573,7 +2645,11 @@ def cmd_note(root: Path, chain: str, text: str) -> int:
     from engram import procedural, projects as _projects
     # A PERSON typed this in their project directory, so ambient resolution is correct here — and
     # requires it to be said at the call site rather than hidden as a writer fallback.
-    page = procedural.record_note(root, chain, text, project=_projects.resolve_here(root), writer="operator")
+    try:
+        page = procedural.record_note(root, chain, text, project=_projects.resolve_here(root), writer="operator")
+    except _secrets.CredentialRefused as exc:          # refused at the page write, before the chain row
+        print(f"engram note: {exc}", file=sys.stderr)
+        return 2
     from engram import pending as _pending   # sealed on its chain; recallable via pending until the drain
     _pending.owe_index(root, Path(page).stem)
     print(f"noted on {chain} -> {page}")
@@ -2661,6 +2737,7 @@ def cmd_project_assign(root: Path, sid: str, project: str) -> int:
         print(f"engram project assign: {project!r} is reserved — it is what a session with no project IS, "
               f"not a project to assign", file=sys.stderr)
         return _exits.BAD_REQUEST
+    project = _projects.canonical(root, project)     # a person who names a merged name means the project
     known = set(_projects.known(root))
     if project not in known:
         print(f"engram project assign: {project!r} is not a known project (known: {sorted(known)}) — a project "
@@ -2700,6 +2777,8 @@ def cmd_repair_projects(root: Path, bad: str | None, dry_run: bool = True, merge
             else:
                 run = _projects.merge(root, old, new)
                 print(f"merged {n} page(s) {old.strip()!r} -> {new.strip()!r} · run {run}")
+                print(f"  {old.strip()!r} stays known as a name of {new.strip()!r}: sessions, patterns and arcs stored "
+                      f"under it are read as {new.strip()!r}, and its folder resolves there")
                 print(f"  undo: engram repair-projects --restore {run} --apply")
             if new.strip() not in set(_projects.known(root)) | {_projects.UNASSIGNED}:
                 print(f"  note: {new.strip()!r} is not in the registry yet — it is registered when a "
@@ -2708,6 +2787,8 @@ def cmd_repair_projects(root: Path, bad: str | None, dry_run: bool = True, merge
         if restore is not None:
             out = _projects.restore(root, restore, dry_run=dry_run)
             print(f"{head}restored {out['restored']} page(s) of run {restore}")
+            for name in out.get("names") or ():
+                print(f"  {name!r} is a project of its own again")
             for name in out["blocked"]:
                 # a later run's stamp sits on top: undoing this one first would undo that one too
                 print(f"  BLOCKED {name} — a later run rewrote it; restore that run first")
@@ -2781,7 +2862,7 @@ def cmd_config_get(root: Path, key: str) -> int:
     known = {f.name for f in dataclasses.fields(config.Config)}
     if key not in known:
         print(f"engram config-get: unknown key {key!r} — known keys: {', '.join(sorted(known))} "
-              f"(see docs/CONFIG.md)", file=sys.stderr)
+              f"(`engram config` says what each does)", file=sys.stderr)
         return 2
     value = getattr(config.load(root), key)
     if isinstance(value, float) and value.is_integer():
@@ -2839,8 +2920,9 @@ def cmd_config_set(root: Path, key: str, value: str) -> int:
         print(f"engram config-set: {exc}", file=sys.stderr)
         return 2
     print(f"{key} = {_config_words(stored) if config.SECTION_SEP in key else repr(stored)}")
-    print(f"  written to {Path(root) / 'config.toml'}")
-    if config.SECTION_SEP in key:
+    _this_machine = config.is_machine_local(key)         # this machine's own file, never the store's
+    print(f"  written to {config.machine_config_path() if _this_machine else Path(root) / 'config.toml'}")
+    if config.SECTION_SEP in key or _this_machine:
         print("  read from the file at its next use: no reload is needed")
     else:
         print("  apply it to the running daemon:  engram config-reload")
@@ -3144,6 +3226,41 @@ def cmd_update(root: Path, *, check: bool = False, to: str | None = None, yes: b
     return subprocess.run(["sh", "-c", _doctor.INSTALL_COMMAND], env=env).returncode
 
 
+#: Set by `uninstall.sh` and `uninstall.ps1` when THEY call `engram uninstall`: they remove the engine next, so
+#: advice that names a command of the engine cannot be followed.
+UNINSTALL_SCRIPT_ENV = "ENGRAM_UNINSTALL_SCRIPT"
+
+#: What a PERSON who typed `engram uninstall` can do next. Both are commands of an engine that is still there, so
+#: neither is said to the uninstall script: it removes the engine next, and its own last line says what is left.
+#: what a plain uninstall says of a store that is not there (the documented order runs it after `--delete-all`).
+UNINSTALL_NO_STORE_SAID = "There is no store at"
+
+
+def _delete_all_paths(root: Path) -> "list[tuple[Path, str]]":
+    """what `--delete-all` deletes ON THIS MACHINE, by path, and only what is there: the store, the private
+    home (this machine's keys and settings) and THIS store's own snapshots (`vault.backup_dir`: one
+    folder for each store, so another store's snapshots are never in it). Read BEFORE anything is
+    removed: the snapshot folder is named by the store's own identity and settings. A store that is gone
+    is not asked, or asking would make it.
+    """
+    from engram.paths import private_home_path
+    found = [(Path(root), "your store"), (private_home_path(), "this machine's keys and settings")]
+    if Path(root).exists():
+        try:
+            from engram import vault
+            found.append((vault.backup_dir(Path(root)), "the encrypted snapshots of this store"))
+        except Exception as exc:        # the two folders above are still named and deleted; the cause goes to the log
+            from engram import logs as _logs
+            _logs.swallowed("uninstall", "finding this store's snapshot folder", exc)
+    return [(path, what) for path, what in found if path.exists()]
+
+
+_UNINSTALL_ADVICE = (
+    "  To remove the engine too, run the uninstall command for your system (see the README).",
+    "  To also delete your store, its snapshots and this machine's keys: engram uninstall --delete-all --confirm DELETE",
+)
+
+
 def cmd_uninstall(root: Path, *, delete_all: bool = False, confirm: str = "",
                   to: str | None = None) -> int:
     """`engram uninstall [--delete-all]` — the CLI door out."""
@@ -3155,25 +3272,39 @@ def cmd_uninstall(root: Path, *, delete_all: bool = False, confirm: str = "",
         # delete itself on Windows).
         for line in _detach(root):
             print(f"  ✓ {line}")
-        print(f"engram uninstall: engram is detached from this machine. Your store was kept: {Path(root).resolve()}")
-        print("  To remove the engine too, run the uninstall command for your system (see the README).")
-        print("  To also delete your store and this machine's keys: engram uninstall --delete-all --confirm DELETE")
+        kept = Path(root).resolve()
+        said = f"Your store was kept: {kept}"
+        if not kept.exists():           # run after `--delete-all`, as the README's order has it
+            said = f"{UNINSTALL_NO_STORE_SAID} {kept}, so this command kept and deleted nothing of yours."
+        print(f"engram uninstall: engram is detached from this machine. {said}")
+        for advice in (() if os.environ.get(UNINSTALL_SCRIPT_ENV) else _UNINSTALL_ADVICE):
+            print(advice)
         return 0
+
+    # read before the confirmation and before anything is removed: whether there IS a server copy (a store
+    # that never synced has no server, no phrase and no other machines to speak of), and what goes on this machine.
+    cfg = _config.load(root)
+    target = to or getattr(cfg, "sync_transport", "")
+    doomed = _delete_all_paths(root)
+    about_server = True
+    if not target:                      # never synced: no server copy, no phrase, no other machines to speak of
+        about_server = False
 
     if confirm != "DELETE":
         print("engram uninstall --delete-all: refusing.")
-        print("  This is IRREVERSIBLE. It shreds the copy on our servers, wipes this store and")
-        print("  removes this machine's device key.")
-        print("  We CANNOT reach your OTHER MACHINES — run this on each of them yourself.")
-        print("  Your recovery phrase will still work, and will return you to an EMPTY store.")
+        print("  This is IRREVERSIBLE. On this machine it deletes:")
+        for path, what in doomed:
+            print(f"    {path}  ({what})")
+        if about_server:
+            print("  It also shreds the copy on our servers.")
+            print("  We CANNOT reach your OTHER MACHINES — run this on each of them yourself.")
+            print("  Your recovery phrase will still work, and will return you to an EMPTY store.")
         print("  Re-run with --confirm DELETE if that is what you want.")
         return 2
 
     # 1 · the server copy FIRST. If this fails we stop: wiping locally while the server copy stays
     #     readable is the worst of both — the user has lost their data and is still exposed.
     shredded = 0
-    cfg = _config.load(root)
-    target = to or getattr(cfg, "sync_transport", "")
     if target:
         try:
             from engram.sync import engine, transport
@@ -3199,21 +3330,22 @@ def cmd_uninstall(root: Path, *, delete_all: bool = False, confirm: str = "",
         print(f"  ✓ {line}")
     import shutil
     removed = []
-    # ⚠️ `engram/paths.py:private_home_path` — the real accessor. A first draft invented
-    # `config.machine_home`, which does not exist.
-    from engram.paths import private_home_path
-    for path in (Path(root), private_home_path()):
+    for path, what in doomed:           # the store, the private home, this store's snapshots; read above
         try:
             if path.exists():
                 shutil.rmtree(path)
-                removed.append(str(path))
+                removed.append(f"{path}  ({what})")
         except OSError as exc:
             print(f"engram uninstall: could not remove {path} — {exc}")
 
-    print(f"engram uninstall: shredded {shredded} keyring object(s) on the server; "
-          f"removed {len(removed)} local location(s).")
-    print("  Your other machines are untouched — run this there too.")
-    print("  Your phrase still opens the same account, with an EMPTY store.")
+    print("engram uninstall: deleted from this machine:")
+    for line in removed:
+        print(f"    {line}")
+    if about_server:
+        print(f"  Shredded {shredded} keyring object(s) on the server.")
+        print("  Your other machines are untouched — run this there too.")
+        print("  Your phrase still opens the same account, with an EMPTY store.")
+    print("  What is left is the engram program itself: the uninstall command for your system removes it (see the README).")
     return 0
 
 
@@ -3938,6 +4070,7 @@ def _write_arc(root: Path, project: str | None, did: str | None, next_: str | No
                   f"{'is' if len(_missing) == 1 else 'are'} required. Once it exists, name only the "
                   f"slot you are changing — everything else is carried.", file=sys.stderr)
             return 2
+    from engram import exits as _exits, secrets as _secrets
     try:
         _existing = _arc.page_of(root, project, session_id)
         derived = (_arc.carried(_existing, project) if _existing is not None
@@ -3958,6 +4091,12 @@ def _write_arc(root: Path, project: str | None, did: str | None, next_: str | No
                           priority=priority, priority_source=priority_source,
                           tripwire=tripwire, closes=closes, derived=derived,
                           also=also, avoid=avoid, confirmed=_confirmed)
+    except _secrets.CredentialRefused as exc:
+        # THE ENGINE DECLINED THE SAVE, and answers with a refusal's exit code like every other deliberate door.
+        # It is a `ValueError`, so the handler below took it and answered 1: the tool server counted its own refusal
+        # as a failed call, and every session on the machine was warned of it for seven days.
+        print(f"engram arc: {exc}", file=sys.stderr)
+        return _exits.BAD_REQUEST
     except KeyError as exc:
         print(f"engram arc: {exc}", file=sys.stderr)
         return 1
@@ -4169,6 +4308,11 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
             return 0                              # read some files, changed nothing: nothing to hand on
         finished = _arc_mod.boundary(root, sid, project)
         floor = finished is None and not _arc_mod.asked_once_of(root, project, sid)
+        # THE FLOOR STANDS DOWN FOR AN ARC ALREADY WRITTEN AND CURRENT. *Has anything asked yet* is set only
+        # by an ask, so an agent who wrote the arc unprompted was still asked, and told it had marked nothing finished.
+        # Nothing is stamped here: an arc that falls behind later is still asked, once.
+        if floor and _arc_mod.written_and_current(root, sid):
+            floor = False
         if finished is None and not floor:
             from engram import release as _release
             _release.spawn_engram(root, "arc-refresh", "--session", sid, "--project", project)
@@ -4196,11 +4340,11 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
                                        budget_s=_arc_mod.ARC_GATE_BUDGET_S, why=why)
             return 0
         if finished is not None or floor:
-            import json as _json
+            from engram.advise import adapters as _adapters
             reason = _arc_mod.draft(root, sid, project, finished,
                                     short=_arc_mod.told(root, sid, _arc_mod.TOLD_BLOCK))
             _arc_mod.block_asked(root, sid)          # 4: the block is its own ask
-            emit(_json.dumps({"decision": "block", "reason": reason}))
+            emit(_adapters.get().emit_text(reason, "Stop"))
             return 0
     except Exception as exc:                      # noqa: BLE001 — a hook may never break the session
         from engram import logs as _logs
@@ -4512,14 +4656,51 @@ def cmd_watchdog(root: Path) -> int:
     return 0
 
 
+#: what a command returns when the optional part it needs is not installed: neither a fault it found (1)
+#: nor a wrong argument (2).
+EXTRA_MISSING_EXIT = 3
+
+
+def _extra_missing(extra: str, what: str) -> bool:
+    """Is the optional part `extra` absent? Then SAY so, with the command that adds it: the caller returns
+    `EXTRA_MISSING_EXIT`, where it used to end in a traceback.
+    """
+    from engram import extras as _extras
+    if _extras.installed(extra):
+        return False
+    print(f"{what} needs the optional part `{extra}`, and it is not installed. Add it: `{_extras.hint(extra)}`")
+    return True
+
+
+def cmd_extras(root: Path, action: "str | None", names: "list[str] | None" = None) -> int:
+    """`engram extras`: the optional parts of this install. Bare: which are installed. `add <name>…`:
+    install them into the Python this engram runs on, and remember the choice. `restore`: add back what
+    this machine chose (the installer calls it on a new version, so an update keeps them).
+    """
+    from engram import extras as _extras
+    if action == "add":
+        code = _extras.add(list(names or []))
+        if code == 0 and not config.load(root).enables("embeddings") and {"embeddings", "anchor"} & set(names or []):
+            print("  `embeddings` and `anchor` are used under `profile = full`, and this store's profile is "
+                  f"`{config.load(root).profile}`. `engram config-set profile full` turns them on, and the model with them.")
+        return code
+    if action == "restore":
+        return _extras.restore()
+    print("The optional parts of engram on this machine:")
+    for line in _extras.status():
+        print(line)
+    return 0
+
+
 def cmd_anchor(root: Path, stamp: bool) -> int:
     from engram import anchor as anc
     from engram.preflight import have_module
     if stamp and not have_module("opentimestamps"):
         # an optional prereq missing must be EXPLAINED, not a silent None. The genesis block
         # still seals LOCALLY (that never needed opentimestamps) — only the Bitcoin stamp is skipped.
+        from engram import extras as _extras
         print("note: the `opentimestamps` package is not installed — sealing the genesis block "
-              "LOCALLY only, without the Bitcoin stamp. Install the client: `pip install opentimestamps-client`")
+              f"LOCALLY only, without the Bitcoin stamp. Add the client: `{_extras.hint('anchor')}`")
         stamp = False
     result = anc.anchor(Store(root), stamp=stamp)
     print(f"root: {result['root']}")
@@ -4531,10 +4712,13 @@ def cmd_anchor(root: Path, stamp: bool) -> int:
 def cmd_anchor_status(root: Path, given: "str | None") -> int:
     """What the proofs HOLD. With a root: that root's verdict. With none: every sealed root, counted, and
     the ones that are not confirmed listed. Exit 1 on a fault (a proof gone, unreadable, or pending past
-    its window), 2 for an argument that is no root on record.
+    its window), 2 for an argument that is no root on record, 3 when there are roots and the timestamp
+    client is not installed.
     """
     from engram import anchor as anc
     store = Store(root)
+    if anc.sealed_roots(store) and _extra_missing("anchor", "Reading a Bitcoin proof"):
+        return EXTRA_MISSING_EXIT
 
     def _row(v: dict) -> str:
         mark = {"CONFIRMED": "✓", "PENDING": "·"}.get(v["verdict"], "🚨")
@@ -4597,6 +4781,13 @@ def cmd_backup(root: Path, out: str | None, verify: bool = True) -> int:
     # exist to survive; without it a snapshot is unreadable ciphertext, not merely hard to recover.
     print(f"  🔑 this snapshot is WORTHLESS without {vault.key_path()} — copy that key off this "
           f"machine, once, out of band.")
+    # A backup archives the store only. The key that opens a `secret` page's value is this machine's, in no snapshot:
+    # a stolen snapshot with its key opens no secret. The price is said here, where the person making a backup reads it.
+    from engram import secrets_at_rest
+    held = secrets_at_rest.held(Store(root).root)
+    if held:
+        print(f"  🔑 this store holds {held} secret page{'' if held == 1 else 's'}, and a secret opens only with "
+              f"{secrets_at_rest.key_path()}, which is NOT in this snapshot: keep a copy of that key too.")
     return 0
 
 
@@ -4788,6 +4979,8 @@ def cmd_transcript(root: Path, name: str | None, search: str | None) -> int:
 def cmd_anchor_upgrade(root: Path) -> int:
     """Collect completed Bitcoin proofs, and REPORT every root's verdict."""
     from engram import anchor as anchor_mod
+    if _extra_missing("anchor", "Collecting Bitcoin proofs"):
+        return EXTRA_MISSING_EXIT
     store = Store(root)
     report = anchor_mod.upgrade_pending(store)
     print(f"checked {report['checked']} · upgraded {report['upgraded']} · already confirmed "
@@ -4848,8 +5041,13 @@ def cmd_export_okf(root: Path, dest: str) -> int:
 
 
 def cmd_idea(root: Path, text: str, origin: str, project: str, status: str, implements: str | None) -> int:
+    from engram import secrets as _secrets
     from engram.ideation import record_idea
-    page = record_idea(root, text, origin, project, status, implements, writer="operator")
+    try:
+        page = record_idea(root, text, origin, project, status, implements, writer="operator")
+    except _secrets.CredentialRefused as exc:          # a deliberate save: refused whole, said once, nothing written
+        print(f"engram idea: {exc}", file=sys.stderr)
+        return 2
     print(f"idea recorded (origin={origin}, status={status}) -> {page}")
     from engram import telemetry
     telemetry.record(Store(root), "idea", {"origin": origin, "status": status, "project": project})
@@ -5016,7 +5214,7 @@ HELP_SHORT: tuple[tuple[str, tuple[str, ...]], ...] = (
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Recall and writing", ("ask", "save", "note", "idea", "ideas", "idea-promote", "command", "extend", "atomize",
                             "rename", "title", "scope", "suggest-links", "arc-so-far", "used", "missed", "judge")),
-    ("Setup and health", ("init", "doctor", "stats", "help", "update", "store-path", "config", "config-get",
+    ("Setup and health", ("init", "doctor", "stats", "help", "update", "extras", "store-path", "config", "config-get",
                           "config-set", "config-reload", "reindex", "lint", "oracle", "bootstrap", "migrate", "repair",
                           "repair-capture", "repair-projects", "dedupe", "project", "dedupe-hooks", "uninstall")),
     ("Backups and export", ("backup", "backup-verify", "restore", "export")),
@@ -5149,9 +5347,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--projects", choices=["folder", "repo", "declared"], default=None,
                         help="how to tell projects apart. Omit to be asked, or to get "
                              "`repo` when running non-interactively")
-    p_init.add_argument("--profile", choices=["minimal", "full"], default="minimal",
-                        help="feature set: minimal = recall+lint+daemon, zero extra deps (default); "
-                             "full = also LLM/embeddings/anchor where installed")
+    p_init.add_argument("--profile", choices=["minimal", "full"], default=None,
+                        help="feature set: minimal = recall+lint+daemon, zero extra deps (a new store's default); "
+                             "full = also LLM/embeddings/anchor where installed. Omitted on a store that exists, "
+                             "the profile it has is kept")
     sub.add_parser("reindex", help="build index.md from the page store")
     from engram import opened as _opened
     p_ask = sub.add_parser("ask", help="recall: a question finds pages; a page's name or address opens it",
@@ -5195,7 +5394,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "Exposed so the CLI can express what the MCP tool can: two "
                             "surfaces that cannot state the same request are not the same surface.")
     sub.add_parser("lint", help="health check the store")
-    p_tel = sub.add_parser("telemetry", help="summarize Engram's own logged metrics (for the article)")
+    p_tel = sub.add_parser("telemetry", help="summarize Engram's own logged metrics")
     p_tel.add_argument("--report", action="store_true", help="markdown report instead of JSON")
     p_ss = sub.add_parser("session-start", help="autosearch context for a session (hook entrypoint)")
     p_ss.add_argument("--project", default=None, help="defaults to the current directory's name")
@@ -5267,8 +5466,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmd.add_argument("--why", default="", help="what it is for — this is what recall matches on")
     p_cmd.add_argument("--project", default=None, help="defaults to the current directory's name")
     p_cmd.add_argument("--links", default=None, help="comma-separated page names this command serves")
-    p_note = sub.add_parser("note", help="write a sealed note that `ask` can find — proc (how to do something), epi (what "
-                                        "happened) or mile (a milestone); `idea` notes are sealed only")
+    p_note = sub.add_parser("note", help="write a sealed, dated note — proc (how to do something; a question finds it), epi "
+                                        "(what happened) or mile (a milestone), both opened by name; `idea` notes are "
+                                        "sealed only")
     p_note.add_argument("chain")
     p_note.add_argument("text")
     p_sl = sub.add_parser("suggest-links", help="propose latent links between similar unlinked pages ")
@@ -5279,7 +5479,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rn.add_argument("old")
     p_rn.add_argument("new")
     p_cg = sub.add_parser("config-get", help="print one resolved config value (for scripts/units)")
-    p_cg.add_argument("key", help="a key from docs/CONFIG.md, e.g. daemon_interval")
+    p_cg.add_argument("key", help="a key `engram config` lists, e.g. daemon_interval")
     sub.add_parser("config", help="show EVERY setting: value, default, and what it does")
     p_cs = sub.add_parser("config-set", help="change one setting in <store>/config.toml")
     p_cs.add_argument("key", help="the setting name (`engram config` lists them all); a section's setting is "
@@ -5293,7 +5493,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scope = sub.add_parser("scope", help="set where a page applies beyond its projects: project | box | host:<name>")
     p_scope.add_argument("page", help="the exact page name")
     p_scope.add_argument("scope", help="project (default), box (this machine's environment), or host:<name>")
-    p_rel = sub.add_parser("release", help="materialise main (or --commit) as the release this box runs")
+    p_rel = sub.add_parser("release", help="materialise main (or --commit) as the release this machine runs")
     p_rel.add_argument("--commit", default="main", help="a commit on main's history (default: main)")
     p_rel.add_argument("--repo", type=Path, default=None, help="the engram repository (default: the current directory)")
     p_rel.add_argument("--install", action="store_true",
@@ -5398,7 +5598,7 @@ def build_parser() -> argparse.ArgumentParser:
                                             "signal is DECLARED, never inferred")
     p_missed.add_argument("query", help="the question that found nothing")
     p_judge = sub.add_parser("judge", help="render a verdict on a disputed link — one edge, or a "
-                                           "whole edited context_disputes.txt (Q10 D3)")
+                                           "whole edited context_disputes.txt")
     p_judge.add_argument("node", nargs="?", help="context node id")
     p_judge.add_argument("engram", nargs="?", help="the disputed engram")
     p_judge.add_argument("verdict", nargs="?", choices=["confirmed", "denied"])
@@ -5446,7 +5646,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_un = sub.add_parser("uninstall", help="detach engram from this machine (background task, Claude Code "
                                             "registration and plugin); your store is kept")
     p_un.add_argument("--delete-all", action="store_true",
-                      help="ALSO delete your store and this machine's engram keys. IRREVERSIBLE.")
+                      help="ALSO delete your store, its encrypted snapshots and this machine's engram keys. "
+                           "IRREVERSIBLE.")
     p_un.add_argument("--confirm", default="",
                       help="type DELETE to confirm --delete-all")
 
@@ -5496,10 +5697,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("watchdog", help="start the daemon if it is not running — what the crontab line runs")
     p_anc = sub.add_parser("anchor", help="seal a genesis block over all chains + Bitcoin-anchor it ")
     p_anc.add_argument("--no-stamp", dest="stamp", action="store_false", help="skip the OTS network call")
+    p_ex = sub.add_parser("extras", help="the optional parts of this install (the local encoder, the Bitcoin "
+                                         "stamp): which are installed, and `add <name>` to add one")
+    _ex_sub = p_ex.add_subparsers(dest="extras_cmd")
+    _ex_add = _ex_sub.add_parser("add", help="install optional parts into the Python engram runs on, and remember them")
+    _ex_add.add_argument("names", nargs="+", metavar="name", help="embeddings, anchor, sync or secrets")
+    _ex_sub.add_parser("restore", help="add back what this machine chose (the installer calls this on a new version)")
     p_as = sub.add_parser("anchor-status", help="what the Bitcoin proofs hold: every sealed root, or one")
     p_as.add_argument("root", nargs="?", default=None,
                       help="a sealed root, whole or as its first 16 characters; none: every root on record")
-    p_daily = sub.add_parser("daily", help="run the daily boundary: genesis anchor + embedding pass")
+    p_daily = sub.add_parser("daily", help="run the once-a-day work: seal and anchor the day, collect anchor proofs, back up, measure paraphrase recall")
     p_daily.add_argument("--no-stamp", dest="stamp", action="store_false")
     p_sr = sub.add_parser("secret-reveal",
                           help="print one secret's value by its id (the only read path)")
@@ -5655,10 +5862,31 @@ def _refuse_an_absent_store(cmd: str | None, store: Path) -> int | None:
     return 3
 
 
+#: what `hooks.log` says when a hook calls this engine with a command or an option it does not have.
+HOOK_NEWER_THAN_ENGINE = ("this engine does not have what its hook called, so the hook did nothing: the plugin is "
+                          "newer than the engine, and `engram update` brings the engine up to it")
+
+
+def _a_hook_called_what_this_engine_lacks(argv: list[str] | None) -> bool:
+    """was the call the argument parser just refused made by a HOOK? Then it is said in `hooks.log`."""
+    hook = _hook_stdin()
+    event = hook.get("hook_event_name") if isinstance(hook, dict) else None
+    if not event:
+        return False
+    called = " ".join(argv if argv is not None else sys.argv[1:])
+    _log_hook_failure(str(event), RuntimeError(f"{HOOK_NEWER_THAN_ENGINE} (called: engram {called})"))
+    return True
+
+
 def _run(argv: list[str] | None = None) -> int:
     os.umask(0o077)   # every file/dir this process creates is owner-only (the store is private)
     ap = build_parser()
-    args = ap.parse_args(argv)
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code == 2 and _a_hook_called_what_this_engine_lacks(argv):   # never blocks the agent
+            return 0
+        raise
     if args.cmd == "help":                 # answered before any store gate, exactly as `--help` is
         return cmd_help(ap, args.topic, args.all)
     if args.store is None:                 # resolve the default store at call time (reads env now)
@@ -5895,6 +6123,8 @@ def _dispatch(args, ap) -> int:
             return cmd_anchor(args.store, args.stamp)
         if args.cmd == "anchor-status":
             return cmd_anchor_status(args.store, args.root)
+        if args.cmd == "extras":
+            return cmd_extras(args.store, args.extras_cmd, getattr(args, "names", None))
         if args.cmd == "secret-reveal":
             return cmd_secret_reveal(args.store, args.handle)
         if args.cmd == "backup":

@@ -87,6 +87,9 @@ def extend_page(root: Path, page: str, additions: dict[str, str]) -> Path:
         raise ValueError("nothing to add — every slot given was empty, which is a no-op that would "
                          "otherwise report success")
 
+    from engram import secrets as _secrets
+    for text in additions.values():
+        _secrets.refuse(str(text))
     new_body = body
     for slot, text in additions.items():
         new_body = _schema.append_to_slot(kind, new_body, slot, text)
@@ -94,7 +97,7 @@ def extend_page(root: Path, page: str, additions: dict[str, str]) -> Path:
     # written, SEALED (its content changed), its index row owed — recall reads it until the drain.
     # the write and the seal are ONE call, the door every page writer goes through.
     from engram import pending as _pending
-    _pending.write_page(path, f"---{fm_block}---{new_body}")
+    _pending.write_page(path, f"---{fm_block}---{new_body}", credentials=_pending.WRITER)   # judged above
     _pending.owe_index(root, path.stem)
     return path
 
@@ -115,6 +118,8 @@ def set_title(root: Path, page: str, title: str) -> Path:
     path = st.pages_dir / f"{page}.md"
     if not path.exists():
         raise PageNotFound(f"no page named {page!r} — `title` takes the exact page name")
+    from engram import secrets as _secrets
+    _secrets.refuse(title)                       # a title is sealed on its chain and shown in every index row
     Chain(st.chain_path("title")).append("title-set", page, title)
     from engram import pending as _pending   # sealed on its own chain above; the index row is owed
     _pending.owe_index(root, page)
@@ -450,7 +455,10 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
     _refuse_if_lossy(kind, values, _rendered)
     # 1 — SAVED = WRITTEN + SEALED, before anything else and before the reply (one door).
     from engram import pending as _pending
-    _seq = _pending.write_page(path, _rendered)
+    # A deliberate save REFUSES a credential. A page of kind `secret` is the door for a real one: its value was
+    # sealed above, before any byte was rendered, and ciphertext is not judged as if it were a leaked value.
+    _seq = _pending.write_page(path, _rendered,
+                               credentials=_pending.WRITER if kind == "secret" else _pending.REFUSE)
     # 3 — everything DERIVED is owed, never waited on: the index row, the arc's links (and with them the
     # superarc), the context phrases. `pending.drain` does them in a batch; recall reads this page meanwhile.
     from engram import arc as _arc_mod

@@ -15,6 +15,11 @@ def machine_config_path() -> Path:
     return private_home_path() / "config.toml"
 
 
+#: where a file engram WRITES, or a message it prints, sends its reader for the settings: the command every
+#: install has and the public page. The longer settings document is kept with the source and is in no release.
+SEE = "`engram config` lists every setting; https://engram.is/docs/setup.html"
+
+
 def machine_secrets_path() -> Path:
     """The machine-scope SECRETS file, `~/.engram/secrets.toml` — owner-only, never in the sync set."""
     from engram.paths import private_home_path
@@ -31,6 +36,10 @@ MACHINE_LOCAL_KEYS = ("sync_enabled", "sync_transport", "sync_poll_interval",
                       "site_origin", "site_host",                       # only the box that deploys the site
                       "recall_eval_set",                                # a path on THIS box
                       "backup_enabled")                                 # off only where the machine is backed up whole
+
+MACHINE_ONLY_KEYS = ("llm_before_call",)
+
+MACHINE_LOCAL_SECTION_KEYS: dict[str, tuple[str, ...]] = {"llm": ("base_url",)}
 
 #: `[section]` tables whose values are credentials. Kept as a table list rather than a key pattern
 #: because "does this LOOK like a secret?" already has exactly one owner (`engram.secrets`), and a
@@ -54,6 +63,24 @@ def machine_secret(table: str, *keys: str) -> str | None:
     return None
 
 
+def machine_section_value(section: str, key: str) -> object | None:
+    """`[section] key` of this machine's own config file, or `None` when the file names none."""
+    path = machine_config_path()
+    if not path.exists():
+        return None
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8")).get(section)
+    except (OSError, tomllib.TOMLDecodeError):   # silent-ok: an unreadable machine file names no value; the next source answers
+        return None
+    return table.get(key) if isinstance(table, dict) else None
+
+
+def is_machine_local(key: str) -> bool:
+    """Is `key` (`name` or `section.name`) written to this machine's own file by `set_value`?"""
+    section, _, name = key.rpartition(SECTION_SEP)
+    return key in MACHINE_ONLY_KEYS or name in MACHINE_LOCAL_SECTION_KEYS.get(section, ())
+
+
 def migrate_machine_local(root: Path) -> dict[str, list[str]]:
     """Move credentials and box wiring OUT of `<root>/config.toml` into machine scope. Idempotent."""
     root = Path(root)
@@ -69,7 +96,12 @@ def migrate_machine_local(root: Path) -> dict[str, list[str]]:
                for t in _SECRET_TABLES if isinstance(data.get(t), dict)}
     secrets = {t: kv for t, kv in secrets.items() if kv}
     wiring = {k: data[k] for k in MACHINE_LOCAL_KEYS if k in data}
-    if not secrets and not wiring:
+    # a section's machine-local settings move with the wiring. The machine's own answer is kept when it has
+    # one (it is the one `machine_section_value` readers already use); the store's copy is then only removed.
+    local = {t: {k: data[t][k] for k in keys if k in data[t]}
+             for t, keys in MACHINE_LOCAL_SECTION_KEYS.items() if isinstance(data.get(t), dict)}
+    local = {t: kv for t, kv in local.items() if kv}
+    if not secrets and not wiring and not local:
         return {"secrets": [], "wiring": []}
 
     if secrets:
@@ -84,9 +116,15 @@ def migrate_machine_local(root: Path) -> dict[str, list[str]]:
         for key, value in wiring.items():
             set_machine_value(key, value)
 
-    _strip_from_store_config(path, secrets, tuple(wiring))
+    for table, kv in local.items():
+        for k, v in kv.items():
+            if machine_section_value(table, k) is None:
+                set_machine_section_value(table, k, v)
+
+    _strip_from_store_config(path, {t: {**secrets.get(t, {}), **local.get(t, {})} for t in {*secrets, *local}},
+                             tuple(wiring))
     return {"secrets": sorted(f"{t}.{k}" for t, kv in secrets.items() for k in kv),
-            "wiring": sorted(wiring)}
+            "wiring": sorted(wiring) + sorted(f"{t}{SECTION_SEP}{k}" for t, kv in local.items() for k in kv)}
 
 
 def _strip_from_store_config(path: Path, secrets: dict, wiring: tuple[str, ...]) -> None:
@@ -276,13 +314,19 @@ def damaged_project_lists(root: Path) -> dict[str, list[str]]:
 def set_machine_value(key: str, value: object) -> Path:
     """Set ONE machine-scope key in `~/.engram/config.toml` — its top-level line only (`edit_key`)."""
     return edit_key(machine_config_path(), key, value,
-                    header="# engram machine config — WHERE the store is, and how THIS BOX is wired. See docs/CONFIG.md.\n")
+                    header=f"# engram machine config — WHERE the store is, and how THIS BOX is wired. {SEE}\n")
+
+
+def set_machine_section_value(section: str, key: str, value: object) -> Path:
+    """Set ONE key in `[section]` of this machine's own config file (`edit_key`)."""
+    return edit_key(machine_config_path(), key, value, table=section,
+                    header=f"# engram machine config — WHERE the store is, and how THIS BOX is wired. {SEE}\n")
 
 
 def set_machine_secret(table: str, key: str, value: str) -> Path:
     """Set ONE key in `[table]` of `~/.engram/secrets.toml`, preserving the rest of the file (`edit_key`)."""
     return edit_key(machine_secrets_path(), key, value, table=table,
-                    header="# engram machine SECRETS — never synced, never in a backup of the store. See docs/CONFIG.md.\n")
+                    header="# engram machine SECRETS — never synced, never in a backup of the store. https://engram.is/docs/setup.html\n")
 
 
 def default_store() -> Path:
@@ -318,7 +362,7 @@ def set_configured_store(root: Path, path: Path | None = None) -> Path:
     # the one editor — its top-level `store` line only (a `store` key inside a table is another key), the
     # rest of the file byte-for-byte, aside then rename. TOML-escaped there: `"C:\Users"` is an escape sequence.
     return edit_key(path, "store", str(root),
-                    header="# engram machine config — WHERE the store is. See docs/CONFIG.md.\n")
+                    header=f"# engram machine config — WHERE the store is. {SEE}\n")
 
 
 #: Keys that WERE settings and are gone, each with the decision that removed it — a config still setting one is told why.
@@ -392,6 +436,7 @@ class Config:
     #: fails, naming both, when DNS sends the public elsewhere.
     site_host: str = ""
     recall_eval_set: str = ""
+    llm_before_call: str = ""
 
     sync_enabled: bool = False
 
@@ -426,6 +471,11 @@ def load(root: Path) -> Config:
     data: dict[str, object] = {}
     if path.exists():
         data = tomllib.loads(path.read_text(encoding="utf-8"))
+    _travelled = [k for k in MACHINE_ONLY_KEYS if k in data]
+    data = {k: v for k, v in data.items() if k not in MACHINE_ONLY_KEYS}     # the store may never name code to run
+    for k in _travelled:
+        print(f"engram config: {k!r} in {path} is ignored — it is read from this machine's own file only "
+              f"({machine_config_path()})", file=sys.stderr)
     mpath = machine_config_path()
     if mpath.exists():
         try:
@@ -433,6 +483,7 @@ def load(root: Path) -> Config:
         except tomllib.TOMLDecodeError:
             machine = {}
         data.update({k: v for k, v in machine.items() if k in MACHINE_LOCAL_KEYS})
+        data.update({k: v for k, v in machine.items() if k in MACHINE_ONLY_KEYS})
     if not data:
         return Config()
     known = {f.name: f.type for f in fields(Config)}
@@ -445,7 +496,7 @@ def load(root: Path) -> Config:
         if key not in known:
             why = RETIRED_KEYS.get(key)
             print(f"engram config: {'retired' if why else 'unknown'} key {key!r} in {path} — ignored"
-                  f"{' (' + why + ')' if why else ' (see docs/CONFIG.md)'}", file=sys.stderr)
+                  f"{' (' + why + ')' if why else ' (`engram config` lists the known ones)'}", file=sys.stderr)
             continue
         overrides[key] = type(getattr(defaults, key))(value)   # coerce to the default's type
     return Config(**overrides) if overrides else defaults
@@ -489,6 +540,8 @@ def set_value(root: Path, key: str, raw: str) -> object:
     """Set ONE setting in `<root>/config.toml` and return the stored value."""
     if SECTION_SEP in key:
         return set_section_value(root, key, raw)          # `llm.heavy_max_output_tokens` — a section's setting
+    if key in MACHINE_ONLY_KEYS:
+        return set_machine_only(key, raw)                 # this machine's file, never the store's
     known = {f.name: getattr(Config(), f.name) for f in fields(Config)}
     if key not in known:
         raise _unknown_setting(key, known)
@@ -506,8 +559,22 @@ def set_value(root: Path, key: str, raw: str) -> object:
             f"{key} must be {type(default).__name__}: {exc}") from exc
 
     edit_key(Path(root) / "config.toml", key, value,
-             header="# engram store config — HOW this store behaves. See docs/CONFIG.md.\n"
+             header=f"# engram store config — HOW this store behaves. {SEE}\n"
                     "# Written by `engram config-set`; hand-editing is fine too.\n")
+    return value
+
+
+def set_machine_only(key: str, raw: str) -> str:
+    """Set a `MACHINE_ONLY_KEYS` setting in the machine's file; an empty value clears it."""
+    value = raw.strip()
+    if value:
+        file, _, name = value.rpartition(":")
+        target = Path(file).expanduser() if file else None
+        if target is None or not name.isidentifier() or not target.is_absolute() or not target.is_file():
+            raise ConfigKeyError(f"{key} is written `<whole path of a Python file>:<function in it>`, and the file "
+                                 f"must exist; got {raw!r}")
+        value = f"{target}:{name}"
+    set_machine_value(key, value)
     return value
 
 
@@ -587,7 +654,10 @@ def set_section_value(root: Path, dotted: str, raw: str) -> object:
                 raise ValueError(f"[{section}] {key} must be an integer, got {raw!r}") from None
     except ValueError as exc:
         raise ConfigKeyError(str(exc)) from exc
-    edit_key(Path(root) / "config.toml", key, value, table=section, adopt_default=True)
+    if key in MACHINE_LOCAL_SECTION_KEYS.get(section, ()):
+        set_machine_section_value(section, key, value)          # this machine's own file, never the store's
+    else:
+        edit_key(Path(root) / "config.toml", key, value, table=section, adopt_default=True)
     return value
 
 

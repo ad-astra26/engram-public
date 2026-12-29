@@ -382,7 +382,7 @@ def write_thread(root, project: str, proposal: dict, members: list[dict],
         # Provenance, not content: the thread must still read correctly when every page named here
         # has been pruned. `sessions:` is what a reader follows if the sources DO still exist.
         f"*Assembled across {len(sessions)} session(s) from {len(names)} frame(s). "
-        f"Self-contained: this page does not depend on those pages surviving.*\n")
+        f"Self-contained: this page does not depend on those pages surviving.*\n", credentials=_pending.WRITER)
     return page
 
 

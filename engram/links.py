@@ -13,6 +13,17 @@ _MODEL_TRIED = False
 _BGE_REPO = "CompendiumLabs/bge-small-en-v1.5-gguf"
 _BGE_FILE = "bge-small-en-v1.5-f16.gguf"
 
+EMBED_THREADS = 2
+
+
+def _threads() -> int:
+    """The encoder's thread count: `EMBED_THREADS`, and never more than the cores this process may run on
+    (a container or a confined service may have fewer than the machine: more threads than cores is
+    slower than fewer).
+    """
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    return max(1, min(EMBED_THREADS, cores))
+
 
 def _tokens(text: str) -> set[str]:
     return set(_TOKEN.findall(text.lower()))
@@ -46,7 +57,9 @@ def _embed_model():
             if not path:
                 from huggingface_hub import hf_hub_download
                 path = hf_hub_download(_BGE_REPO, _BGE_FILE)
-            _MODEL = Llama(model_path=path, embedding=True, verbose=False, use_mlock=True)
+            _MODEL = Llama(model_path=path, embedding=True, verbose=False, use_mlock=True,
+                           n_threads=_threads(), n_threads_batch=_threads(),          # for a token AND for a batch
+                           )
         except Exception as exc:
             from engram import logs as _logs
             _logs.swallowed("links", "loading the embedding model", exc)
@@ -63,11 +76,9 @@ def _cosine(a, b) -> float:
 MAX_SUGGESTIONS = 50
 
 
-def suggest_links(store: Store, threshold: float | None = None, backend: str = "auto", step=None
+def suggest_links(store: Store, threshold: float | None = None, backend: str = "auto"
                   ) -> list[tuple[str, str, float]]:
     """(page_a, page_b, score) for similar UNLINKED pairs, best first."""
-    step = step or (lambda name: None)
-    step("pages")
     searched = set(store.searched_namespaces())
     pages = [p for p in store.pages() if p.namespace in searched]
     linked: set[frozenset[str]] = set()
@@ -75,7 +86,6 @@ def suggest_links(store: Store, threshold: float | None = None, backend: str = "
         for target in p.links:
             linked.add(frozenset((p.name, target)))
 
-    step("embed")
     model = _embed_model() if backend in ("auto", "embed") else None
     if model is not None:
         import numpy as np
@@ -87,7 +97,6 @@ def suggest_links(store: Store, threshold: float | None = None, backend: str = "
         sim = lambda i, j: _jaccard(toks[i], toks[j])  # noqa: E731
         thr = threshold if threshold is not None else 0.12
 
-    step("compare")
     out: list[tuple[str, str, float]] = []
     for i, a in enumerate(pages):
         for j in range(i + 1, len(pages)):

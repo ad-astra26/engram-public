@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,23 @@ def daemon(monkeypatch):
     if proc.poll() is None:
         proc.kill()
     proc.wait(30)
+    _end_what_names(d)
     shutil.rmtree(d, ignore_errors=True)
+
+
+def _end_what_names(folder: Path) -> None:
+    """The worker starts its advisor detached, so that it outlives whoever asked for it: stopping the
+    worker does not stop it, and an advisor that had not yet recorded itself is passed over by the
+    update's own stop. So this test ends every process whose command line names its folder. Read from
+    `/proc`; where there is none, nothing is found.
+    """
+    needle = os.fsencode(str(folder))
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if needle in (entry / "cmdline").read_bytes() and int(entry.name) != os.getpid():
+                os.kill(int(entry.name), signal.SIGKILL)
+        except OSError:
+            continue                                    # it ended while being looked at
 
 
 def test_the_update_asks_the_worker_to_exit_and_it_does(daemon):

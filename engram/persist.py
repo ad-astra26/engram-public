@@ -124,6 +124,57 @@ def _log_watchdog_failure(root: Path, exc: BaseException) -> None:
         print(f"engram watchdog: could not write the daemon log ({log_exc!r}) — failure: {exc!r}", file=sys.stderr)
 
 
+#: Said by `engram init` and by `engram doctor` where nothing will start the worker: one wording, and their proof's.
+NO_STARTER = ("nothing on this machine starts the background worker by itself: engram uses a systemd user session "
+              "or cron (`crontab`) for that, and found neither")
+#: What that means and what to do about it (engram starts the worker itself where nothing else will).
+NO_STARTER_REMEDY = ("`engram init` and the start of a coding session start it, and it stops when the machine "
+                     "restarts; to have it start by itself, install and start cron, then run `engram init` again")
+#: How `install` names the cron branch in its result: read by `engram init`, which starts the worker at once there.
+CRON_METHOD = "crontab watchdog (*/5)"
+#: Said by `engram init` when it has just started the worker itself.
+STARTED_NOW = "started the background worker now"
+#: The line an unsupervised start writes into the daemon's log (it names its own limitation).
+UNSUPERVISED = ("started without a supervisor: nothing restarts it if it stops and no memory limit applies to it; "
+                "the start of a coding session starts it again")
+
+
+class NoStarter(RuntimeError):
+    """`install` found nothing that could start the worker. A known state of a machine (a container, WSL
+    without systemd), so it has its own name: the caller says it in words, and never as the error of a
+    command not found.
+    """
+
+
+def starter(root: Path | None = None, *, run=None, read_crontab=None, unit_dir: Path | None = None) -> str | None:
+    """What starts the worker by itself on this machine, as `install` left it; `None` when nothing does."""
+    if os.name == "nt":
+        return "the Scheduled Task" if windows_task_installed(run) else None
+    if ((unit_dir or _default_unit_dir()) / "engram.service").exists():
+        return "the systemd user unit"
+    if any(WATCHDOG_MARKER in ln for ln in (read_crontab or _read_crontab)().splitlines()):
+        return "the watchdog line in your crontab"
+    return None
+
+
+def start_unscheduled(root: Path) -> int | None:
+    """Start the worker NOW, where nothing on this machine starts it by itself. Returns the launched pid,
+    `None` when nothing was launched.
+    """
+    root = Path(root)
+    if daemon_alive(root) or os.environ.get("ENGRAM_PERSIST", "auto") == "off":
+        return None
+    if starter(root) is not None or is_disposable(root):
+        return None
+    pid = watchdog(root)
+    if pid is not None:
+        import time
+        from engram import paths
+        with paths.open_private_append(paths.private_home() / "daemon.log") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} engram: pid {pid} {UNSUPERVISED}\n")
+    return pid
+
+
 def has_systemd_user() -> bool:
     """systemd user services need both the binary and a live user D-Bus session."""
     return bool(shutil.which("systemctl")) and bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
@@ -240,13 +291,15 @@ def install(root: Path, *, systemd: bool | None = None, unit_dir: Path | None = 
             (write_crontab or _write_crontab)(_with_watchdog_line(text, None))
         return InstallResult(method="systemd user unit", target=str(path), notes=[_removed_note(ln) for ln in old])
 
+    if write_crontab is None and not shutil.which("crontab"):
+        raise NoStarter(NO_STARTER)              # before anything is written: there is nothing to write it to
     text = (read_crontab or _read_crontab)()
     line = cron_line(root, interp)
     # a line that differs is replaced exactly as before — and SAID, because the user never wrote it and an
     # unexplained change to a crontab reads as tampering. `cli.cmd_init` prints `notes`.
     notes = [_replaced_note(old, line) for old in stale_watchdog_lines(root, interp, lambda: text)]
     (write_crontab or _write_crontab)(_with_watchdog_line(text, line))
-    return InstallResult(method="crontab watchdog (*/5)", target="crontab", notes=notes)
+    return InstallResult(method=CRON_METHOD, target="crontab", notes=notes)
 
 
 # ── Windows: the watchdog as a per-user Scheduled Task ──────────────────────────────────────────

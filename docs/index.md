@@ -5,8 +5,9 @@ your agent learn — traps, fixes, decisions, the reasons behind them — as sma
 and brings the right ones back at the moment they apply. Knowledge **compounds** instead of being
 re-derived from scratch every session.
 
-The engine is open source (Apache-2.0). **No plaintext of your store ever leaves your machine**, and the core needs no
-AI model and no API key.
+The engine is open source (Apache-2.0), and the core needs no AI model and no API key. **By default nothing of your
+store leaves your machine.** If you turn on a hosted model, the session text it works on is sent to that provider; a
+local model keeps everything on your machine. Pages Engram hands your assistant go where your assistant's model runs.
 
 ---
 
@@ -33,13 +34,14 @@ at all.
   is findable later instead of vague.
 - **Carries continuity.** Each session ends with a short note on what it was about and what to do next;
   the next session in that project opens with it, along with anything still owed.
-- **Offers pages while you work.** When the question you are working on matches something already
-  learned, Engram puts it in front of your agent — before the mistake, not after.
+- **Offers pages while you work.** After a shell command fails with an error that one of this project's pages
+  quotes, Engram hands that page to your agent. Offering pages at each prompt and before each command — before
+  the mistake, not after — is one setting, off by default: `engram config-set advisor_cards true`.
 - **Recalls index-first.** `engram ask` reads a small index, opens only the pages that answer, and cites
-  them — at least half the bytes a `grep` would print for the same question.
+  them — at least 50% fewer bytes than `grep` prints for the same question.
 - **Is honest about trust.** Every page's trust is worked out from evidence each time it is read, and
-  everything is sealed in a hash chain anchored to Bitcoin — which proves *when* something was recorded,
-  never that it is *true*.
+  everything is sealed in a hash chain. Anchoring that chain to Bitcoin is optional and off by default; it
+  proves *when* something was recorded, never that it is *true*.
 
 ---
 
@@ -53,7 +55,7 @@ $ engram ask "my push keeps getting blocked by the secret scanner"
 
 The page was written in different words than the question, and it is found anyway. Most of the time you
 will not type this at all: once Engram is wired into Claude Code it works in the background — opening
-each session with where you left off, and offering the right page when it matters.
+each session with where you left off, and, when a command fails, handing your agent the page that quotes its error.
 
 ---
 

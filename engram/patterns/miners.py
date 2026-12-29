@@ -24,8 +24,7 @@ def mine_path(root: Path, min_evidence: int = 2) -> int:
         if patterns.matching(root, "path", {"ask_signature": sig}):
             continue
         patterns.save(root, "path", {"ask_signature": sig},
-                      steps=["context.entry"], outcome={"kind": "engram", "name": engram},
-                      projects=sorted({s for s in srcs if s}), source="miner:path")
+                      steps=["context.entry"], outcome={"kind": "engram", "name": engram}, source="miner:path")
         written += 1
     return written
 
@@ -170,8 +169,7 @@ def mine_negative(root: Path, min_silences: int = 3) -> int:
             if not sig or patterns.matching(root, "negative", {"context_signature": sig}):
                 continue
             patterns.save(root, "negative", {"context_signature": sig}, steps=["context.entry"],
-                          outcome={"kind": "silence", "name": "silence"},
-                          projects=[node.src] if node.src else [], source="miner:negative")
+                          outcome={"kind": "silence", "name": "silence"}, source="miner:negative")
             written += 1
     return written
 

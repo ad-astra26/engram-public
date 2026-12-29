@@ -190,8 +190,15 @@ def attestation_verdict(store: Store, root_hex: str) -> dict:
             "detail": f"no recognised attestation in the proof: {[type(a).__name__ for a in kinds]}"}
 
 
+#: what the day's record says when no proof was collected because the client is not there to collect it.
+CLIENT_MISSING_SAID = "the timestamp client is not installed"
+
+
 def upgrade_pending(store: Store) -> dict:
     """Fetch completed proofs back from the calendars — the step that was never taken."""
+    from engram.preflight import have_module
+    if not have_module("opentimestamps"):
+        return {"checked": 0, "upgraded": 0, "confirmed": 0, "errors": [], "skipped": CLIENT_MISSING_SAID}
     from opentimestamps.calendar import RemoteCalendar
     from opentimestamps.core.notary import BitcoinBlockHeaderAttestation, PendingAttestation
     from opentimestamps.core.serialize import BytesSerializationContext

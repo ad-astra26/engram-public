@@ -215,7 +215,7 @@ def run(root: Path, base: Path, project: str | None = None) -> list[Imported]:
             page = store.pages_dir / f"{name}.md"
             # attribution-ok: bootstrap imports PRE-EXISTING material (a CLAUDE.md, a memory
             # tree) written before engram ever ran. A session id here would be a false claim.
-            _pending.write_page(page, rendered)
+            _pending.write_page(page, rendered, credentials=_pending.WRITER)
             chain.append("bootstrap", name, content_hash(f"{shown_source}:{heading}:{body}"))
             out.append(Imported(page=page, source=source, section=heading))
 

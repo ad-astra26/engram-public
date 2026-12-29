@@ -45,9 +45,14 @@ def active_claims(work_chain: Chain, open_sessions: dict[str, str],
     latest = work_chain.fold(work_chain.fold_checkpoint("work-active-claims"), _CLAIMS_FOLD, dict, _claims_step)
     owners = owner_of or {}
     live: dict[tuple[str, str], WorkClaim] = {}
+    # a claim stamped with a name merged into another is READ under the one that survived, AFTER the fold
+    # (whose checkpoint keeps what was sealed): contention is grouped by project.
+    from engram import projects as _projects
+    from engram.store import Store as _Store
+    names = _projects.merged_into(_Store.root_of_chain(work_chain.path))
     for key, (project, claim) in latest.items():
         subsystem, _, sid = key.rpartition(_SEP)
-        wc = WorkClaim(sid, project, subsystem, claim)
+        wc = WorkClaim(sid, names.get(project, project), subsystem, claim)
         owner = owners.get(wc.session, wc.session)
         if owner in open_sessions:
             live[(wc.subsystem, owner)] = WorkClaim(owner, wc.project, wc.subsystem, wc.claim)

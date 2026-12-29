@@ -88,13 +88,26 @@ def identity(cwd: Path) -> tuple[str, str]:
     cwd = Path(cwd)
     if remote := _git(cwd, "remote", "get-url", "origin"):
         return "remote", canonical_remote(remote)
-    if common := _git(cwd, "rev-parse", "--git-common-dir"):
-        # `--git-common-dir` is the MAIN repo's `.git` even from a worktree — which `--show-toplevel`
-        # is not. Relative (`.git`) in a normal checkout, absolute from a worktree; resolve both.
-        p = Path(common)
-        main = (cwd / p if not p.is_absolute() else p).resolve()
-        return "repo", str(main.parent)
+    if main := _main_checkout(cwd):
+        return "repo", main
     return "folder", str(cwd.resolve())
+
+
+def _main_checkout(cwd: Path) -> str:
+    """The folder of the MAIN repository `cwd` belongs to, or `""` outside a repository."""
+    cwd = Path(cwd)
+    if common := _git(cwd, "rev-parse", "--git-common-dir"):
+        p = Path(common)
+        return str((cwd / p if not p.is_absolute() else p).resolve().parent)
+    return ""
+
+
+def _place(cwd: Path) -> str:
+    """the path identity this directory has WITHOUT a remote: what `identity` answers for it before
+    `origin` exists and after it is removed. A remote first seen here is compared with the entry
+    registered for this place.
+    """
+    return _main_checkout(cwd) or str(Path(cwd).resolve())
 
 
 def _preferred_name(kind: str, value: str) -> str:
@@ -183,14 +196,16 @@ def load_registry(root: Path) -> dict:
             meta["identity"] = canonical_remote(ident)
     cache = _read(_cache_path(root))
     current = cache.get("rules") == NAMING_RULES_VERSION      # another rules version validates nothing
-    return {"names": names, "by_cwd": cache.get("by_cwd", {}) or {},
+    return {"names": names, MERGED: _read(_registry_path(root)).get(MERGED, {}) or {},
+            "by_cwd": cache.get("by_cwd", {}) or {},
             "checked": (cache.get("checked", {}) or {}) if current else {}}
 
 
 def _save_registry(root: Path, reg: dict) -> None:
     """Two writes, because the two halves have different lifetimes and different blast radii."""
     from engram.paths import atomic_write
-    for path, payload in ((_registry_path(root), {"names": reg["names"]}),
+    synced = {"names": reg["names"], **({MERGED: reg[MERGED]} if reg.get(MERGED) else {})}
+    for path, payload in ((_registry_path(root), synced),
                           (_cache_path(root), {"by_cwd": reg["by_cwd"], "rules": NAMING_RULES_VERSION,
                                                "checked": reg.get("checked", {})})):
         try:
@@ -223,6 +238,68 @@ def _registry_locked(root: Path, wait_s: "float | None" = None):
 def known(root: Path) -> list[str]:
     """Every project this store is active in — the list asked engram to maintain."""
     return sorted(load_registry(root)["names"])
+
+
+#: The registry key for the names merged into others. It syncs with `names`: one name per project on every host.
+MERGED = "merged"
+_MERGED_MEMO: dict = {}
+
+
+def _survivor(merged: dict, name: str) -> str:
+    """The name `name` is read as, through every merge after it. A cycle cannot be written
+    (`_record_merge`); a hand-edited one ends at the first name met twice.
+    """
+    seen = {name}
+    while name in merged:
+        record = merged[name]
+        name = str((record.get("into") if isinstance(record, dict) else "") or name)
+        if name in seen:
+            break
+        seen.add(name)
+    return name
+
+
+def merged_into(root: Path) -> dict[str, str]:
+    """`{a merged name: the name that survives}` — the ONE reading of the alias every reader of a stored
+    name uses.
+    """
+    path = _registry_path(root)
+    try:
+        st = path.stat()
+    except OSError:
+        return {}                     # silent-ok: no registry yet is a first run, and it has merged nothing
+    key, stamp = str(path), (st.st_mtime_ns, st.st_size)
+    hit = _MERGED_MEMO.get(key)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    out: dict[str, str] = {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        merged = raw.get(MERGED) if isinstance(raw, dict) else None
+        if isinstance(merged, dict):
+            out = {old: _survivor(merged, old) for old in merged}
+    except (OSError, ValueError):
+        out = {}                      # silent-ok: `load_registry` reports an unreadable registry; this read maps nothing
+    except Exception as exc:          # noqa: BLE001
+        # That this never raises may not rest on which errors a malformed file happens to raise: every hot reader of a
+        # session's project comes through here. Said, never silent: names that stop being mapped is a real fault.
+        from engram import logs as _logs
+        _logs.swallowed("projects", "reading the merged project names", exc, advisory=False)
+        out = {}
+    _MERGED_MEMO[key] = (stamp, out)
+    return out
+
+
+def canonical(root: Path, name: str) -> str:
+    """The project `name` is read as: itself, or the one it was merged into."""
+    return merged_into(root).get(name, name)
+
+
+def names_of(root: Path, project: str) -> list[str]:
+    """`project`, then every name merged into it — for a reader that must FIND what was stored under any of
+    them (a page's name carries the name its session had).
+    """
+    return [project, *sorted(old for old, new in merged_into(root).items() if new == project and old != project)]
 
 
 def _non_project(kind: str, value: str) -> bool:
@@ -307,17 +384,32 @@ def _declared_name(declared: "dict[str, list[str]]", here: "set[str]") -> str:
     return ""
 
 
-def _allocate(reg: dict, kind: str, value: str) -> str:
+def _allocate(reg: dict, kind: str, value: str, place: str = "") -> str:
     """Rules 2-4 and 6: an identity already registered keeps its name; a new one takes its preferred name,
     or — when a DIFFERENT identity holds it — the disambiguated one. Mutates `reg`.
     """
     # An identity already registered keeps its name — pages already carry it, so re-deriving a
     # different one would split a project in two, which is the defect this module exists to end.
+    # … and so does an identity the entry HAD (`was`): a remote taken away again is the same folder.
     for name, meta in reg["names"].items():
-        if isinstance(meta, dict) and meta.get("identity") == value:
+        if isinstance(meta, dict) and (meta.get("identity") == value or value in (meta.get("was") or ())):
             return name
+    # … and so does the identity of a name that was MERGED into another: it is that project now.
+    merged = reg.get(MERGED) or {}
+    for old, record in merged.items():
+        entry = (record or {}).get("entry") or {}
+        if entry.get("identity") == value or value in (entry.get("was") or ()):
+            if _survivor(merged, old) in reg["names"]:
+                return _survivor(merged, old)
     want = _preferred_name(kind, value)
-    taken = set(reg["names"]) | {UNASSIGNED}      # the reserved name is never allocated to a folder
+    held = reg["names"].get(want)
+    if (kind == "remote" and place and isinstance(held, dict)
+            and held.get("kind") in ("folder", "repo") and held.get("identity") == place):
+        reg["names"][want] = {**held, "kind": kind, "identity": value,
+                              "was": sorted({*(held.get("was") or ()), place})}
+        return want
+    # a merged name is TAKEN. Handed to another identity it would be read as the survivor everywhere.
+    taken = set(reg["names"]) | set(merged) | {UNASSIGNED}   # the reserved name is never allocated to a folder
     if want in taken:                             # taken by a DIFFERENT identity ⇒ disambiguate
         want = _disambiguated(kind, value)
         n = 2
@@ -358,6 +450,7 @@ def resolve(root: Path, cwd: "str | Path", strategy: "str | None" = None) -> str
     if git_kind == "remote":                      # canonical before ANY compare, whoever supplied it
         git_value = canonical_remote(git_value)
     kind, value = ("folder", resolved) if strategy == FOLDER else (git_kind, git_value)
+    place = _place(cwd) if kind == "remote" else ""          # one more `git` call, on a cache miss only
     claimed = _declared_name(declared, {git_value, value, resolved}) if declared else ""
 
     def _decide(reg: dict) -> str:
@@ -368,7 +461,7 @@ def resolve(root: Path, cwd: "str | Path", strategy: "str | None" = None) -> str
         elif _non_project(kind, value) or _not_a_project_place(resolved):
             name = UNASSIGNED
         else:
-            name = _allocate(reg, kind, value)
+            name = _allocate(reg, kind, value, place)
         reg["by_cwd"][key] = name
         reg["checked"][key] = checked
         return name
@@ -526,6 +619,8 @@ def merge(root: Path, old: str, new: str, *, session: str = "") -> str:
     if old == new:
         raise ValueError(f"merging {old!r} into itself is not a merge")
     run_id = _new_run_id()
+    if not session:
+        _record_merge(root, old, new, run_id)      # FIRST: a refusal or a held lock stops it before a page moves
     for page in misfiled(root, {old}):
         if session and _store.frontmatter_of(page).get("session") != session:
             continue                      # another session's page: an assignment moves one session's pages only
@@ -540,6 +635,50 @@ def merge(root: Path, old: str, new: str, *, session: str = "") -> str:
                 new_list.append(x)
         _rewrite_projects(page, text, m, new_list, run_id)
     return run_id
+
+
+def _record_merge(root: Path, old: str, new: str, run_id: str) -> None:
+    """The registry's half of a merge: `old` leaves `names` and stays known as a name of `new`, with the
+    entry it had kept WHOLE under the run that moved it, so `restore(run_id)` puts it back. The
+    directories cached under `old` are re-derived on their next sight, and reach `new` through the
+    identity kept here.
+    """
+    with _registry_locked(root):
+        reg = load_registry(root)
+        merged = reg[MERGED]
+        if new in merged:
+            raise ValueError(f"{new!r} was itself merged into {_survivor(merged, new)!r}: merge into that name")
+        if old in merged:
+            if _survivor(merged, old) != new:
+                raise ValueError(f"{old!r} is already merged into {_survivor(merged, old)!r}: restore that run first")
+            return
+        entry = reg["names"].pop(old, None)
+        merged[old] = {"into": new, "run": run_id, **({"entry": entry} if isinstance(entry, dict) else {})}
+        for cwd in [k for k, v in reg["by_cwd"].items() if v == old]:
+            reg["by_cwd"].pop(cwd, None)
+            reg["checked"].pop(cwd, None)
+        _save_registry(root, reg)
+
+
+def _restore_merge(root: Path, run_id: str, dry_run: bool) -> list[str]:
+    """Undo the registry's half of ONE merge run: its name leaves `merged` and gets its entry back. Returns
+    the names. The directories cached under the survivor are re-derived: some of them reached it through
+    the name given back.
+    """
+    with _registry_locked(root):
+        reg = load_registry(root)
+        mine = sorted(old for old, record in reg[MERGED].items() if (record or {}).get("run") == run_id)
+        if not mine or dry_run:
+            return mine
+        for old in mine:
+            record = reg[MERGED].pop(old)
+            if isinstance(record.get("entry"), dict) and old not in reg["names"]:
+                reg["names"][old] = record["entry"]
+            for cwd in [k for k, v in reg["by_cwd"].items() if v == record.get("into")]:
+                reg["by_cwd"].pop(cwd, None)
+                reg["checked"].pop(cwd, None)
+        _save_registry(root, reg)
+        return mine
 
 
 def restore(root: Path, run_id: str, dry_run: bool = False) -> dict:
@@ -563,7 +702,10 @@ def restore(root: Path, run_id: str, dry_run: bool = False) -> dict:
         out["restored"] += 1
         if not dry_run:
             from engram.paths import atomic_write
-            _pending.write_page(page, text[:m.start()] + f"projects: [{m.group(2)}]" + text[m.end():])
+            _pending.write_page(page, text[:m.start()] + f"projects: [{m.group(2)}]" + text[m.end():], credentials=_pending.WRITER)
+    # the name comes back with its pages, and only with ALL of them: a page a later run holds keeps the
+    # survivor's name, and a name given back beside it would split the project again.
+    out["names"] = [] if out["blocked"] else _restore_merge(root, run_id, dry_run)
     return out
 
 

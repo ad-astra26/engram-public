@@ -276,20 +276,24 @@ def backfill_derived_links(root: Path, project: str) -> list[Path]:
     pages = Path(root) / "pages"
     if not pages.exists() or not project:
         return []
-    slug = project_slug(project)
+    slugs = slugs_of(root, project)      # with the names merged into it
 
-    arcs = sorted(pages.glob(f"arc-{slug}-*.md"))
+    def _stamp_of(path: Path) -> str:
+        return (_ids.parse(path.stem) or {}).get("at", "") or path.stem
+
+    arcs = sorted((p for slug in slugs for p in pages.glob(f"arc-{slug}-*.md")), key=_stamp_of)
     if len(arcs) < 2:
         return []                        # only the newest exists, and the newest is never backfilled
 
     # ONE pass over the derived pages, grouped by the session that produced them.
     by_session: dict[str, list[str]] = {}
     for kind in DERIVED_KINDS:
-        for page in pages.glob(f"{kind}-{slug}-*.md"):
-            parsed = _ids.parse(page.stem)
-            if not parsed or parsed["project"] != slug:
-                continue                 # legacy prose name, or another project sharing a prefix
-            by_session.setdefault(parsed["session"], []).append(page.stem)
+        for slug in slugs:
+            for page in pages.glob(f"{kind}-{slug}-*.md"):
+                parsed = _ids.parse(page.stem)
+                if not parsed or parsed["project"] != slug:
+                    continue             # legacy prose name, or another project sharing a prefix
+                by_session.setdefault(parsed["session"], []).append(page.stem)
 
     touched: list[Path] = []
     for path in arcs[:-1]:               # every arc EXCEPT the newest
@@ -308,7 +312,7 @@ def refresh_links(root: Path, session_id: str, project: str) -> "Path | None":
     if not short or not project:
         return None
     pages = Path(root) / "pages"
-    matches = sorted(pages.glob(f"arc-{project_slug(project)}-*-{short}.md"))
+    matches = [p for slug in slugs_of(root, project) for p in sorted(pages.glob(f"arc-{slug}-*-{short}.md"))]
     if not matches:
         return None
     path = matches[-1]
@@ -356,6 +360,14 @@ def project_slug(project: str) -> str:
     from engram import naming
     from engram.projects import UNASSIGNED     # a session's project is sealed, at worst `unassigned` — never "unknown"
     return naming.page_name(project or UNASSIGNED, max_words=4, fallback=UNASSIGNED)
+
+
+def slugs_of(root: Path, project: str) -> list[str]:
+    """The project's slug, then the slug of every name merged into it. A page's NAME carries the name its
+    session had and is never renamed, so a lookup by name reads every name the project has had.
+    """
+    from engram import projects as _projects
+    return list(dict.fromkeys(project_slug(name) for name in _projects.names_of(Path(root), project)))
 
 
 def page_id(project: str, started: str, session_id: str) -> str:
@@ -426,8 +438,8 @@ def _predecessor_arc(root: Path, project: str, session_id: str) -> "Path | None"
 
 def page_of(root: Path, project: str, session_id: str) -> "Path | None":
     """THIS session's arc page, found by GLOB on its name — zero page opens."""
-    matches = sorted((Path(root) / "pages").glob(
-        f"arc-{project_slug(project)}-*-{session_id[:8]}.md"))
+    matches = [p for slug in slugs_of(root, project)
+               for p in sorted((Path(root) / "pages").glob(f"arc-{slug}-*-{session_id[:8]}.md"))]
     return matches[0] if matches else None
 
 
@@ -622,6 +634,14 @@ def behind(root: Path, session_id: str) -> int:
     block show.
     """
     return len(counted_since(root, session_id))
+
+
+def written_and_current(root: Path, session_id: str) -> bool:
+    """has the AGENT accounted for this session's arc (`accounted_at`: it named `did`/`next`, or confirmed
+    them), with nothing landed since (`behind`)? The once-a-session ask has nothing to ask such a
+    session for.
+    """
+    return accounted_at(root, session_id) >= 0 and behind(root, session_id) == 0
 
 
 def notices_unanswered(root: Path, session_id: str) -> int:
@@ -856,7 +876,7 @@ def draft(root: Path, session_id: str, project: str, finished=None, short: bool 
     if page is not None and page.exists():
         _delta = (f" · {_since} completion(s) since the arc was last updated" if _since else "")
         return (
-            f"\U0001f9e0 engram · not an error — AGENT: {opening} Update the session "
+            f"\U0001f9e0 engram · AGENT: {opening} Update the session "
             f"arc{_delta}.\n"
             f"  {page}\n"
             # the session is NAMED. With two sessions live in one project the tool refuses a call
@@ -876,7 +896,7 @@ def draft(root: Path, session_id: str, project: str, finished=None, short: bool 
             + _lesson_line)
 
     return (
-        f"\U0001f9e0 engram · not an error — {opening}\n\n"
+        f"\U0001f9e0 engram · AGENT: {opening}\n\n"
         f"Your arc is already written: what you touched, what you produced and what is unresolved "
         f"are derived on the page, and `did`/`next` are PREFILLED. {state}\n\n"
         f"Refine or confirm them now, while you still hold the context:\n\n"

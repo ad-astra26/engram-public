@@ -430,7 +430,7 @@ _USAGE, _ARGPARSE_ERROR = "usage:", ": error: "
 def _first_line(text: str) -> str:
     """The one line that says why, cut at `WHY_MAX`: the first line with anything on it — unless the output
     opens with the command's USAGE text, which says how to call it and never what was wrong. Then it is
-    the line `argparse` prints after the usage, kept behind whatever led the first line (`FAILED (exit
+    the line `argparse` prints after the usage, kept behind whatever led the first line (`REFUSED (exit
     2): `).
     """
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
@@ -658,7 +658,10 @@ def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
         err = (proc.stderr or "").strip()
         from engram import exits as _exits
         marker = RAN_AND_REFUSED if proc.returncode in _exits.REFUSALS else RAN_AND_FAILED
-        return f"FAILED (exit {proc.returncode}): {out or err or '<no output>'}", marker.because(exit=proc.returncode)
+        said = "FAILED"
+        if marker.refused:
+            said = "REFUSED"
+        return f"{said} (exit {proc.returncode}): {out or err or '<no output>'}", marker.because(exit=proc.returncode)
     return out, False
 
 

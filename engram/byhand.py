@@ -154,7 +154,7 @@ def sessions_without_page(root: Path) -> "list[str] | None":
     from engram.advise import adapters as _adapters
     found = _quality.sessions_without_page(root)
     past = found["lost_old"]                            # lost longer ago than a session is warned of: listed all the same
-    lost, coming = found["lost"] + past, found["recoverable"]
+    lost, coming = found["lost"] + past, found["recoverable"] + found["waiting"]     # both are being paged
     if not lost and not coming:
         return None
     todo, _projects, real = _cli.backfill_prompts_plan(root)
@@ -178,7 +178,7 @@ def sessions_without_page(root: Path) -> "list[str] | None":
         lines += [f"  … and {len(lost) - LISTED} more", ""]
     if coming:
         lines += ["  Nothing to do for these: what was said is still on this machine, and the next hourly cycle",
-                  "  writes each a page (10 a cycle)"] + _listed(
+                  f"  writes each a page ({_quality._paged_a_cycle()})"] + _listed(
                       [f"    {s.id[:8]}  started {when(s)} · project {s.project or 'unknown'}" for s in coming]) + [""]
     if not lost:
         return lines + ["How you know", "  `engram doctor` no longer counts the session."]

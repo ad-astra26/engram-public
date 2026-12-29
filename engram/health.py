@@ -126,15 +126,25 @@ def _load(path: Path) -> dict | None:
 
 
 #: what to do when the verdict was never computed, or stopped being computed: the fast cycle publishes it.
+#: WHAT starts the worker is not said here: the `daemon` row reads it from the machine, and a
+#: second sentence about it was true on some machines only (under `ENGRAM_PERSIST=off`, `engram init` starts nothing).
 TODO_VERDICT = ("`engram lane-run fast` computes it now. It stays computed only while the background worker runs: the "
-                "`daemon` row above says whether its lanes are working, and `engram init` sets the worker to start again.")
+                "`daemon` row above says whether it runs"
+                ", and what starts it on this machine"
+                ".")
 
 
-def _model_todo(root: Path) -> str:
+def _model_todo(root: Path, kind: str = "") -> str:
     """where a failing model's cause can be changed: every place the key is looked for, in the order
-    `llm.provider_status` looks, and the settings that name the models.
+    `llm.provider_status` looks, and the settings that name the models. A call that was not sent because
+    the operator's own function could not be asked has another remedy, chosen by the failure's KIND,
+    never by its words.
     """
     from engram import llm as _llm
+    if kind == _llm.BEFORE_CALL_KIND:
+        return ("No call is sent while the function named in `llm_before_call` cannot be asked. Repair the file the row "
+                "names, or take the setting out: `engram config-set llm_before_call \"\"`. The row clears on the first "
+                "call that is answered.")
     places = ", then ".join(f"`{p}`" for p in _llm.provider_status(root)["looked_in"])
     return (f"The row says what the provider answered. The key is read from {places}; the models are `light` and "
             f"`heavy` under `[llm]` in that last file. The row clears on the first call that is answered.")
@@ -229,7 +239,7 @@ def verdict(root: Path) -> "list[Fault]":
             out.append(Fault("model", 1, f"the model is failing (last checked {_when}): "
                                          f"{llm.get('why') or 'see `engram doctor`'}",
                              brief=f"the model is failing (last checked {_when})",
-                             todo=_model_todo(root)))
+                             todo=_model_todo(root, str(llm.get("kind") or ""))))
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the model's health", exc, advisory=False)
     try:

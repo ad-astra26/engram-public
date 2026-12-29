@@ -3,7 +3,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ad-astra26/engram-public/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fad-astra26%2Fengram-public%2Fmain%2Fpyproject.toml&query=%24.project.version&label=version&color=e0a441" alt="Version"></a>
   <a href="https://github.com/ad-astra26/engram-public/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ad-astra26/engram-public/ci.yml?branch=main&label=CI" alt="CI status"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-7eb8f4" alt="Platforms: Linux, macOS, Windows">
   <img src="https://img.shields.io/badge/python-3.11.4%2B-7eb8f4" alt="Python 3.11.4+">
@@ -30,7 +29,9 @@
 
 - **Works in Claude Code** on Linux, macOS and Windows.
 - **Needs no AI model and no API key** for capture, recall and integrity. A model is an opt-in extra.
-- **No plaintext of your store ever leaves your machine.** The engine is open source (Apache-2.0); your pages are not.
+- **Local by default: nothing of your store leaves your machine.** If you turn on a hosted model, the session text it
+  works on is sent to that provider; a local model keeps everything on your machine. The engine is open source
+  (Apache-2.0); your pages are not.
 
 ---
 
@@ -53,12 +54,13 @@ Engram is built around both problems:
   matches one. When a question misses and is answered another way, the question is recorded against the
   page — so the next one in those words finds it.
 - **Recall reads the index first.** `engram ask` opens only the pages that answer, and reads at least
-  **half** the bytes `grep` would print for the same question (measured on a real store, no model).
+  **50% fewer bytes** than `grep` prints for the same question (measured on a real store, no model). A new store
+  of a few pages shows no saving yet.
 - **Trust is derived, never stored.** Each page's standing — *is it still true, how do we know, did it
   ever help* — is worked out from sealed evidence every time it is read. Nothing is deleted; unused,
   unverified pages sink.
-- **Everything is sealed.** An append-only hash chain, optionally anchored to Bitcoin — which proves
-  *when* something was recorded and that it was not altered. **Provenance, never veracity:** a seal never
+- **Everything is sealed.** An append-only hash chain shows that a record was not altered; with the optional
+  Bitcoin anchor turned on, it also proves *when* it was recorded. **Provenance, never veracity:** a seal never
   claims a page is true.
 
 ---
@@ -77,12 +79,17 @@ curl -fsSL https://engram.is/install.sh | sh
 irm https://engram.is/install.ps1 | iex
 ```
 
-The installer checks Python (3.11.4+, and offers to install it), installs the engine in its own environment,
+It needs **Python 3.11.4+** and **git**. When Python is missing, the installer offers to install it only where
+Homebrew (macOS) or winget (Windows) is present; otherwise it stops and says what to install. On Linux install
+`python3` and `python3-venv` first. **Install Claude Code first:** the installer connects engram to it, and says so
+when it cannot find it (then run the installer again once Claude Code is there). It installs the engine in its own environment,
 runs `engram init` (store, config, self-test, the background worker), registers the MCP server with Claude Code,
 installs the plugin (session hooks + the `engram` skill) and runs `engram doctor`. Each step is verified, not
 assumed. Then **restart Claude Code**.
 
-Update with `engram update` (it re-runs the installer; your store is untouched).
+Update with `engram update`: it shows what changes, asks, and re-runs the installer. Your pages are kept; when a
+release changes the store's format, the store is migrated after a verified backup. `engram update --to vX.Y.Z`
+installs a named release, which is also how to go back.
 
 Full guide: [Getting started](docs/getting-started.md).
 
@@ -97,7 +104,13 @@ curl -fsSL https://engram.is/uninstall.sh | sh        # macOS / Linux
 irm https://engram.is/uninstall.ps1 | iex             # Windows
 ```
 
-Your store is kept. `engram uninstall --delete-all --confirm DELETE` (run first) deletes it as well, irreversibly.
+Your store is kept. To delete your data as well, **first** run `engram uninstall --delete-all`: it deletes nothing
+and lists, by path, what would go. Run it again with `--confirm DELETE` to delete them at once, with no further
+question. That is irreversible. It deletes three folders:
+
+- your store,
+- `~/.engram`, with this machine's keys and settings,
+- this store's encrypted snapshots, under `~/engram-backups` unless you moved them.
 
 ---
 
@@ -121,12 +134,17 @@ engram export --okf ./bundle                                       # an Open Kno
 
 ## Privacy — what it protects, and what it does not
 
-- The store is **local, owner-only** (`0700`/`0600`), and never pushed or uploaded in plain text.
-- **Credentials never enter it**: every capture path runs one scrubber; automatic capture records what
-  *category* was withheld, a deliberate save carrying a secret is refused.
+- The store is **local, owner-only** (`0700`/`0600` on Linux and macOS), and by default nothing of it leaves your
+  machine. If you turn on a hosted model, the session text it works on is sent to that provider; a local model
+  keeps everything on your machine.
+- **Credentials never enter it in clear text**: every capture path runs one scrubber; automatic capture records what
+  *category* was withheld, a deliberate save carrying a secret is refused. The one place for a credential is a
+  page of the kind `secret`: its value is encrypted on disk with a key kept outside the store, no search shows
+  it, and only `engram secret-reveal` reads it back.
 - **Captured text is data, not instructions**: links in a captured transcript never become live and
   summaries are fenced as quotes, so a sentence smuggled into one session cannot command a later one.
-- **Backups are encrypted and tamper-evident** — and worthless without `~/.engram/backup.key`.
+- **Backups are encrypted and tamper-evident** — a backup is encrypted on your machine before it is written, and
+  is worthless without `~/.engram/backup.key`.
   Copy that key somewhere safe, off the machine, once.
 - **Not protected against:** the live store is plain text on your disk. Whatever your own operating system
   can read, it can read.

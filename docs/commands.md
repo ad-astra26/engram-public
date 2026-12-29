@@ -1,10 +1,10 @@
 # Everyday commands
 
-Most of the time you type **nothing at all**. Engram surfaces pages into your session on its own, and
+Most of the time you type **nothing at all**. Engram puts what matters into your session at its start, and
 your assistant reaches for its [MCP tools](editors.md) when it wants to recall or record something.
 
-These are the handful worth knowing anyway — the ones you reach for yourself. `engram --help` shows the
-same short list. Everything else is in `engram help --all`, and in the [full reference](reference.md), which
+These are the handful worth knowing anyway — the ones you reach for yourself. `engram --help` shows a short
+list of its own. Every command is in `engram help --all`, and in the [full reference](reference.md), which
 is generated from the program and lists every command under the same groups.
 
 ---
@@ -24,7 +24,8 @@ engram ask "why did we reject the single-file handout?" -k 3
 Ask it the way you'd ask a colleague — the question, not keywords. `-k` caps how many pages come back.
 
 > Every answer records which pages earned the read. That is what the `used` axis counts, and it is why
-> a page that keeps being surfaced and never helps eventually [loses standing](reference.md).
+> a page that keeps being surfaced and never helps eventually
+> [loses standing](setup.md#when-recall-keeps-offering-the-wrong-page).
 
 ---
 
@@ -44,11 +45,13 @@ engram save gotcha \
 
 Each kind asks for its own fields — `engram save <kind> --help` shows them, with a note on how to fill
 each so the page is found later. The kinds: `gotcha`, `fix`, `decision`, `memory`, `command`, `infra`,
-`deferred`, `secret`. Your agent uses the same door through the `engram_save` tool.
+`deferred`, `secret`, and `arc` (where a session got to; written with `engram arc-so-far`). Your agent uses the
+same door through the `engram_save` tool.
 
 ### `engram idea "<one line>" --origin claude|maker|joint`
 
-Record a genuine idea or optimization. `--origin` is required and nothing guesses it: attribution is a
+Record a genuine idea or optimization. `--origin` says whose idea it is: `maker` is you, `claude` is your
+assistant, `joint` is both. It is required and nothing guesses it: attribution is a
 provenance claim, and it is meant to be honest in both directions.
 
 ---
@@ -78,12 +81,14 @@ and want it recallable immediately.
 
 ---
 
-## The two you run once
+## Two the installer runs for you
 
 ```bash
 engram init      # create and harden the store, write the config, self-test
-engram mcp       # the stdio server your editor registers — see "In your editor"
+engram mcp       # the stdio server your editor starts — see "In your editor"
 ```
+
+`engram init` is safe to run again: it repeats the self-test. You never type `engram mcp`.
 
 ---
 

@@ -40,6 +40,11 @@ else
   REPO="git+$PUBLIC.git@$VERSION"
   ok "release: $VERSION"
 fi
+# A release is downloaded with git. Asked for HERE, before anything is made: without it the install step fails deep
+# inside pip, after a folder was created and removed again.
+case "$REPO" in
+  git+*) command -v git >/dev/null 2>&1 || die "git was not found, and engram is downloaded with it. Install git (Debian/Ubuntu: sudo apt install git; macOS: xcode-select --install), then run the installer again." ;;
+esac
 case "$REPO" in
   *://*) SPEC="engram-ai-memory[sync,secrets] @ $REPO" ;;
   *)     SPEC="$REPO[sync,secrets]" ;;
@@ -55,9 +60,12 @@ VENV="$ROOT/venv-$(date +%Y%m%d%H%M%S)"
 if ! err="$("$VENV/bin/python" -m pip install --quiet --disable-pip-version-check "$SPEC" 2>&1)"; then
   printf '%s\n' "$err" | tail -5 >&2
   rm -rf "$VENV"
-  die "install into the venv failed (pip output above). Retry with: $VENV/bin/python -m pip install '$SPEC'"
+  die "the install step failed (pip's own lines are above); nothing was changed. Fix what they name, then run the installer again."
 fi
 [ -x "$VENV/bin/engram" ] || die "the package installed but produced no \`engram\` console script."
+if "$VENV/bin/engram" extras --help >/dev/null 2>&1; then
+  "$VENV/bin/engram" extras restore || printf '  %s!%s an optional part could not be added to this version (above); engram itself is installed.\n' "$RED" "$OFF"
+fi
 # ── the upgrade cannot half-happen ── on a machine with a store, the NEW engine takes a verified
 # backup and migrates the store BEFORE it becomes current. Any failure: the new venv is deleted and the old engine
 # and the store stay exactly as they were.
@@ -73,6 +81,10 @@ if [ -n "$_store" ] && [ -d "$_store" ]; then
 fi
 ln -sfn "$VENV/bin/engram" "$BIN_DIR/engram"
 for old in "$ROOT"/venv "$ROOT"/venv-*; do [ -d "$old" ] && [ "$old" != "$VENV" ] && rm -rf "$old"; done
+# Remembered BEFORE this script adds the folder for its own steps: what must be told is whether the PERSON's next
+# command finds `engram`, and that is the PATH the installer was started with. Tested after the line below, the folder
+# is always there, and the warning could never print (a walk from the public documents ended at `command not found`).
+PATH_AT_START="$PATH"
 PATH="$BIN_DIR:$PATH"; export PATH
 
 # An older engram that would run instead of this one: one installed with pipx is removed; anything else is named.
@@ -82,10 +94,49 @@ fi
 hash -r 2>/dev/null || true
 [ "$(command -v engram)" = "$BIN_DIR/engram" ] \
   || printf '  %s!%s another engram comes first on your PATH: %s — remove it, or it runs instead of this one.\n' "$RED" "$OFF" "$(command -v engram)"
-case ":$(printenv PATH):" in
-  *":$BIN_DIR:"*) : ;;
-  *) printf '  %s!%s add this to your shell profile:  export PATH="%s:$PATH"\n' "$RED" "$OFF" "$BIN_DIR" ;;
+ON_PATH=no
+case ":$PATH_AT_START:" in
+  *":$BIN_DIR:"*) ON_PATH=yes ;;
 esac
+
+PROFILE_MARK='# engram-installer'
+PROFILE_SAID=''
+PROFILE_NEW=no                                     # did this run WRITE the line anywhere? A second install does not.
+write_profile() {
+  [ "$ON_PATH" = no ] || return 0                  # the folder is found already: there is nothing to add
+  [ -z "${ENGRAM_NO_PROFILE:-}" ] || return 0      # the person keeps their own profile, and is told the line instead
+  case "$(basename "${SHELL:-sh}")" in
+    zsh)  mine="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash) mine="$HOME/.bashrc" ;;
+    *)    mine="$HOME/.profile" ;;
+  esac
+  [ -f "$mine" ] || : > "$mine" 2>/dev/null || true
+  line="case \":\$PATH:\" in *\":$BIN_DIR:\"*) ;; *) export PATH=\"$BIN_DIR:\$PATH\" ;; esac  $PROFILE_MARK"
+  for f in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc" "$mine"; do
+    [ -f "$f" ] || continue
+    case ", $PROFILE_SAID, " in *", $f, "*) continue ;; esac    # `$mine` is usually one of the four: once is enough
+    if [ "$(grep -c "$PROFILE_MARK\$" "$f" 2>/dev/null)" != 1 ] || ! grep -qxF -- "$line" "$f" 2>/dev/null; then
+      kept="$(sed "/$PROFILE_MARK\$/d" "$f" 2>/dev/null)" || continue
+      { [ -z "$kept" ] || printf '%s\n' "$kept"; printf '%s\n' "$line"; } > "$f" 2>/dev/null || continue
+      PROFILE_NEW=yes
+    fi
+    PROFILE_SAID="$PROFILE_SAID${PROFILE_SAID:+, }$f"
+  done
+}
+write_profile
+
+path_note() {
+  # Says the same thing twice on purpose: here, and again under "Installed.", where the next step is read.
+  [ "$ON_PATH" = no ] || return 0
+  if [ -n "$PROFILE_SAID" ]; then
+    did="the PATH line for $BIN_DIR is already in $PROFILE_SAID"        # an earlier install wrote it: nothing was added
+    [ "$PROFILE_NEW" = no ] || did="added $BIN_DIR to your PATH in $PROFILE_SAID"
+    printf '  %s✓%s %s\n      A new terminal (and Claude Code started from one) finds `engram`. In this terminal, run:\n      export PATH="%s:$PATH"\n' "$GRN" "$OFF" "$did" "$BIN_DIR"
+  else
+    printf '  %s!%s `engram` is in %s, which is not on your PATH: a terminal (and Claude Code) will not find it.\n      Run this here, and add it to your shell profile (~/.profile, ~/.bashrc or ~/.zshrc):\n      export PATH="%s:$PATH"\n' "$RED" "$OFF" "$BIN_DIR" "$BIN_DIR"
+  fi
+}
+path_note
 
 # ── 3 · VERIFY the engine, before claiming anything ──────────────────────────────────────────────
 command -v engram >/dev/null 2>&1 \
@@ -113,7 +164,9 @@ if command -v claude >/dev/null 2>&1; then
     || die "registered, but \`claude mcp get engram\` cannot see it. Report this — it means the CLI and its own registry disagree."
   ok "mcp: engram (user scope) → tools are \`mcp__engram__engram_ask\`"
 else
-  printf '  %s!%s claude CLI not found — skipping MCP registration. After installing Claude Code run:\n      claude mcp add engram -s user -- engram mcp\n' "$RED" "$OFF"
+  # ONE procedure, the same as on Windows: the installer connects both halves (the tools here, the session hooks
+  # below), so the advice is to run it again, never one of the two commands.
+  printf '  %s!%s Claude Code (the `claude` command) was not found: engram is not connected to it yet.\n      After installing Claude Code, run this installer again.\n' "$RED" "$OFF"
 fi
 
 if command -v claude >/dev/null 2>&1; then
@@ -143,6 +196,13 @@ fi
 
 printf '\n'
 engram doctor || true
-printf '\n%sInstalled.%s Next: fully quit and reopen Claude Code, then open any project and work as usual -\nengram captures each session and offers what it learned when it applies.\n' "$BOLD" "$OFF"
+# "Installed." is said only when it is connected: over a report that reads "broken: hooks" it told the person to
+# reopen a program that had nothing of engram's in it.
+if command -v claude >/dev/null 2>&1; then
+  printf '\n%sInstalled.%s Next: fully quit and reopen Claude Code, then open any project and work as usual -\nengram captures each session and offers what it learned when it applies.\n' "$BOLD" "$OFF"
+else
+  printf '\n%sThe engine is installed, and NOT connected to Claude Code%s (its `claude` command was not found):\nno engram tools and no session hooks are registered, which is what the report above calls broken.\nInstall Claude Code, then run this installer again: it connects both.\n' "$BOLD" "$OFF"
+fi
 printf '%sGetting started:%s https://engram.is/docs/getting-started.html\n' "$BOLD" "$OFF"
 printf '%sCheck health:%s engram doctor    %sUpdate:%s engram update    %sRemove:%s curl -fsSL https://engram.is/uninstall.sh | sh\n' "$DIM" "$OFF" "$DIM" "$OFF" "$DIM" "$OFF"
+path_note

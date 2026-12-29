@@ -167,10 +167,11 @@ DELIVERY: dict[str, Delivery] = {
         "a failed tool call (Claude Code 2.1.295: `error`, `is_interrupt`, `duration_ms`); `hookSpecificOutput."
         "additionalContext` reaches the model — read from the installed binary. Engram speaks here."),
     "Stop": Delivery(False, False,
-        "neither: the model sees a `{\"decision\": \"block\", \"reason\": …}` JSON on stdout with "
-        "exit 0, which is a control response, not injected context. ⚠️ exit 2 + stderr renders in "
-        "the USER's terminal as `Stop hook error`, so engram never uses it. "  # the arc printed there after every stop
-        "`arc-gate` is declared model-facing because the block's `reason` IS how it speaks."),
+        "neither as passive context: whatever a `Stop` hook hands the model KEEPS THE TURN GOING. `arc-gate` asks "
+        "with `hookSpecificOutput.additionalContext` (Claude Code 2.1.163), shown to the person as `Stop hook says:`; "
+        "`{\"decision\": \"block\", \"reason\": …}` reaches the model too and is shown as `stop hook problem`, and "
+        "exit 2 + stderr as `Stop hook error`, so engram uses neither. "  # the arc printed there after every stop
+        "`arc-gate` is declared model-facing because that continuing answer IS how it speaks."),
     "SubagentStop": Delivery(False, False, "as `Stop`. Engram only records here."),
     "SessionEnd": Delivery(False, False,
         "the session is over; there is no context left to inject into. Engram only seals here."),
@@ -209,7 +210,7 @@ def undeliverable(wired: dict[str, set[str]] | None = None,
                         "the event's delivery form is UNDECLARED — fail closed, because an "
                         "undeclared form is an assumption about the terminal"))
             continue
-        if form.reaches_model or ev in _SPEAKS_BY_DECISION:
+        if form.reaches_model or ev in _SPEAKS_BY_CONTINUING:
             continue
         for cmd in sorted(cmds):
             if cmd in facing:
@@ -217,6 +218,4 @@ def undeliverable(wired: dict[str, set[str]] | None = None,
     return out
 
 
-#: Events where the model IS reached, just not by an injected-stdout form. Declared, never inferred:
-#: `Stop`'s `{"decision": "block", "reason": …}` is a control response the model reads.
-_SPEAKS_BY_DECISION = frozenset({"Stop"})
+_SPEAKS_BY_CONTINUING = frozenset({"Stop"})

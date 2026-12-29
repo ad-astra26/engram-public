@@ -37,7 +37,9 @@ HOME=$(mktemp -d) ENGRAM_PERSIST=off engram init
 
 ## Reporting bugs
 
-Include `engram --version`, your OS and Python version, the command, and what `engram doctor` prints.
+Open an issue at https://github.com/ad-astra26/engram-public/issues. Include `engram --version`, your OS and Python
+version, the command, and what `engram doctor` prints. Read what you paste first: an error's text can name one of
+your files, and the page is public.
 
 ## Security
 

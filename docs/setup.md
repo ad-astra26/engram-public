@@ -15,15 +15,15 @@ curl -fsSL https://engram.is/install.sh | sh          # macOS · Linux
 irm https://engram.is/install.ps1 | iex                # Windows
 ```
 
-Then, once:
+The installer does the rest itself. It runs `engram init`, which creates the store, hardens its
+permissions, writes the config and runs a self-test, and it connects Engram to Claude Code. There is
+nothing more to run.
 
-```bash
-engram init
-```
-
-`init` creates the store, hardens its permissions, writes the config, and runs a self-test. It asks how
-you want projects told apart — by folder, by git repo, or declared explicitly — because that choice
-decides which memory follows you into which directory, and guessing it silently is worse than asking.
+`engram init` is safe to run again at any time. The first time, with a person at the terminal, it asks how your
+projects are told apart, because that decides which memory follows you into which directory. The installer shows
+that question too. Enter takes the first answer: one project for each git repository, and a folder that is not a
+repository is a project of its own. With no terminal it takes that answer by itself. Later runs keep your answer.
+The setting is `project_strategy` (`repo`, `folder` or `declared`), and `engram config` shows it.
 
 ---
 
@@ -36,6 +36,16 @@ Engram keeps two config files, at two different scopes, and the distinction matt
 | `~/.engram/config.toml` | your machine | **Where the store is** |
 | `<store>/config.toml` | that store | **How that store behaves** — cadences, thresholds, model choice |
 | `~/.engram/store/` | — | The store itself: your pages, the index, the hash chains |
+| `~/.engram/device.toml` | your machine | **Which machine this is.** It stays here: a store copied to another machine gets a new one there |
+| `~/.engram/backup.key` | your machine | The key your backups are encrypted with, made by the first backup |
+| `~/.engram/secret.key` | your machine | The key that opens the values of your `secret` pages, made when you save the first one. It is in no backup: keep a copy of it |
+| `~/.engram/secrets.toml` | your machine | A model key or a sync token, if you gave Engram one. Never synced, and in no backup |
+| the rest of `~/.engram/` | your machine | Logs (`daemon.log`, `hooks.log`) and the working state of running sessions. Nothing to keep |
+| `~/engram-backups/` | — | Encrypted snapshots of the store: the ones `engram backup` writes, and one from before each upgrade (the last 3 are kept). `backup_dir` moves it |
+
+The background worker also writes one encrypted snapshot a day by default, so `~/engram-backups/` and
+`~/.engram/backup.key` appear without you typing `engram backup`. Snapshots sit in a subfolder for each store. The
+last 3 snapshots are kept there, and the last 3 from before an upgrade.
 
 The store root resolves in this order: `$ENGRAM_STORE`, then `store` in `~/.engram/config.toml`, then
 `~/.engram/store`. You never have to work it out:
@@ -44,18 +54,28 @@ The store root resolves in this order: `$ENGRAM_STORE`, then `store` in `~/.engr
 engram store-path        # prints the answer
 ```
 
-Everything under the store is **owner-only** (mode `0700`). That is set at creation and re-asserted on
-every run, not left to whatever `umask` happened to be in effect.
+Everything under the store is **owner-only**: on Linux and macOS folders are `0700` and files `0600`. That is set
+at creation and re-asserted on every run, not left to whatever `umask` happened to be in effect. On Windows Engram
+sets no permissions, and the store is protected by your user profile.
 
 ### What to back up
 
-The store directory is the whole of it. There is no hidden state elsewhere.
+Your memory is the store directory, and `engram backup` takes all of it. Beside the snapshots you need
+their key (below). If you keep credentials as `secret` pages, you also need `~/.engram/secret.key`: a backup does not carry it, so that
+a stolen backup with its key still opens no secret, and without it their values cannot be read on another
+machine. Put it back in `~/.engram` on the new machine before you read one; `engram backup` reminds you when the
+store holds a secret. Nothing else has to be kept: the rest of `~/.engram` belongs to this machine, and a
+store restored on a new machine makes its own there. A model key you gave Engram is in no backup; you
+enter it again.
 
 ```bash
-engram backup                  # an encrypted snapshot
-engram backup-verify           # prove the snapshot actually restores
-engram restore <file>          # bring one back
+engram backup                    # an encrypted snapshot
+engram backup-verify             # prove the snapshot actually restores
+engram restore <file> <folder>   # bring one back, into <folder>
 ```
+
+`engram restore` decrypts the snapshot into `<folder>/store`. Move that folder to where your store lives
+(`engram store-path` prints it).
 
 > `backup-verify` exists because "the backup ran" and "the backup restores" are different claims, and
 > only the second one is the one you need on the day you need it.
@@ -99,12 +119,14 @@ exist. A rising number is the honest signal that curation is falling behind; it 
 ## The daemon
 
 Engram runs a small maintenance daemon: rebuilding the index, distilling sessions, decaying evidence
-axes, sealing and anchoring on a cadence. It is memory-confined and restarts on its own.
+axes, sealing and anchoring on a cadence. It restarts on its own, and where systemd runs it, it runs under a
+memory limit.
 
 ```bash
 engram daemon            # run it in the foreground (what the service unit does)
 engram tick              # run exactly one maintenance cycle, now
-engram daemon-call       # ask the RUNNING daemon to act immediately
+engram daemon-call ops   # list what the RUNNING daemon can be asked to do
+engram daemon-call <op>  # ask it to do one of them immediately
 engram stats             # is it alive, and is it keeping up?
 ```
 
@@ -116,6 +138,9 @@ engram stats             # is it alive, and is it keeping up?
 ---
 
 ## When recall keeps offering the wrong page
+
+This works on the pages advisor cards offer, so it applies once you have turned them on
+(`engram config-set advisor_cards true`).
 
 Sometimes a page gets surfaced again and again and never actually helps. Engram notices this on its
 own: a link that is **offered repeatedly and never used** becomes *disputed*, and a disputed link
@@ -164,13 +189,14 @@ happens, since the agent is the one that noticed the bad recall.
 ## Changing settings
 
 ```bash
-engram config                    # every setting: value, default, and what it does
+engram config                    # every setting: its value and what it does
 engram config-get <key>          # one resolved value, for scripts
 engram config-set <key> <value>  # change one setting
 engram config-reload             # make the running daemon apply it now, without a restart
 ```
 
-`engram config` shows the default beside the current value, so you can always see what you've changed.
+`engram config` marks a setting you changed with `*` and shows its default beside the value, so you can always see
+what you've changed.
 
 Some settings live in a section of the config file — the models (`[llm]`), threads, frames. Their key is
 `<section>.<key>`, and they need no reload: they are read from the file each time they are used.
@@ -194,7 +220,9 @@ engram config-set advisor_cards true
 2. If recall keeps surfacing a page that never helps, see
    [the section above](#when-recall-keeps-offering-the-wrong-page).
 3. If the index feels behind, `engram reindex` forces it immediately.
-4. Reinstall with the same one-liner — it is safe to re-run and does not touch your store.
+4. Reinstall with the same one-liner — it is safe to re-run and keeps your pages: it takes a verified backup of
+   the store first, and migrates the store when the new version needs it. `engram update` does the same after showing
+   what changes and asking; `engram update --to vX.Y.Z` installs a named release, which is also how to go back.
 
 ### Removing it
 
@@ -208,9 +236,11 @@ irm https://engram.is/uninstall.ps1 | iex             # Windows
 ```
 
 It runs `engram uninstall` — which stops the background worker and removes what keeps it running, the MCP server
-and the plugin — then removes the engine. Your store is kept. To delete the store too, run
-`engram uninstall --delete-all --confirm DELETE` first; that is **irreversible** — there is no recovery path, by
-design.
+and the plugin — then removes the engine. Your store is kept. To delete your data as well, first run
+`engram uninstall --delete-all`. It deletes nothing and lists, by path, what would go: your store, `~/.engram`
+(this machine's keys and settings) and this store's encrypted snapshots (under `~/engram-backups` unless you moved
+them). Run it again with `--confirm DELETE` to delete them at once, with no further question. That is
+**irreversible** — there is no recovery path, by design.
 
 ---
 

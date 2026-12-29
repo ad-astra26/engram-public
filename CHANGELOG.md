@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.3.11 — a first install says what it has and what it lacks; the model is set up by commands and survives an update; a hook can no longer stop your agent
+
+**If you turned the model on (`profile = full`), do two things once after this update:**
+
+1. `engram config-set profile full`. Until this release every update and every reinstall wrote the profile back to
+   `minimal`, without a word: no model call, no local text encoder, no timestamp. This update keeps the profile it
+   finds, but an earlier one may already have reset yours. `engram doctor` now says whether the model is on.
+2. `engram backup`. Under `profile = full`, an install without the optional timestamp client (the installer does not
+   bring it) made no daily backup: the step before the backup failed every hour. Your store was not touched; what is
+   missing is the snapshots. The daily backup resumes with this release, and `engram backup` makes one now.
+
+**Installing, and the first hour**
+
+- **The Unix installer puts `engram` on your PATH itself**, asks for git before it makes anything, and says
+  *Installed.* only when the terminal is connected to engram. When the command it installed will not be found, it
+  says so, with the line to add.
+- **Where nothing starts the background worker, the start of a session does.** On a machine with no systemd user
+  session, no cron and no Scheduled Task, `engram init` and `engram doctor` say so, and the session-start hook starts
+  the worker. With cron, `init` starts it at once and no longer leaves up to five minutes without one.
+- **`engram doctor` reads to someone who has never seen it.** A worker that is not running is said in those words,
+  with what starts it on this machine. A machine that has served no tool call yet, a session the hourly cycle is
+  about to write, and `systemctl` on a machine systemd does not run are no longer shown as faults. *Report this row*
+  says where.
+- **The worker writes no page of its own into a new store**, and a session whose terminal is gone is no longer
+  counted as live.
+- **`engram uninstall --delete-all` deletes this store's snapshots too**, names by path what it deletes before it
+  asks, and speaks of a server copy only when there is one. The uninstall scripts end by saying how the data they
+  kept is deleted.
+
+**The model**
+
+- **`engram doctor` has a `model` row**: is the model on, was a key found, has a call been answered, and which model
+  the calls run on. It says when the key is in your shell only, where the background worker cannot read it.
+- **The key.** `OLLAMA_API_KEY` is read too, and only when the address is Ollama's own: it is never sent to another
+  provider. Under `profile = minimal` no model call is made, key or no key.
+- **`engram config-set llm.base_url <address>`** points engram at another service that speaks the same protocol. A
+  word that is no address is refused. The address is kept in this machine's own settings file, so a synced store
+  never carries one machine's address to another; an address already in the store's file is moved at the next
+  `engram init`.
+- **`engram extras`** lists the optional parts of an install (`embeddings`, `anchor`, `sync`, `secrets`),
+  `engram extras add <name>` adds one, and an update keeps what you added. A command that needs a part you do not
+  have says so, with the command that adds it.
+- **A function of your own can be asked before every paid model call** (`llm_before_call` in the config): it gets
+  the purpose and the model and may refuse. A refusal stands for 15 minutes for that purpose, and a lane held by a
+  limit you set is shown as waiting, not as stuck.
+- **The local text encoder takes two threads**, not every core of the machine.
+
+**Hooks, saves and the session**
+
+- **A hook can no longer stop your agent because the plugin is newer than the engine.** A hook that calls the engine
+  with a command or an option it does not have yet is answered with success and one line in `hooks.log` that names
+  `engram update`. Before, the terminal showed an error on every prompt until the engine was updated.
+- **A hook's payload is read the same way on every system.** The wait for it used a call that, by Python's own
+  documentation, takes only sockets on Windows, so there most hooks were told they had been sent nothing. It is a
+  thread now, and this release's checks run it through a real pipe on Linux, macOS and Windows.
+- **The arc ask no longer arrives as an error.** It is shown as feedback at the end of a turn, it waits for the
+  session's first turn, and it stands down when the arc is already written and current.
+- **A deliberate save that carries a credential is refused, at every door.** A command that declined says
+  *refused*, not *failed*, and the tool server no longer counts its own refusal as a failed call.
+- **A backup carries no key and says so.** The key that opens a saved secret is this machine's and is in no
+  snapshot; `engram backup` names it as a file to keep.
+- **A project that was renamed or merged stays known.** What was stored under the old name is still read, and a
+  folder that gets a remote of its own name is still the same project.
+
+**The upkeep cycle**
+
+- **Encoded data in a page is not words.** An unbroken run of 200 or more letters, digits and `+ / = _ -` (a picture
+  a session read, a file in base64) holds no term of the index. On our store one conversation page of 181 MB had
+  4,373,167 distinct "terms" and took the cycle past its 2 GB memory cap twice; it has 28,113 now. The first cycle
+  after this update counts every page again, once.
+- **The cycles no longer compute what nobody read.** The once-a-day work runs no embedding pass and the hourly
+  cycle no link pass; suggested links are computed when you ask (`engram suggest-links`).
+- **The worker asked to stop, stops**, and so does the advisor: about 1 stop in 70 was lost before.
+- The plugin is 0.1.38. A session that is already open keeps its old hooks and tool server; start a new session.
+
 ## 0.3.10 — a tool call the recorder missed is rebuilt; the tool-call warning no longer stands on records nobody could judge
 
 - **A tool call its hook never recorded is rebuilt at the end of the turn.** A failed call was already rebuilt from

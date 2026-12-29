@@ -138,7 +138,7 @@ def matching(root: Path, ptype: str, guard: dict) -> list[dict]:
 
 
 def consult(root: Path, ask: str, candidates: list[str],
-            project: str = "", raw_command: bool = False) -> tuple[list[str], str]:
+            project: str = "", raw_command: bool = False, in_scope=None) -> tuple[list[str], str]:
     """The hot-path call: `(candidates, via_pattern)`. **Power is bound to stage.**."""
     hits = matching(root, "path", {"ask_signature": signature_of(ask)})
     if raw_command:
@@ -146,10 +146,16 @@ def consult(root: Path, ask: str, candidates: list[str],
         key = _commands.signature_key(ask)
         if key:
             hits = hits + matching(root, "command", {"command_node": key})
+    if in_scope is not None:
+        # a pattern leads to a PAGE, so it has a part in an answer only where that page may be offered.
+        # `in_scope` is the caller's own answer to that (the advisor's one filter: the page's projects, or its
+        # scope), so there is one definition of it. Without this a pattern was credited for another page's offer.
+        hits = [p for p in hits if in_scope((p.get("outcome") or {}).get("name") or "")]
     if project:
-        # A pattern with no projects is global; one that names projects binds to them (rule
-        # that a pattern generalises at >=2 evidence, applied to where it may fire).
-        hits = [p for p in hits if not p.get("projects") or project in p["projects"]]
+        from engram import projects as _projects
+        names = _projects.merged_into(root)
+        hits = [p for p in hits if p["type"] == "path" or not p.get("projects")
+                or project in {names.get(x, x) for x in p["projects"]}]
     if not hits:
         return candidates, ""
 

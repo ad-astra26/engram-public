@@ -55,12 +55,22 @@ def store_of(page_path: Path) -> Path:
     raise ValueError(f"not a page: {page_path} is not inside a store's pages/ directory")
 
 
-def write_page(page_path: Path, content, *, private: bool = False) -> int:
+REFUSE, WRITER = "refuse", "writer"
+
+
+def write_page(page_path: Path, content, *, credentials: str, private: bool = False) -> int:
     """🔑 THE ONE WAY product code writes a page: the bytes, atomically, then SEALED on the `log` chain at
     those bytes (`seal_now`). Returns the seal's sequence number.
     """
     from engram.paths import atomic_write_stream
     from engram.store import Store
+    if credentials == REFUSE:
+        if not isinstance(content, str):
+            raise TypeError("a deliberate save is one text: the door cannot judge a stream it has not read")
+        from engram import secrets as _secrets
+        _secrets.refuse(content)                 # raises before a byte is written or sealed; fails closed
+    elif credentials != WRITER:
+        raise ValueError(f"credentials must be pending.REFUSE or pending.WRITER, got {credentials!r}")
     page_path = Path(page_path)
     store = Store(store_of(page_path))
     if isinstance(content, (str, bytes)):

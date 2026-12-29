@@ -41,11 +41,24 @@ def model_lines(root: Path) -> list[str]:
         return []
 
 
-def session_start_line(root: Path) -> str:
-    return _health_line(root)
+def session_start_line(root: Path, *, started: int | None = None) -> str:
+    return _health_line(root, started=started)
 
 
-def _health_line(root: Path) -> str:
+def _worker_is_absent(root: Path) -> bool:
+    """does `doctor.daemon_row` say that no worker process holds the store? The readiness line prints that
+    row with what to do, so the banner about the lanes' timing stays silent for it.
+    """
+    try:
+        from engram import doctor as _doctor
+        return bool(_doctor.daemon_row(root)[2])
+    except Exception as exc:                            # the banner then speaks as before, from the stamps
+        from engram import logs as _logs
+        _logs.swallowed("diagnostic", "asking whether the background worker runs", exc)
+        return False
+
+
+def _health_line(root: Path, *, started: int | None = None) -> str:
     """One line at SessionStart — healthy, or loud and specific."""
     try:
         from engram import config as _config, lanes as _lanes
@@ -72,6 +85,8 @@ def _health_line(root: Path) -> str:
                     f"   no framing, threads or distillation until then.  `engram doctor`")
         return f"⚠️ engram: the model is FAILING — {_why}.  `engram doctor`"
 
+    if started or _worker_is_absent(root):
+        return ""
     bad = {lane: b for lane, b in blocks.items() if b["state"] not in _HEALTHY}
     stalled = {lane: b for lane, b in bad.items() if b["state"] == "stalled"}
 
@@ -150,14 +165,24 @@ def mcp_served_age_s() -> float | None:
         return None
 
 
-def readiness_line(root: Path) -> str:
+#: what the line says of a machine where no engram tool call has been served yet.
+MCP_UNUSED = "mcp not used yet"
+
+#: what the session whose own start launched the worker reads in the place of the worker's row.
+STARTED_BY_SESSION = "started by this session"
+
+
+def readiness_line(root: Path, *, started: int | None = None) -> str:
     """One line: is the DAEMON keeping up, is the SKILL the code we think it is, does MCP answer?"""
     from engram import doctor as _doctor
     parts, healthy = [], True
     try:
-        state, detail = _doctor.daemon(root)
-        healthy &= state == _doctor.OK
-        parts.append(f"daemon {detail}" if state != _doctor.OK else f"daemon ok ({detail})")
+        if started:                                # the row would describe the worker that had stopped
+            parts.append(f"daemon {STARTED_BY_SESSION} (pid {started}): it was not running")
+        else:
+            state, detail = _doctor.daemon(root)
+            healthy &= state == _doctor.OK
+            parts.append(f"daemon {detail}" if state != _doctor.OK else f"daemon ok ({detail})")
     except Exception as exc:                       # noqa: BLE001
         from engram import logs as _logs
         _logs.swallowed("diagnostic", "reading daemon readiness", exc)
@@ -172,14 +197,15 @@ def readiness_line(root: Path) -> str:
         parts.append("skill NOT CONFIRMED (could not compare the install)")
         healthy = False
 
+    # THREE heads. *Not used yet* is where every machine starts: it is no fault, so it carries no warning
+    # sign, and it is not *ready* either, because nothing has shown that a call works. The sign is a fault's alone.
     age = mcp_served_age_s()
-    if age is None:
-        parts.append("mcp NOT CONFIRMED (no tool call served yet — it is proven by USE, not by "
-                     "registration)")
-        healthy = False
-    else:
+    proven = age is not None
+    if proven:
         parts.append(f"mcp answered {_ago_s(age)}")
-    head = "🧠 engram ready" if healthy else "🧠 engram ⚠️"
+    else:
+        parts.append(f"{MCP_UNUSED} (the first engram tool call shows that it works; being registered does not)")
+    head = "🧠 engram ⚠️" if not healthy else "🧠 engram ready" if proven else "🧠 engram"
     return head + " · " + " · ".join(parts)
 
 
@@ -199,6 +225,8 @@ _HEALTHY_MARKS = ("engram ok ", "daemon ok", " ok ·")
 def reads_healthy(line: str) -> bool:
     """Does this line say engram is FINE? Fails closed — an unclassifiable line is shown."""
     low = (line or "").lower()
-    if any(bad in low for bad in ("❌", "⚠️", "wedged", "stalled", "late", "failed", "missing")):
+    # `MCP_UNUSED`: that line carries no warning sign and names a worker that is fine, so without this it
+    # would read as healthy and be hidden, and a machine whose tools never answer would be told nothing.
+    if any(bad in low for bad in ("❌", "⚠️", "wedged", "stalled", "late", "failed", "missing", MCP_UNUSED)):
         return False
     return any(mark in low for mark in _HEALTHY_MARKS)

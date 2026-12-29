@@ -45,7 +45,13 @@ class Fault:
 
 
 #: the one thing to say when the fault is engram's own failure to look, not a state of the store.
-TODO_REPORT = "A defect in Engram, not in your store: nothing you run repairs it. Report this row as it stands."
+#: and WHERE: the issues page of the repository the installer installs from (`PUBLIC` in `install.sh`). That
+#: page is public and a row can carry an error's own text, so the reader is told to read the row before sending it.
+ISSUES_URL = "https://github.com/ad-astra26/engram-public/issues"
+TODO_REPORT = ("A defect in Engram, not in your store: nothing you run repairs it. Report this row"
+               f" at {ISSUES_URL}"
+               " (read it first: an error's text can name one of your files)"
+               ".")
 
 
 def fault_from_doc(doc: dict) -> Fault:
@@ -608,6 +614,40 @@ def _typed_in(adapter, hosts: "set[str]") -> "dict[str, list[str]]":
     return typed
 
 
+def _now() -> float:
+    """The clock the waiting limit is read against."""
+    return time.time()
+
+
+def waiting_limit_s(root: Path, queued: int) -> float:
+    """how long a recoverable session may wait for its page before that is a fault: one hourly period for
+    each `daemon.CATCHUP_PER_TICK` sessions the cycle has to page, and one more of slack.
+    """
+    import math
+    from engram import config as _config
+    from engram.daemon import CATCHUP_PER_TICK
+    return float(_config.load(root).daemon_interval) * (math.ceil(max(1, queued) / CATCHUP_PER_TICK) + 1)
+
+
+def _over_since(s, kept: "Path | None") -> "float | None":
+    """Since when a recoverable session has been waiting: its sealed end, or, for one that has none (a
+    crash, a kill), the last write to what holds its turns. `None`: it cannot be read, and the session
+    is then not given the wait.
+    """
+    import datetime
+    if s.end:
+        if "T" not in s.end:
+            return None
+        try:
+            return datetime.datetime.fromisoformat(s.end.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None                       # silent-ok: an end that is no time gives no wait; the session stays a fault
+    try:
+        return kept.stat().st_mtime if kept is not None else None
+    except OSError:
+        return None                           # silent-ok: its record cannot be read; no wait is given, the fault speaks
+
+
 def sessions_without_page(root: Path) -> dict:
     """Sessions that are OVER and that no discussion page names."""
     from engram import digest as _digest, session as _session, trace as _trace
@@ -616,6 +656,7 @@ def sessions_without_page(root: Path) -> dict:
     chain = Chain(Store(root).chain_path("session"))
     have = _digest.captured_sessions(Store(root))
     recoverable, nothing_kept = [], []
+    since: dict = {}                          # session id -> since when it waits (`_over_since`)
     try:
         from engram.advise import adapters as _adapters
         adapter = _adapters.get()
@@ -638,6 +679,7 @@ def sessions_without_page(root: Path) -> dict:
         if p.exists():
             if _trace._has_turns(p):
                 recoverable.append(s)
+                since[s.id] = _over_since(s, p)
             continue                          # an empty trace: nothing was said, no page owed
         tx = None
         if adapter is not None and s.alias:
@@ -648,8 +690,12 @@ def sessions_without_page(root: Path) -> dict:
                 _logs.swallowed("quality", f"finding the transcript of {s.id[:8]}", exc, advisory=True)
         if tx:
             recoverable.append(s)
+            since[s.id] = _over_since(s, Path(tx))
         else:
             nothing_kept.append(s)
+    limit, now = (waiting_limit_s(root, len(recoverable)) if recoverable else 0.0), _now()
+    waiting = [s for s in recoverable if since.get(s.id) is not None and now - since[s.id] < limit]
+    recoverable = [s for s in recoverable if s not in waiting]
     typed = _typed_in(adapter, {s.alias for s in nothing_kept if s.alias})
     import datetime
     warned_since = (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
@@ -664,15 +710,34 @@ def sessions_without_page(root: Path) -> dict:
             lost_new.append(s)
         else:
             lost_old.append(s)
-    return {"recoverable": recoverable, "lost": lost_new, "lost_old": lost_old}
+    return {"recoverable": recoverable, "waiting": waiting, "lost": lost_new, "lost_old": lost_old}
 
 
-def _sessions_without_page(root: Path, past: "list[Fault] | None" = None) -> "Fault | None":
+def _paged_a_cycle() -> str:
+    """*N a cycle*, read from the worker's own constant: typed by hand it was a second home for that
+    number.
+    """
+    from engram.daemon import CATCHUP_PER_TICK
+    return f"{CATCHUP_PER_TICK} a cycle"
+
+
+def _sessions_without_page(root: Path, past: "list[Fault] | None" = None,
+                           waiting: "list[Fault] | None" = None) -> "Fault | None":
     """The fault over `sessions_without_page`: the recoverable and the ones lost within `LOSS_WARNED_DAYS`
     hold it. A loss older than that is no longer a warning: it is handed to `past`, the rows the doctor
-    alone shows.
+    alone shows. A recoverable session still inside `waiting_limit_s` is no fault either: it is handed
+    to `waiting`.
     """
     found = sessions_without_page(root)
+    if waiting is not None and found["waiting"]:
+        ids = [s.id[:8] for s in found["waiting"]]
+        n = len(ids)
+        waiting.append(Fault(
+            "sessions-without-page", n,
+            f"{n} finished session{' waits' if n == 1 else 's wait'} for {'its' if n == 1 else 'their'} page "
+            f"({', '.join(ids[:5])}{' …' if n > 5 else ''})",
+            brief=f"{n} finished session(s) wait for a page",
+            todo=f"Nothing to run: the hourly cycle writes {'it' if n == 1 else 'them'}, {_paged_a_cycle()}."))
     recoverable = [s.id[:8] for s in found["recoverable"]]
     lost_new, lost_old = [s.id[:8] for s in found["lost"]], found["lost_old"]
     if past is not None and lost_old:
@@ -696,7 +761,7 @@ def _sessions_without_page(root: Path, past: "list[Fault] | None" = None) -> "Fa
     # whose transcript is back, and the prompt log can rebuild a prompts-only page.
     todo = []
     if recoverable:
-        todo.append("Nothing to run for the recoverable: the hourly cycle writes their pages, 10 a cycle.")
+        todo.append(f"Nothing to run for the recoverable: the hourly cycle writes their pages, {_paged_a_cycle()}.")
     if lost_new:
         todo.append("For a lost one there are two ways back, its transcript put back or `engram backfill-prompts`: "
                     "`engram doctor sessions-without-page` lists each session with what is left of it.")
@@ -789,7 +854,8 @@ def _duplicate_missed(root: Path) -> "Fault | None":
                       f"add `--apply` to do it. A refusal lists what the kept page lacks and how to add it first.")
 
 
-def faults(root: Path, pages=None, *, past: "list[Fault] | None" = None) -> list[Fault]:
+def faults(root: Path, pages=None, *, past: "list[Fault] | None" = None,
+           waiting: "list[Fault] | None" = None) -> list[Fault]:
     """Every corpus-quality fault, cheapest first. Empty list = nothing to report."""
     pages = _pages(root) if pages is None else pages
     out = []
@@ -802,7 +868,7 @@ def faults(root: Path, pages=None, *, past: "list[Fault] | None" = None) -> list
               ("sessions-unframed", lambda: _sessions_unframed(root, pages)),
               ("frames-without-threads", lambda: _frames_without_threads(root, pages)),
               ("lane-produces-nothing", lambda: _lane_produces_nothing(root, pages)),
-              ("sessions-without-page", lambda: _sessions_without_page(root, past)),
+              ("sessions-without-page", lambda: _sessions_without_page(root, past, waiting)),
               ("queue-stuck", lambda: _queue_stuck(root)),
               ("row-pass-expensive", lambda: _row_pass_expensive(root)),
               ("op-budget-too-small", lambda: _op_budget_too_small(root)),
@@ -831,5 +897,5 @@ def faults(root: Path, pages=None, *, past: "list[Fault] | None" = None) -> list
 
 #: What `doctor` CANNOT check on an installed engram, said out loud.
 NOT_CHECKED_HERE = (
-    "code-level wiring (which part produces and which consumes each record) is NOT checked here — "
-    "that is a developer check that runs with the test suite, not on an installed engram.")
+    "this report checks your installation and your store. It does NOT check engram's own code: that is "
+    "tested before a release, not on your machine.")

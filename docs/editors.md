@@ -38,40 +38,41 @@ useful on day one; the rest are there when you want to write back.
 
 Claude Code has a first-class plugin that wires more than just recall — it also adds the automatic
 session hooks (surface memory at session start, distill the conversation at session end) and a
-`/engram` slash command.
+skill that tells your agent when to ask and when to save.
 
-**1. Add and install the plugin — inside Claude Code:**
+**The installer does all of it.** [Getting started](getting-started.md) has the one command. It installs the
+engine, registers Engram's tool server with Claude Code and installs the plugin. Then **fully restart Claude Code**:
+hooks and tools are registered when a session starts, so a session that was already running does not see them.
 
-```
-/plugin marketplace add ad-astra26/engram-public
-/plugin install engram
-```
+The plugin alone is not enough: a plugin cannot install the engine, and without the engine its hooks and tools have
+nothing to run.
 
-**2. Install the engine — in a normal terminal.** The plugin alone is not enough: a plugin cannot run
-a setup step, so it leaves the engine missing. This is the part that installs it and self-tests:
+**By hand.** With the engine installed, these are the two registrations the installer makes, as `engram init`
+prints them. Run them in a normal terminal, then restart Claude Code:
 
 ```bash
-# macOS / Linux
-curl -fsSL https://engram.is/install.sh | sh
+claude plugin marketplace add ad-astra26/engram-public && claude plugin install engram@engram -s user
+claude mcp add engram -s user -- engram mcp
 ```
 
-```powershell
-# Windows (PowerShell)
-irm https://engram.is/install.ps1 | iex
-```
-
-Then run **`/reload-plugins`** back in Claude Code.
+**Scripted runs.** With `claude -p` nobody is there to approve a tool, so one that is not allowed is refused. Name
+Engram's tools on the command line: `claude -p --allowedTools "mcp__engram__*" …`.
 
 Once installed you get:
 
 - **`engram_ask`** — the recall tool Claude can call itself.
-- **`/engram <query>`** — a slash-command shortcut for on-demand recall.
+- **The `engram:engram` skill** — when to ask and when to save. Claude Code loads it by itself when the
+  work calls for it; `/engram:engram` loads it by hand.
 - **Session hooks** — relevant pages surfaced automatically at the start of a session; the conversation
-  distilled into a new page at the end. Every hook fails quietly, so a missing or broken Engram never
-  blocks your session.
+  distilled into a new page at the end. A hook that fails does not block your session: Claude Code shows it as
+  a hook error and carries on. When Engram itself failed, it writes what failed to `~/.engram/hooks.log`, and
+  `engram doctor` reports it.
+- **One refusal** — when your agent runs `git checkout <file>` or `git restore <file>` on a file with uncommitted
+  changes, Engram refuses the command, because it would discard them. Your agent is told why.
 
-> If Claude Code shows the Engram server as *failed* before you have run the bootstrap, that is the
-> expected signal that the engine is not on your PATH yet — not a bug. Finish step 2 and reload.
+> If Claude Code shows the Engram server as *failed*, the usual cause is that the `engram` command is not on your
+> PATH yet: the engine is not installed, or the shell was opened before the installer added it. Run `engram doctor`
+> in a new terminal; when it answers, restart Claude Code.
 
 ---
 
@@ -122,7 +123,9 @@ same memory.
 ## One store, many tools
 
 Every editor above connects to the **same local store** — one memory, following you across tools and
-projects — and no plaintext ever leaves your machine to do it.
+projects. By default nothing of your store leaves your machine. If you turn on a hosted model, the session text it
+works on is sent to that provider; a local model keeps everything on your machine. Pages Engram hands your
+assistant go where your assistant's model runs.
 
 > **What we have actually verified.** Engram is used daily in **Claude Code**, and that is the one
 > terminal we can show evidence for. The rest speak MCP and our server is protocol-conformant, so they

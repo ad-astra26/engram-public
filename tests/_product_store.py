@@ -16,7 +16,7 @@ def write_page(path: Path | str, text: str, encoding: str = "utf-8") -> Path:
     if path.parent.name != "pages":
         raise ValueError(f"write_page writes a page: `<store>/pages/<file>.md`, not {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending.write_page(path, text)          # the product's ONE door — the write and the seal
+    pending.write_page(path, text, credentials=pending.WRITER)   # a fixture answers for its own text: the product's ONE door — the write and the seal
     _leave_only_what_the_save_decided(path)
     return path
 

@@ -154,3 +154,30 @@ def redact(text: str) -> tuple[str, list[Finding]]:
 def scan(text: str) -> list[Finding]:
     """Every reason `text` must not be written to the store. Empty list ⇒ safe to store."""
     return redact(text)[1]
+
+
+#: How every refusal of a deliberate save opens: one wording, shared by the doors and by their proof.
+REFUSED = "refused, nothing was saved: the text holds what looks like a credential"
+
+
+class CredentialRefused(ValueError):
+    """A deliberate save carried a credential. Its text names the CATEGORY and never the value: it is
+    printed to a terminal and returned to an agent, and must not leak again what it has just caught.
+    """
+
+    def __init__(self, findings: list[Finding]) -> None:
+        self.findings = list(findings)
+        kinds = ", ".join(sorted({f.kind for f in self.findings}))
+        super().__init__(
+            f"{REFUSED} ({kinds}). A page is read into later sessions, and what is sealed cannot be unsealed. "
+            f"Write what the value IS in its place (for example `<the deploy token>`). A real one belongs in a page "
+            f"of kind `secret`, which is encrypted and never indexed.")
+
+
+def refuse(text: str) -> None:
+    """Deliberate capture REFUSES where automatic capture redacts: raise `CredentialRefused` if `text` may
+    not be stored as it is. One retyped save is cheap; a credential sealed once is surfaced for good.
+    """
+    found = scan(text)
+    if found:
+        raise CredentialRefused(found)

@@ -77,6 +77,14 @@ def release_state() -> tuple[str, str]:
                      f"— run `engram release`")
 
 
+#: the three things the terminal can have said about a registered server. *Not checked* is its answer in a
+#: folder it does not trust yet: the server is registered and nobody looked, which is neither a pass nor a fault.
+MCP_CONNECTED, MCP_NOT_CONNECTED = "connected", "NOT connected"
+MCP_NOT_CHECKED_SAID = "Not checked"
+MCP_NOT_CHECKED = ("registered, and not checked in this folder: Claude Code checks a server only in a folder it "
+                   "trusts. Start `claude` here once, or run `engram doctor` from a folder you work in")
+
+
 def mcp_registration() -> tuple[str, str]:
     """WHICH name is registered, and therefore what tool prefix the agent must call."""
     if not shutil.which("claude"):
@@ -87,14 +95,21 @@ def mcp_registration() -> tuple[str, str]:
     lines = [l for l in out.splitlines() if "engram" in l.lower()]
     if not lines:
         return BAD, "no engram MCP server registered — run install.sh (it registers user-scope `engram`)"
-    out_lines = []
+    out_lines, states = [], []
     for line in lines:
         name = line.split(": ", 1)[0].strip() if ": " in line else line.strip()
-        connected = "✔" in line or "Connected" in line
+        state = MCP_CONNECTED if ("✔" in line or "Connected" in line) else MCP_NOT_CONNECTED
+        if MCP_NOT_CHECKED_SAID in line:
+            state = MCP_NOT_CHECKED
+        states.append(state)
         # The tool prefix is derived from the registered NAME, which is the whole point of this check.
         prefix = "mcp__" + name.replace(":", "_").replace("-", "_") + "__"
-        out_lines.append(f"{name}  {'connected' if connected else 'NOT connected'}  → tools are `{prefix}engram_ask`")
-    return (OK if any("connected" in l for l in out_lines) else BAD), "; ".join(out_lines)
+        out_lines.append(f"{name}  {state}  → tools are `{prefix}engram_ask`")
+    # the mark is decided by the STATE, never by a word of the sentence (*NOT connected* holds "connected").
+    mark = OK if MCP_CONNECTED in states else BAD
+    if mark == BAD and MCP_NOT_CHECKED in states:
+        mark = INFO
+    return mark, "; ".join(out_lines)
 
 
 def disk(root: Path) -> tuple[str, str]:
@@ -113,7 +128,39 @@ def disk(root: Path) -> tuple[str, str]:
     return OK, f"{_disk.human(h['free'])} free on {h['mount']} (floor {_disk.human(h['floor'])})"
 
 
+#: what the worker row says when no worker process holds the store.
+NOT_RUNNING = "the background worker is NOT RUNNING"
+
+
+def worker_not_running(root: Path, derived: dict) -> str | None:
+    """no worker process holds this store: the sentence that says so, with what starts it HERE. Else
+    `None`.
+    """
+    import os
+    from engram import lanes as _lanes, persist
+    if persist.daemon_alive(root) or persist.is_disposable(root):
+        return None
+    fast = derived.get(_lanes.FAST) or {}
+    age = fast.get("age_s")
+    ago = "" if age is None else (f" (its last capture finished {int(age)} s ago)" if age < 120 else
+                                  f" (its last capture finished {int(age // 60)} min ago)" if age < 7200 else
+                                  f" (its last capture finished {int(age // 3600)} h ago)")
+    if os.environ.get("ENGRAM_PERSIST", "auto") == "off":
+        return f"{NOT_RUNNING}{ago}, and its start is switched off (`ENGRAM_PERSIST=off`): run `engram daemon`"
+    by = persist.starter(root)
+    if by is None:
+        return f"{NOT_RUNNING}{ago}: run `engram init`, or start a coding session: either starts it"
+    if fast.get("state") in _lanes.HEALTHY_STATES:
+        return None
+    return f"{NOT_RUNNING}{ago}, and {by} has not started it again: `engram init` sets it up again"
+
+
 def daemon(root: Path) -> tuple[str, str]:
+    """The worker's row, as every surface reads it: the mark and the sentence of `daemon_row`."""
+    return daemon_row(root)[:2]
+
+
+def daemon_row(root: Path) -> tuple[str, str, bool]:
     """Liveness DERIVED from work completing — never from a process existing (the 11h54m scar)."""
     try:
         from engram import config as _config, lanes as _lanes
@@ -125,20 +172,95 @@ def daemon(root: Path) -> tuple[str, str]:
         states = {l: (f"{d['state']}:{d['fault']}" if d.get("fault") else d["state"])
                   for l, d in derived.items()}
     except Exception:      # silent-ok: reports outward as UNKNOWN + a why; a health check may never assert health it lacks
-        return UNKNOWN, "could not derive lane health"
-    bad = {l: s for l, s in states.items() if s not in _lanes.HEALTHY_STATES}     # `running` is healthy
+        return UNKNOWN, "could not derive lane health", False
+    # `running` is healthy, and it is judged on the STATE, never on the composed words: a waiting lane
+    # carries its reason (`waiting:the day's token budget is spent …`) and is healthy all the same.
+    bad = {l: states[l] for l, d in derived.items() if d["state"] not in _lanes.HEALTHY_STATES}
     if all(d["state"] == "unknown" for d in derived.values()):
-        return UNKNOWN, _never_ran()
+        return UNKNOWN, _never_ran(root), False
+    try:
+        stopped = worker_not_running(root, derived)
+    except Exception as exc:                # the row is still told, from the cycles alone; the cause goes to the log
+        from engram import logs as _logs
+        _logs.swallowed("doctor", "asking whether the background worker runs", exc)
+        stopped = None
+    if stopped:
+        return BAD, stopped, True
     detail = " · ".join(_lane_words(l, s) for l, s in states.items())
-    return (OK, detail) if not bad else (
-        BAD if any(v.startswith("stalled") for v in bad.values()) else UNKNOWN, detail)
+    return ((OK, detail) if not bad else (
+        BAD if any(v.startswith("stalled") for v in bad.values()) else UNKNOWN, detail)) + (False,)
+
+
+#: the sentences of the `model` row that a proof reads, each in one place.
+MODEL_OFF_SAID = "off: nothing is sent to a model"
+MODEL_NO_KEY_SAID = "ON, and NO KEY was found: no call is made"
+#: the key is in the environment of the shell that ran `doctor`, and in no file the worker reads.
+MODEL_KEY_SHELL_ONLY_SAID = "the key is in this shell only"
+MODEL_WAITING_SAID = "WAITING, no call is made now"
+MODEL_NOT_CALLED_SAID = "no call has been made yet"
+FRAMING_ON_SAID = "framing on"
+FRAMING_OFF_SAID = "framing off"
+
+
+def model(root: Path) -> tuple[str, str]:
+    """is the model ON, was a KEY found, and has a call been ANSWERED? One row, from what the product
+    already knows: the profile, `llm.provider_status` and `lanes._llm_health`, the one place model
+    health is decided.
+    """
+    try:
+        from engram import config as _config, lanes as _lanes, llm as _llm
+        cfg = _config.load(root)
+        st = _llm.provider_status(root)
+        if not cfg.enables("llm"):
+            unused = f" A key is reachable ({st['key_source']}) and is not used." if st["key"] else ""
+            return INFO, (f"{MODEL_OFF_SAID} (`profile` is `{cfg.profile}`).{unused} "
+                          f"`engram config-set profile full` turns it on")
+        if not st["key"]:
+            places = ", then ".join(f"`{place}`" for place in st["looked_in"])
+            return UNKNOWN, f"{MODEL_NO_KEY_SAID}. Looked in {places}"
+        # the model the calls RUN on. `st["model"]` is the configured name; when the provider retired it the
+        # product moved to the newer version of the same line (`llm.resolve`), and this row went on naming the old one.
+        # Read from the cached adoptions only: this row never asks the provider anything.
+        named = f"`{st['model']}`"
+        _runs = _llm.adoptions(root).get(st["model"])
+        if _runs:
+            named = f"`{_runs}` (set as `{st['model']}`, which the provider retired)"
+        if _llm.key_only_in_environment(root):
+            return UNKNOWN, (f"on · {named} at {st['base_url']} · key from {st['key_source']} · "
+                             f"{MODEL_KEY_SHELL_ONLY_SAID}: the background worker is started by the system and "
+                             f"does not see a variable exported here, so it makes no call. Put the key into "
+                             f"`{_config.machine_secrets_path()}`, under `[llm]`, as `api_key`")
+        framing = (FRAMING_ON_SAID if cfg.frames_enabled else
+                   f"{FRAMING_OFF_SAID}: sessions are not turned into frames "
+                   f"(`engram config-set frames_enabled true` turns it on)")
+        where = f"on · {named} at {st['base_url']} · key from {st['key_source']}"
+        # A day limit of 0, a spent day or a refusal by the operator's own function: the worker's own
+        # question and its own words, so this row and the lane can never give two reasons.
+        waiting = ("" if _lanes.may_spend_tokens(root, cfg) else
+                   f" · {MODEL_WAITING_SAID}: {_lanes._skip_reason(root, cfg)}")
+        health = _lanes._llm_health(root, cfg)
+        reachable = health.get("reachable")
+        if reachable == "failed":
+            return UNKNOWN, (f"{where} · NOT ANSWERING: {health.get('why') or 'no detail recorded'}"
+                             f"{waiting} · {framing}")
+        if reachable == "unknown":
+            return INFO, (f"{where} · {MODEL_NOT_CALLED_SAID}: the first one the worker makes shows here whether "
+                          f"the model answers{waiting} · {framing}")
+        note = f" ({health['why']})" if health.get("why") else ""
+        return (INFO if waiting else OK), (f"{where} · answering, last call {health.get('checked')}{note}"
+                                           f"{waiting} · {framing}")
+    except Exception as exc:                # the report goes on without this row's facts; the cause goes to the log
+        from engram import logs as _logs
+        _logs.swallowed("doctor", "reading the model's settings", exc)
+        return UNKNOWN, "could not read the model's settings — the cause is in the log"
 
 
 #: Each background lane named by its JOB, the way a user knows it — not by its cadence name (fast/work/slow).
 LANE_JOB = {"fast": "capture", "work": "model work", "slow": "upkeep"}
 #: Each lane state in words. A state with no entry prints as itself: a new state is never hidden.
 STATE_WORDS = {"ok": "working", "running": "working", "late": "one cycle late", "stalled": "STOPPED",
-               "wedged": "STUCK (its cycles run, its queue does not move)", "unknown": "not run yet"}
+               "wedged": "STUCK (its cycles run, its queue does not move)", "unknown": "not run yet",
+               "waiting": "waiting"}                   # held by a limit; the reason follows in brackets
 
 
 def _lane_words(lane: str, state: str) -> str:
@@ -150,16 +272,24 @@ def _lane_words(lane: str, state: str) -> str:
     return f"{words} ({fault})" if fault else words
 
 
-def _never_ran() -> str:
-    """No lane has ever completed a cycle: a fresh install, or a background worker nobody started — said as
-    which.
+def _never_ran(root: Path) -> str:
+    """No lane has ever completed a cycle: a fresh install, or a background worker nothing will start —
+    said as which.
     """
     import os
+    from engram import persist
+    try:
+        by = persist.starter(root)
+    except Exception as exc:   # silent-ok: said in the sentence returned; a health line may not fail on what it reads
+        return (f"the background worker has not finished a cycle yet, and what starts it could not be read ({exc!r}); "
+                f"if this stays, run `engram daemon`. Capture and recall work without it")
+    if by:
+        return (f"the background worker has not finished a cycle yet — {by} starts it within 5 minutes of "
+                f"`engram init`; if this stays, run `engram daemon`. Capture and recall work without it")
     if os.name == "nt":
         return ("the background worker is not started for you on Windows yet — run `engram daemon` in a terminal "
                 "you leave open; capture and recall work without it")
-    return ("the background worker has not finished a cycle yet — `engram init` sets it to start within 5 minutes; "
-            "if this stays, run `engram daemon`. Capture and recall work without it")
+    return f"{persist.NO_STARTER} — {persist.NO_STARTER_REMEDY}. Capture and recall work without it"
 
 
 def cron(root: Path) -> tuple[str, str]:
@@ -171,7 +301,15 @@ def cron(root: Path) -> tuple[str, str]:
         return BAD, ("no Scheduled Task keeps the background worker running — run `engram init` "
                      "(the installer does) to create it")
     if not shutil.which("crontab"):
-        return OK, "no `crontab` on this machine — no watchdog line can go stale"
+        # this was a green tick three lines after `engram init` had warned that nothing starts the worker.
+        # With no crontab there is no line to judge, so the row says what DOES start the worker, or init's own words.
+        try:
+            starts_it = persist.starter(root)
+        except Exception as exc:           # silent-ok: said in the row returned; a health line may not fail on what it reads
+            return UNKNOWN, f"no `crontab` on this machine, and what starts the background worker could not be read ({exc!r})"
+        if starts_it:
+            return OK, f"no `crontab` on this machine, and none is needed: {starts_it} starts the background worker"
+        return INFO, f"{persist.NO_STARTER} — {persist.NO_STARTER_REMEDY}"
     try:
         stale = persist.stale_watchdog_lines(root)
     except OSError as exc:                 # silent-ok: reports outward as UNKNOWN + a why
@@ -602,7 +740,7 @@ def identity(root: Path) -> tuple[str, str]:
     old = [(sid, ts) for sid, ts in slots if sid not in sealed]
     placed = sum(1 for sid, ts in old if session.resolve_at(schain, dev, sid, ts))
     if not slots:
-        return OK, "no sessions recorded yet — your first Claude Code session will be"
+        return OK, "no sessions recorded yet — the first one you start will be recorded"
     door = f"ids since {cutover[:10]}" if cutover else "session ids not issued yet (no `session-minted` row)"
     if not old:
         return OK, f"all {len(slots)} session records carry their session's id — {door}"
@@ -630,7 +768,7 @@ def config_projects(root: Path) -> tuple[str, str]:
     from engram import config as _config
     bad = _config.damaged_project_lists(root)
     if not bad:
-        return OK, "no [projects] declaration was damaged by an older `engram config-set`"
+        return OK, "no [projects] declaration is damaged"
     return BAD, (f"[projects] {', '.join(sorted(bad))}: turned into text by an older `engram config-set`, so "
                  f"{'it does' if len(bad) == 1 else 'they do'} not apply — `engram repair` restores "
                  f"{'it' if len(bad) == 1 else 'them'} (the comments that command dropped cannot be recovered)")
@@ -729,7 +867,7 @@ def section_lists(root: Path) -> tuple[str, str]:
         if size > longest:
             longest, sections = size, len(spans) - 1
     if not longest:
-        return OK, "no page opens with a list of sections"
+        return OK, "no page is long enough to open as a list of its sections"
     said = f"{longest:,} chars ({sections} sections)"
     if over:
         return UNKNOWN, (f"{over} page{'' if over == 1 else 's'} open{'s' if over == 1 else ''} with a list of sections over "
@@ -776,13 +914,15 @@ def report(root: Path, *, recall_live: bool = False) -> int:
     """Print every component's real state. Exit non-zero if anything is broken."""
     store_ok, store_msg = (OK, f"{len(list((root / 'pages').glob('*.md')))} pages at {root}") \
         if (root / "pages").exists() else (BAD, f"no store at {root}")
+    worker = daemon_row(root)
     rows = [("engine", *engine()), ("release", *release_state()), ("store", store_ok, store_msg),
             ("format", *store_format(root)),             # what the engine may read, and the last migration
             ("sections", *section_lists(root)),
             ("config", *config_projects(root)),         # what an older `config-set` damaged
             ("disk", *disk(root)),                       # above the daemon, see `disk`
             ("owner", *store_owner(root)),
-            ("daemon", *daemon(root)), ("cron", *cron(root)),   # a frozen watchdog line
+            ("daemon", *worker[:2]), ("cron", *cron(root)),     # a frozen watchdog line
+            ("model", *model(root)),                     # is it on, has it a key, has it answered
             ("memory", *cycle_memory(root)),             # how close the upkeep cycle ran to the service's cap
             ("identity", *identity(root)),                    # every session slot holds engram's id
             ("mcp", *mcp_registration()), ("mcp-calls", *mcp_calls(root)),   # what sessions MET
@@ -794,12 +934,14 @@ def report(root: Path, *, recall_live: bool = False) -> int:
     for name, mark, msg in rows:
         print(f"  {mark} {name:8} {msg}")
     broken = [n for n, m, _ in rows if m == BAD]
-    if broken:
-        print(f"\n  {BAD} broken: {', '.join(broken)}  →  re-run the installer: {INSTALL_COMMAND}")
+    reinstall = [n for n in broken if not (n == "daemon" and worker[2])]     # that row says what to do itself
+    if reinstall:
+        print(f"\n  {BAD} broken: {', '.join(reinstall)}  →  re-run the installer: {INSTALL_COMMAND}")
 
     from engram import exits as _exits, quality as _quality
     past: list = []
-    faults = _quality.faults(root, past=past)
+    waiting: list = []                                  # finished sessions the hourly cycle is about to page
+    faults = _quality.faults(root, past=past, waiting=waiting)
     if faults:
         print("\n  📉 corpus quality")
         for f in faults:
@@ -808,6 +950,10 @@ def report(root: Path, *, recall_live: bool = False) -> int:
         print(f"\n  {PAST} lost more than {_quality.LOSS_WARNED_DAYS} days ago — no longer a warning to any session, kept here")
         for f in past:
             _fault_row(PAST, f)
+    if waiting:                                         # information, never a red row, and no exit code
+        print()
+        for f in waiting:
+            _fault_row(INFO, f)
     # The `verdict` row says how many warnings every session opens with; each is SAID here, so a reader never meets a
     # bare name. Those the corpus block above already printed are not repeated.
     from engram import health as _health

@@ -62,10 +62,8 @@ def _backlog_key(backlog: int, backlog_ids: "list[str] | None") -> str:
     return "h:" + hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
 
 
-#: The lane states that mean HEALTHY — the ONE home. `running` joined `ok`: a lane inside a cycle is doing
-#: its work. Every surface that judges health asks this set, so a new state cannot be a warning on one surface and
-#: healthy on another (`diagnostic`'s deny-list was the defect `_OK` replaced).
-HEALTHY_STATES = frozenset({"ok", "running"})
+WORKING_STATES = frozenset({"ok", "running"})
+HEALTHY_STATES = WORKING_STATES | {"waiting"}
 
 
 def _record_pid(lane: str, pid: int) -> None:
@@ -317,7 +315,8 @@ def record_start(lane: str, pid: int | None = None) -> None:
 
 
 def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int | None = None,
-                      backlog_ids: "list[str] | None" = None, skipped: str = "", still_running: bool = False) -> None:
+                      backlog_ids: "list[str] | None" = None, skipped: str = "", still_running: bool = False,
+                      held: bool = False) -> None:
     """Stamp that `lane` FINISHED a cycle. The stamp is the evidence `state` is derived from."""
     entry = (load_state().get(lane) or {}) if not _lane_path(lane).exists() else _read_lane(lane)
     now = time.time()
@@ -350,6 +349,10 @@ def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int
             entry["skipped"] = skipped                 # WHY this cycle moved nothing — the fault's words
         else:
             entry.pop("skipped", None)                 # a cycle that did its work clears it
+        if skipped and held:
+            entry["held"] = True                       # held by a limit, so waiting and not wedged
+        else:
+            entry.pop("held", None)
     try:
         _write_lane(lane, entry)
     except Exception as exc:
@@ -421,7 +424,9 @@ def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
         state = "ok" if age <= period else ("stalled" if age >= stall_after else "late")
         backlog, since = entry.get("backlog"), entry.get("backlog_since")
         if state == "ok" and backlog and since and (now - float(since)) >= stall_after:
-            state = "wedged"
+            # held by a limit its operator set (the lane stamps it, `record_completion(held=True)`) is
+            # WAITING: nothing is broken and no session is told. Anything else that moves nothing is wedged.
+            state = "waiting" if entry.get("held") else "wedged"
     # A CYCLE IN FLIGHT IS `running`, not `late`. The timing states above ask only when a cycle last
     # FINISHED, so a lane inside one long cycle read `late` and then `stalled` — what a dead lane reads.
     # Bounded by the ceiling: a cycle older than its lane's `ceiling_s` was killed or hung, and reads `stalled`.
@@ -437,8 +442,11 @@ def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
         if _disk.is_out_of_space(entry.get("last_error", "")):
             fault = "ENOSPC"
             state = "stalled"          # a lane that cannot write is not merely behind
-    if fault is None and state not in HEALTHY_STATES and entry.get("skipped"):
+    if fault is None and state not in WORKING_STATES and entry.get("skipped"):
         fault = entry["skipped"]       # a lane that cannot move its work says WHY
+        if state == "waiting":         # and how much waits, the number that shows a limit set too low
+            _n = int(entry.get("backlog") or 0)
+            fault += f"; {_n} record{'s' if _n != 1 else ''} wait{'s' if _n == 1 else ''}"
     return {"state": state, "fault": fault,
             "last_completed": (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last)) if last else None),
             "age_s": None if age is None else round(age, 1),
@@ -472,6 +480,9 @@ def may_spend_tokens(root: Path, cfg) -> bool:
             return False
     except Exception:      # silent-ok: fails CLOSED — cannot read the ledger means do not spend
         return False
+    from engram import llm as _llm
+    if _llm.held(root, _llm.BACKGROUND):       # the operator's own function refused background work, and it stands
+        return False
     return True
 
 
@@ -484,12 +495,22 @@ def status(root: Path, cfg) -> dict:
     out[WORK]["backlog"] = len(_queue.pending(_queue.READY))
     out[WORK]["tokens_budget_per_day"] = int(getattr(cfg, "llm_tokens_per_day", 0))
     out[WORK]["tokens_budget_per_cycle"] = per_cycle_budget(cfg)
-    out[WORK]["llm"] = _llm_health(root)
+    out[WORK]["llm"] = _llm_health(root, cfg)
     return out
 
 
-def _llm_health(root: Path) -> dict:
+#: what `_llm_health` answers while the profile leaves the model off: not `unknown` (nothing is waiting to be
+#: exercised) and never `failed` (no call can be made to clear a failure recorded before the profile was changed).
+MODEL_OFF = "off"
+
+
+def _llm_health(root: Path, cfg=None) -> dict:
     """LLM reachability, **checked LAZILY and never polled**."""
+    if cfg is None:                                 # `status` hands over the settings it was given: one reading
+        from engram import config as _config
+        cfg = _config.load(root)
+    if not cfg.enables("llm"):
+        return {"reachable": MODEL_OFF, "checked": None, "why": f"the model layer is off: `profile` is `{cfg.profile}`"}
     why = "no call has been made yet"
     try:
         from engram import llm
@@ -643,6 +664,14 @@ def _skip_reason(root: Path, cfg) -> str:
         from engram import logs as _logs
         _logs.swallowed("lanes", "reading today's spend for the skip reason", exc, advisory=True)
         return "the day's token budget is spent — it resumes when the day turns, or raise `llm_tokens_per_day`"
+    if spent < per_day:
+        from datetime import datetime
+        from engram import llm as _llm
+        hold = _llm.held(root, _llm.BACKGROUND)
+        if hold:                                      # not the budget — the operator's own function said no
+            return (f"the function in `llm_before_call` refused at {str(hold.get('since'))[11:16]}: "
+                    f"{hold.get('reason')} — it is asked again at "
+                    f"{datetime.fromtimestamp(float(hold['until'])).strftime('%H:%M')}")
     return (f"the day's token budget is spent ({spent:,} of {per_day:,}) — it resumes when the day turns, "
             f"or raise `llm_tokens_per_day`")
 
@@ -688,7 +717,7 @@ def work_cycle(root: Path, cfg, drain=None, propose=None, llm_fn=None) -> dict:
         if not may_spend_tokens(root, cfg):
             out["skipped"] = "no budget" if per_cycle_budget(cfg) <= 0 else "the day's budget is spent"
             record_completion(WORK, int((time.perf_counter() - started) * 1000), **_work_backlog(cfg),
-                              skipped=_skip_reason(root, cfg))
+                              skipped=_skip_reason(root, cfg), held=True)       # held by the budget
             return out
         for rec in _prioritised(root, _queue.pending(_queue.READY)):
             if out["spent"] >= out["budget"]:
@@ -712,10 +741,12 @@ def work_cycle(root: Path, cfg, drain=None, propose=None, llm_fn=None) -> dict:
             except Exception as exc:  # noqa: BLE001 — one record, not the lane
                 spent, result, failure = 0, None, repr(exc)
                 from engram import logs as _logs
-                # ERROR, not advisory: a drain that raises is a defect. It stops repeating on its own
-                # because the attempt below retires the record — the alarm is bounded, not muted.
+                _is_outage = False
+                from engram import llm as _llm_said
+                if _llm_said.outage_since(root, _drain_started):
+                    _is_outage = True
                 _logs.swallowed("lanes", f"drain of {rec.get('type')} {rec.get('id', '')[:8]}",
-                                exc, advisory=False)
+                                exc, advisory=_is_outage)
             out["spent"] += int(spent or 0)
             if result and result.get("more"):
                 # the job made progress and stopped at the deadline with work left. It YIELDS: back to
@@ -736,7 +767,12 @@ def work_cycle(root: Path, cfg, drain=None, propose=None, llm_fn=None) -> dict:
                     count=not _outage)
                 out[what] = out.get(what, 0) + 1
 
-        record_completion(WORK, int((time.perf_counter() - started) * 1000), **_work_backlog(cfg))
+        # a cycle that RAN and ends held (its calls were refused, or it spent the day's last tokens) says so
+        # like a cycle that was skipped. Otherwise the one cycle that asks again after each hold reads as a lane that
+        # moves nothing for no reason, and sessions are told of a fault every quarter hour.
+        _why = "" if may_spend_tokens(root, cfg) else _skip_reason(root, cfg)
+        record_completion(WORK, int((time.perf_counter() - started) * 1000), **_work_backlog(cfg),
+                          skipped=_why, held=bool(_why))
     except Exception as exc:
         record_completion(WORK, int((time.perf_counter() - started) * 1000), error=repr(exc))
         from engram import logs as _logs

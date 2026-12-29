@@ -388,8 +388,21 @@ def worth_a_page(store, steps: list[dict], session_id: str | None = None, projec
     pages = matches(store.root, found, command, project) if project else []
     if any(_asked_about(s, found, pages) for s in later):
         return None
+    # A PAGE THAT EXISTS IS REFINED ONLY WHEN THE TURN HAS SOMETHING TO ADD. Repeats are the reason to SAVE a
+    # page; once it exists they are met at every recurrence, after one call (47 of 89 real refine offers, 2 answered).
+    # And with no command that worked, the turn found nothing the page could gain.
+    if pages and not ((calls >= COST_CALLS or minutes >= COST_MINUTES) and worked):
+        return None
     return {"kind": "refine" if pages else "save", "pages": pages, "error": found.error, "signature": found.signature,
-            "command": command, "worked": worked, "calls": calls, "minutes": round(minutes, 1), "repeats": reps}
+            "command": command, "worked": worked, "calls": calls, "minutes": round(minutes, 1), "repeats": reps,
+            "step": occurrence(steps[i])}
+
+
+def occurrence(step: dict) -> str:
+    """WHICH failed call this is: the terminal's own id for the call, or, where a terminal gives none, when
+    it ran.
+    """
+    return str(step.get("id") or step.get("ts") or "")
 
 
 # ── the save, prefilled — offered ONCE (no reminder) ──────────────────────────────────────────
@@ -413,6 +426,12 @@ def proposed_scope(command: str, error: str) -> str:
     return ""
 
 
+#: the slot of each answering kind that takes *what this turn found*. Every kind `kinds` names has one,
+#: and a test holds that: a call naming a slot its page lacks is refused when used.
+REFINE_SLOT = {"gotcha": "fix", "fix": "fix", "command": "caveat", "infra": "answer"}
+#: The refine offer's one sentence — a shared constant, because proofs read it (a reworded message orphans its proof).
+REFINE_ASK = "If this turn found what the page does not say, add it; if the page was right, nothing is owed."
+
 #: rule 6 — the most characters the offer to save a failure may add AROUND what it quotes (the error, the failed
 #: command, the working command). What it quotes is shown whole and is outside this budget.
 SAVE_PROMPT_OWN_WORDS = 400
@@ -425,14 +444,30 @@ def save_prompt(store, got: dict, session_id: str | None, when: str) -> str:
     import json as _json
     why = (f"{got['calls']} calls" + (f", {got['minutes']:g} min" if got["minutes"] >= 1 else "")
            + (f" · seen in {got['repeats']} other sessions" if got["repeats"] else ""))
-    if got["kind"] == "refine":
-        page = got["pages"][0]
-        path = store.page_path(page)
-        return (f"engram · [[{page}]] quotes this turn's failure and it still cost {why} — refine it in place"
-                f"{f' ({path})' if path else ''}: add what this turn learned to its tell and fix.\n"
-                f"  error  `{got['error']}`" + (f"\n  worked `{got['worked']}`" if got["worked"] else ""))
     evidence = (f"{when} · session {(session_id or '')[:8]} · failed: `{got['command']}`"
                 + (f" · worked: `{got['worked']}`" if got["worked"] else "") + f" · {why}")
+    if got["kind"] == "refine":
+        # THE CALL IS READY, as the save offer's is (89 real refine offers named a file and were answered 6
+        # times). What engram observed is filled in where the page's kind has a place for it; the one thing the turn
+        # learned stays the agent's; and nothing is owed when the page was right.
+        from engram import schema
+        from engram.store import parse_page
+        page = got["pages"][0]
+        path = store.page_path(page)
+        kind = parse_page(path).kind if path else ""
+        slot = REFINE_SLOT.get(kind)
+        if not slot:
+            return ""                                # a kind with no declared slot gets no call it could not use
+        slots = {slot: "<what worked here that the page does not say>"}
+        if "evidence" in {sl.name for sl in schema.get(kind).slots}:
+            slots["evidence"] = evidence
+            shown = ""
+        else:                                        # no slot for the evidence: shown beside the call, once
+            shown = f"\n  {evidence}"
+        return (f"engram · [[{page}]] already covers this turn's failure, and it still cost {why}. "
+                f"{REFINE_ASK}\n"
+                f"  → engram_extend(page={_json.dumps(page, ensure_ascii=False)}, "
+                f"slots={_json.dumps(slots, ensure_ascii=False)})" + shown)
     scope = proposed_scope(got["command"], got["error"])
     lines = [f"engram · this turn's failure looks worth a page — {why}",
              f"  → engram_save(kind=\"gotcha\", tell={_json.dumps(got['error'], ensure_ascii=False)}, "
@@ -444,7 +479,10 @@ def save_prompt(store, got: dict, session_id: str | None, when: str) -> str:
 
 
 def _is_save(step: dict) -> bool:
-    return step["name"] == "mcp__engram__engram_save" or str(step["input"].get("command", "")).lstrip().startswith("engram save")
+    """A save, or an extend (the refine offer's ready call is `engram_extend`, and it answers the offer)."""
+    command = str(step["input"].get("command", "")).lstrip()
+    return (step["name"] in ("mcp__engram__engram_save", "mcp__engram__engram_extend")
+            or command.startswith(("engram save", "engram extend")))
 
 
 def _pending(store, session_id: str) -> tuple[str, str] | None:
@@ -454,7 +492,7 @@ def _pending(store, session_id: str) -> tuple[str, str] | None:
     from engram.chain import Chain
     state: dict = {}
     for e in Chain(store.chain_path(FAILURES_CHAIN)).events(contains=session_id):
-        sid, _, error = e.content_hash.partition("\x1f")
+        sid, error, _step = _prompt_fields(e.content_hash)
         if sid != session_id:
             continue
         if e.kind == "save-prompt":
@@ -462,6 +500,30 @@ def _pending(store, session_id: str) -> tuple[str, str] | None:
         elif e.kind == "save-closed":
             state.pop(e.page, None)
     return next(iter(state.items()), None)
+
+
+def _prompt_fields(content: str) -> "tuple[str, str, str]":
+    """A `save-prompt` row's (session, error, failed call). Rows written before the third field existed
+    carry two.
+    """
+    sid, error, step = (content.split("\x1f") + ["", ""])[:3]
+    return sid, error, step
+
+
+def _offered(store, session_id: str) -> "set[str]":
+    """The failed calls this session was ALREADY offered a save for, answered or not, closed or not."""
+    from engram.chain import Chain
+    return {step for e in Chain(store.chain_path(FAILURES_CHAIN)).events(contains=session_id)
+            if e.kind == "save-prompt" and (f := _prompt_fields(e.content_hash))[0] == session_id and (step := f[2])}
+
+
+def _refined(store, session_id: str) -> "set[str]":
+    """The pages this session was ALREADY offered to refine: one offer per page in a conversation, whatever
+    wording of its failure comes next. A refine offer's row carries the page as its fourth field.
+    """
+    from engram.chain import Chain
+    return {f[3] for e in Chain(store.chain_path(FAILURES_CHAIN)).events(contains=session_id)
+            if e.kind == "save-prompt" and len(f := e.content_hash.split("\x1f")) > 3 and f[0] == session_id and f[3]}
 
 
 def _close(chain, signature: str, session_id: str) -> None:
@@ -480,10 +542,17 @@ def turn_end(store, steps: list[dict], session_id: str | None, project: str | No
         _close(chain, pending[0], session_id)
         return ""
     got = worth_a_page(store, steps, session_id, project)
+    if got and got["step"] in _offered(store, session_id):
+        return ""                                   # this very call was offered before: ONCE, answered or not
+    if got and got["kind"] == "refine" and got["pages"][0] in _refined(store, session_id):
+        return ""                                   # this page was offered for refine in this conversation
     if got and not (pending and pending[0] == got["signature"]):
         if pending:
             _close(chain, pending[0], session_id)
-        chain.append("save-prompt", got["signature"], f"{session_id}\x1f{got['error']}")
         when = (steps[0]["ts"] or "")[:10] if steps else ""
-        return save_prompt(store, got, session_id, when)
+        text = save_prompt(store, got, session_id, when)
+        if text:                                    # an offer that cannot be made is not recorded as made
+            chain.append("save-prompt", got["signature"], f"{session_id}\x1f{got['error']}\x1f{got['step']}"
+                         + (f"\x1f{got['pages'][0]}" if got["kind"] == "refine" else ""))
+        return text
     return ""

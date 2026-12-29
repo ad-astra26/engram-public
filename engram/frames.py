@@ -487,7 +487,7 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
             # indistinguishable from one built over all of it (behaviour at the cap is
             # DECLARED). `ranges:` is the provenance — any frame is re-checkable against its source.
             f"*Assembled from turns {ranges} of session `{session_id}` "
-            f"(map coverage {cov:.1%}). Verbatim, original order.*\n\n## Turns\n\n{body}\n")
+            f"(map coverage {cov:.1%}). Verbatim, original order.*\n\n## Turns\n\n{body}\n", credentials=_pending.WRITER)
         written.append(store.pages_dir / f"{name}.md")
 
         # 🔑 THE ENGRAM IS WRITTEN HERE, from the SAME call that drafted the frame —
@@ -761,7 +761,7 @@ def link_to_existing(root, existing: str, frame: str, ask: str = "") -> bool:
     if linked:
         line = f"also_from: [{', '.join(have + [frame])}]"
         head = (head[:m.start()] + line + head[m.end():]) if m else head + "\n" + line
-        _pending.write_page(page, head + sep + body)
+        _pending.write_page(page, head + sep + body, credentials=_pending.WRITER)
     if ask.strip():
         _ctx.remember(root, ask, [existing], src=_ctx.SRC_SEED)
     return linked

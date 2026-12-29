@@ -26,6 +26,10 @@ function Install-Engram {
     $Repo = "$EngramPublicRepo@$Version"
     OK "release: $Version"
   }
+  # A release is downloaded with git. Asked for here, before anything is made.
+  if ($Repo -like 'git+*' -and -not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Die 'git was not found, and engram is downloaded with it. Install git (winget install --id Git.Git -e), open a new terminal, then run the installer again.'
+  }
   $Root   = if ($env:ENGRAM_INSTALL_DIR) { $env:ENGRAM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\engram' }
   $BinDir = Join-Path $Root 'bin'
 
@@ -82,6 +86,14 @@ function Install-Engram {
   if ($LASTEXITCODE -ne 0) { Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue; Die "pip could not install the engine (output above)." }
   $exe = Join-Path $Venv 'Scripts\engram.exe'
   if (-not (Test-Path $exe)) { Die 'the package installed but produced no engram.exe.' }
+  # the optional parts this machine chose (`engram extras add`) go into the NEW folder too, or an update
+  # would drop them. Asked of the new engine; a release older than the command has none. Before the store is touched:
+  # one of them is built from source and takes minutes. A part that cannot be added back is said and stops nothing.
+  & $exe extras --help *> $null
+  if ($LASTEXITCODE -eq 0) {
+    & $exe extras restore | Out-Host
+    if ($LASTEXITCODE -ne 0) { Warn 'an optional part could not be added to this version (above); engram itself is installed.' }
+  }
   # The upgrade cannot half-happen: on a machine with a store, the NEW engine takes a verified backup and migrates the
   # store BEFORE it becomes current. Any failure: the new venv is deleted; the old engine and the store are untouched.
   $store = (& $exe store-path 2>$null | Select-Object -First 1)
@@ -160,8 +172,15 @@ function Install-Engram {
   & $engram doctor | Out-Host
   $global:LASTEXITCODE = 0   # doctor's red rows are not an install failure (no Claude Code yet, say); failures throw above
   Write-Host ''
-  Write-Host 'Installed. Next: fully quit and reopen Claude Code, then open any project and work as usual -'
-  Write-Host 'engram captures each session and offers what it learned when it applies.'
+  # "Installed." is said only when it is connected (the same rule as install.sh).
+  if (Get-Command claude -ErrorAction SilentlyContinue) {
+    Write-Host 'Installed. Next: fully quit and reopen Claude Code, then open any project and work as usual -'
+    Write-Host 'engram captures each session and offers what it learned when it applies.'
+  } else {
+    Write-Host 'The engine is installed, and NOT connected to Claude Code (its claude command was not found):'
+    Write-Host 'no engram tools and no session hooks are registered, which is what the report above calls broken.'
+    Write-Host 'Install Claude Code, then run this installer again: it connects both.'
+  }
   Write-Host 'Getting started: https://engram.is/docs/getting-started.html'
   Write-Host 'Check health any time with: engram doctor    Update: engram update    Remove: irm https://engram.is/uninstall.ps1 | iex'
   return $true

@@ -6,12 +6,15 @@ import contextvars
 import json
 import os
 import re
+import time
 import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-BASE_URL = os.environ.get("ENGRAM_LLM_BASE_URL", "https://ollama.com/v1")
+#: The address a new install talks to. `[llm] base_url` (`engram config-set llm.base_url …`) names another.
+DEFAULT_BASE_URL = "https://ollama.com/v1"
+BASE_URL = os.environ.get("ENGRAM_LLM_BASE_URL", DEFAULT_BASE_URL)
 
 #: Estimated tokens (~4 B/token) the LAST complete call cost — the EXTERNAL LLM spend a runner pays.
 #: A caller resets it to 0, runs an op, then reads it to log the honest cost (net of our own spend).
@@ -39,12 +42,53 @@ def _store_config(store_root: Path | None = None) -> dict:
 _KEY_NAMES = ("api_key", "ollama_cloud_api_key", "ollama_api_key")
 
 
+ENV_KEY = "OLLAMA_CLOUD_API_KEY"
+OLLAMA_ENV_KEY = "OLLAMA_API_KEY"
+#: said beside `OLLAMA_ENV_KEY` wherever the places a key is looked for are listed.
+OLLAMA_ENV_KEY_RULE = "used only when the address is Ollama's own"
+
+
+def _is_ollamas_address(base_url: str) -> bool:
+    """Is `base_url` Ollama's own service? The one question that decides whether Ollama's variable may be
+    sent there.
+    """
+    from urllib.parse import urlparse
+    host = (urlparse(base_url).hostname or "").lower()
+    return host == "ollama.com" or host.endswith(".ollama.com")
+
+
+def _env_key(store_root: Path | None = None) -> "tuple[str, str] | None":
+    """`(variable, key)` from THIS PROCESS's environment, or `None`."""
+    ours = os.environ.get(ENV_KEY)
+    if ours:
+        return ENV_KEY, ours
+    theirs = os.environ.get(OLLAMA_ENV_KEY)
+    if not _is_ollamas_address(_base_url(store_root)):
+        theirs = None
+    if theirs:
+        return OLLAMA_ENV_KEY, theirs
+    return None
+
+
+def key_only_in_environment(store_root: Path | None = None) -> bool:
+    """is the key this process found in its ENVIRONMENT and in no file? Then the background worker, which
+    the system starts and which makes nearly all the calls, has none: a variable exported in a shell
+    stays in that shell.
+    """
+    from engram.config import machine_secret
+    if not _env_key(store_root):
+        return False
+    if machine_secret("llm", *_KEY_NAMES):
+        return False
+    return not any(_store_config(store_root).get("llm", {}).get(name) for name in _KEY_NAMES)
+
+
 def _api_key(store_root: Path | None = None) -> str | None:
     """The LLM API key from GENERIC sources only. Absent ⇒ `None` ⇒ the deterministic fallback (the engine
     never *requires* an LLM).
     """
-    if os.environ.get("OLLAMA_CLOUD_API_KEY"):
-        return os.environ["OLLAMA_CLOUD_API_KEY"]
+    if (found := _env_key(store_root)):
+        return found[1]
     from engram.config import machine_secret
     if (key := machine_secret("llm", *_KEY_NAMES)):
         return key
@@ -58,8 +102,8 @@ def _api_key(store_root: Path | None = None) -> str | None:
 def _key_source(store_root: Path | None = None) -> str | None:
     """WHERE the key came from — the provenance half of `provider_status` (silence cost a day)."""
     from engram.config import machine_secret, machine_secrets_path
-    if os.environ.get("OLLAMA_CLOUD_API_KEY"):
-        return "env OLLAMA_CLOUD_API_KEY"
+    if (found := _env_key(store_root)):
+        return f"env {found[0]}"
     if machine_secret("llm", *_KEY_NAMES):
         return str(machine_secrets_path())
     llm = _store_config(store_root).get("llm", {})
@@ -69,9 +113,14 @@ def _key_source(store_root: Path | None = None) -> str | None:
 
 
 def _base_url(store_root: Path | None = None) -> str:
-    """The endpoint, from the store's config, else env, else the documented default. A key that is
-    configurable against an endpoint that is not is only half a configuration.
+    """The endpoint: this machine's own file, else the store's config (the place before it, moved at the
+    next push), else env, else the documented default. A key that is configurable against an endpoint
+    that is not is only half a configuration.
     """
+    from engram.config import machine_section_value
+    mine = machine_section_value("llm", "base_url")
+    if mine:
+        return str(mine)
     return _store_config(store_root).get("llm", {}).get("base_url") or BASE_URL
 
 
@@ -84,6 +133,11 @@ def _model(store_root: Path | None = None) -> str:
 
 #: `[llm]` tier settings: `(key, default candidates, meaning)` — rendered commented by `config_block`.
 SETTINGS: tuple[tuple[str, list, str], ...] = (
+    ("base_url", DEFAULT_BASE_URL,
+     "The address of the model service, as far as `/v1`: any service that speaks the OpenAI chat format. A model "
+     "on this machine is `http://localhost:11434/v1` for Ollama. `engram config-set llm.base_url <address>` keeps "
+     "it in this machine's own `config.toml`, as the key for it is kept in this machine's `secrets.toml`: neither "
+     "belongs here."),
     ("light", ["gemma4:31b"],
      "Models for LIGHT work, tried in order — the first the provider serves is used. gemma4 was measured good "
      "enough at low cost. Use exact names from `https://ollama.com/api/tags`; a bare family (`gemma4`) "
@@ -112,7 +166,7 @@ SETTINGS: tuple[tuple[str, list, str], ...] = (
 LOOKUP_MAX_OUTPUT_TOKENS = 64
 
 #: Keys `[llm]` holds that are not tiers: kept verbatim by `config_block`, never rendered as defaults.
-_PASSTHROUGH = ("api_key", "base_url", "model", "extraction_model")
+_PASSTHROUGH = ("api_key", "model", "extraction_model")
 
 OP_TIER: dict[str, str] = {
     "pick": "light", "dispute": "light",
@@ -122,6 +176,15 @@ OP_TIER: dict[str, str] = {
     "synthesize": "heavy", "wiki": "heavy", "distill": "heavy", "distill-merge": "heavy",
     "group": "heavy",
     "corpus-gen": "heavy", "corpus-label": "heavy", "legacy-slots": "heavy", "harvest": "heavy",
+}
+
+
+OP_PURPOSE: dict[str, str] = {
+    "synthesize": "person", "group": "person",
+    "pick": "background", "dispute": "background", "verify": "background", "assemble": "background",
+    "draft": "background", "judge": "background", "distil": "background", "command": "background",
+    "wiki": "background", "distill": "background", "distill-merge": "background",
+    "corpus-gen": "background", "corpus-label": "background", "legacy-slots": "background", "harvest": "background",
 }
 
 
@@ -178,12 +241,27 @@ def _checked_cap(key: str, value) -> int:
     return value
 
 
+def _checked_address(key: str, value) -> str:
+    """An address a call can be sent to, or `ValueError` saying what one looks like. Stored unchecked, a
+    word such as `localhost:11434` fails every call later, in the worker's log, far from the person who
+    typed it.
+    """
+    from urllib.parse import urlparse
+    text = str(value).strip().rstrip("/")
+    parts = urlparse(text)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"[llm] {key} must be an address that starts with http:// or https:// and names a host, "
+                         f"such as http://localhost:11434/v1, got {value!r}")
+    return text
+
+
 def settings(store_root: Path | None = None) -> dict:
     """Every `[llm]` setting as the product reads it NOW — each through its own reader, so the legacy keys
     a tier falls back to are in the answer. What `engram config` and `config-get` show.
     """
     cfg, default = _store_config(store_root).get("llm", {}), {k: d for k, d, _m in SETTINGS}
     out: dict = dict(tiers(store_root))
+    out["base_url"] = _base_url(store_root)
     for key in default:
         if key.endswith("_reasoning"):
             out[key] = reasoning_level(key.removesuffix("_reasoning"), store_root)
@@ -196,6 +274,8 @@ def parse_setting(key: str, raw: str):
     """The value `engram config-set llm.<key> <raw>` stores, or `ValueError` saying what is accepted."""
     if key in ("light", "heavy"):
         return _checked_models(key, [part.strip() for part in raw.split(",") if part.strip()])
+    if key == "base_url":
+        return _checked_address(key, raw)
     if key.endswith("_reasoning"):
         word = raw.strip().lower()
         if word in ("false", "off", "none", "no"):
@@ -491,7 +571,8 @@ def provider_status(store_root: Path | None = None) -> dict:
         "model": _model(store_root),
         # 🔑 The secrets file is named EVEN WHEN ABSENT — that is 's actual demand. A generic
         # path a user is never told about fails the same way a box-specific one does.
-        "looked_in": ["env OLLAMA_CLOUD_API_KEY",
+        "looked_in": [f"env {ENV_KEY}",
+                      f"env {OLLAMA_ENV_KEY} ({OLLAMA_ENV_KEY_RULE})",
                       str(machine_secrets_path()),
                       f"{Path(store_root) / 'config.toml' if store_root else '<store>/config.toml'}"],
     }
@@ -661,9 +742,13 @@ FAILURES_BEFORE_FAILED = 3
 _STATUS_WINDOW = 8
 
 
-OUTAGE_KINDS = frozenset({"unconfigured", "gone", "auth", "refused"})
+#: the kind of a call that was NOT SENT because the operator's own function (`llm_before_call`) could not be
+#: asked. It says nothing about the record being worked on, and a retry repeats it: it is in both sets below.
+BEFORE_CALL_KIND = "before-call"
 
-_REPEATING_KINDS = frozenset({"gone", "auth", "truncated"})
+OUTAGE_KINDS = frozenset({"unconfigured", "gone", "auth", "refused", BEFORE_CALL_KIND})
+
+_REPEATING_KINDS = frozenset({"gone", "auth", "truncated", BEFORE_CALL_KIND})
 
 
 def _failure_kind(exc: BaseException) -> str:
@@ -689,6 +774,10 @@ def outage_since(store_root: Path | None, since_iso: str) -> bool:
             from engram import config as _config
             _root = _config.default_store()
         if _spend.remaining(_root) <= 0:
+            return True
+        # a refusal by the operator's function in the window, or standing now, is no more the record's fault.
+        _refused = _holds(store_root).get(BACKGROUND) or {}
+        if float(_refused.get("until") or 0) > time.time() or str(_refused.get("since") or "") >= since_iso > "":
             return True
         st = last_call_status(store_root) or {}
         return st.get("kind") in OUTAGE_KINDS and str(st.get("checked", "")) >= since_iso
@@ -819,6 +908,134 @@ def _note_unavailable(why: str) -> None:
         seen["why"] = why
 
 
+#: The two purposes of `OP_PURPOSE`, named once for the readers that ask about one of them.
+PERSON, BACKGROUND = "person", "background"
+
+#: how long a refusal by the operator's function stands before the function is asked again. Longer than the
+#: work lane's period, so a refused lane does not ask every cycle; short enough that a quota which opens again is
+#: found within the quarter hour.
+BEFORE_CALL_HOLD_S = 900.0
+
+
+def _hold_path(store_root: Path | None) -> Path:
+    """Where standing refusals are kept: beside the call status, in the private home, for the same store. A
+    FILE, because a lane cycle is a fresh process and the next one must find what this one was told.
+    """
+    status = _status_path(store_root)
+    return status.with_name(status.name.replace("llm_status_", "llm_hold_"))
+
+
+def _holds(store_root: Path | None) -> dict:
+    """Every recorded refusal, standing or over: `{purpose: {door, reason, since, until}}`."""
+    try:
+        got = json.loads(_hold_path(store_root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):              # silent-ok: no file or an unreadable one — nothing stands, the function is asked
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def held(store_root: Path | None, purpose: str, door: str | None = None) -> dict | None:
+    """The refusal that STANDS for calls of `purpose`, or `None`."""
+    rec = _holds(store_root).get(purpose)
+    try:
+        if not isinstance(rec, dict) or float(rec.get("until") or 0) <= time.time():
+            return None
+    except (TypeError, ValueError):            # silent-ok: a record nobody can read stands for nothing
+        return None
+    if door is None:
+        from engram import config as _config
+        door = _config.load(store_root if store_root is not None else _config.default_store()).llm_before_call
+    return rec if door and rec.get("door") == door else None
+
+
+def _hold(store_root: Path | None, purpose: str, reason: str, door: str) -> None:
+    """Record that `door` refused a call of `purpose` just now. A failed write is logged and never raised:
+    the call was refused either way, and the only loss is that the function is asked again sooner.
+    """
+    from datetime import datetime
+    from engram import paths
+    try:
+        now = time.time()
+        holds = _holds(store_root)
+        holds[purpose] = {"door": door, "reason": str(reason)[:200], "until": now + BEFORE_CALL_HOLD_S,
+                          "since": datetime.fromtimestamp(now).isoformat(timespec="seconds")}
+        paths.atomic_write(_hold_path(store_root), json.dumps(holds), private=True)
+    except Exception as exc:                   # noqa: BLE001 — never raised: the refusal it records is already answered
+        from engram import logs as _logs
+        _logs.swallowed("llm", "recording a refusal by the function in `llm_before_call`", exc, advisory=True)
+
+
+class BeforeCallBroken(RuntimeError):
+    """The function named in `llm_before_call` could not be asked. Its text says why."""
+
+
+#: The loaded function, kept for as long as its file is unchanged: `{(file, name, mtime): function}`, one entry.
+_BEFORE_CALL: dict = {}
+
+
+def _before_call_fn(setting: str):
+    """The function `<file>:<function>` names, loaded BY ITS PATH."""
+    file, _, name = setting.rpartition(":")
+    try:
+        stamp = (file, name, Path(file).expanduser().stat().st_mtime_ns)
+    except OSError as exc:
+        raise BeforeCallBroken(f"the file cannot be read ({type(exc).__name__})") from exc
+    if stamp not in _BEFORE_CALL:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("engram_before_call", Path(file).expanduser())
+        if spec is None or spec.loader is None:
+            raise BeforeCallBroken("it is not a Python file")
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except Exception as exc:               # noqa: BLE001 — the operator's own file: whatever it raises
+            raise BeforeCallBroken(f"the file does not load ({type(exc).__name__}: {exc})") from exc
+        fn = getattr(module, name, None)
+        if not callable(fn):
+            raise BeforeCallBroken(f"the file has no function `{name}`")
+        _BEFORE_CALL.clear()
+        _BEFORE_CALL[stamp] = fn
+    return _BEFORE_CALL[stamp]
+
+
+def _ask_before_call(setting: str, *, op: str, model: str, tokens_in: int, tokens_out: int):
+    """Ask the operator's function about ONE call. Returns `(refusal, after)`: a text when it refuses, a
+    function to tell the real tokens to when it gave one. Raises `BeforeCallBroken` when it cannot be
+    asked: the caller then sends nothing, because a limit that silently stops limiting is worse than
+    none.
+    """
+    fn = _before_call_fn(setting)
+    try:
+        said = fn(op=op, purpose=OP_PURPOSE[op], model=model, tokens_in=tokens_in, tokens_out=tokens_out)
+    except Exception as exc:                   # noqa: BLE001 — the operator's own function: whatever it raises
+        raise BeforeCallBroken(f"it raised {type(exc).__name__}: {exc}") from exc
+    if said is None:
+        return None, None
+    if isinstance(said, str):
+        return said.strip() or "refused, and no reason was given", None
+    if callable(said):
+        return None, said
+    raise BeforeCallBroken(f"it answered a {type(said).__name__}; it may answer nothing, a text or a function")
+
+
+def _told_once(after):
+    """`after(tokens_in, tokens_out)`, callable any number of times and passed on ONCE; a failure of it is
+    logged and never raised, because the call it reports is already made.
+    """
+    told: list = []
+
+    def _tell(tokens_in, tokens_out) -> None:
+        if after is None or told:
+            return
+        told.append(1)
+        try:
+            after(tokens_in, tokens_out)
+        except Exception as exc:               # noqa: BLE001 — the operator's own function
+            from engram import logs as _logs
+            _logs.swallowed("llm", "telling the function in `llm_before_call` what a call used", exc, advisory=True)
+    return _tell
+
+
 def complete(prompt: str, *, temperature: float | None = None, timeout: int | None = None,
              store_root: Path | None = None, model: str | None = None,
              op: str) -> str:
@@ -830,6 +1047,8 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
         from engram import logs as _logs
         _logs.swallowed("llm", f"a call with the undeclared op {op!r} — refused, nothing was sent "
                                f"(an op is declared in `llm.OP_TIER`)", UndeclaredOp(op), advisory=False)
+        return ""
+    if not _config.load(_root).enables("llm"):
         return ""
     if timeout is None:
         timeout = timeout_for(prompt, op, store_root)
@@ -876,6 +1095,35 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
         _logs.swallowed("llm", f"{op} call — no usable output cap, so nothing was sent", exc, advisory=False)
         return ""
     _body["max_tokens"] = _cap
+    # 🚪 THE OPERATOR'S OWN QUESTION, asked LAST: after engram's own budget, with the model and the upper
+    # length that are about to be sent. Set on this machine only (`config.MACHINE_ONLY_KEYS`); unset, nothing is asked.
+    _used = _told_once(None)
+    _door = _config.load(_root).llm_before_call
+    if _door:
+        _purpose = OP_PURPOSE.get(op, "")
+        if held(store_root, _purpose, _door):
+            # it refused a call of this purpose a moment ago. Not asked again while that stands, not sent.
+            return ""
+        try:
+            _refusal, _after = _ask_before_call(_door, op=op, model=_resolved_model,
+                                                tokens_in=max(1, len(prompt) // 4), tokens_out=_cap)
+        except BeforeCallBroken as exc:
+            # ⛔ NOT SENT. Recorded as a failure that repeats and that says nothing about the record being worked
+            # on (`BEFORE_CALL_KIND` is in both sets), so the model's health fails on this one call and names the setting.
+            _record_call(store_root, "failed", f"`llm_before_call` ({_door}) could not be asked, so the call was "
+                                               f"not sent: {exc}", op=op, kind=BEFORE_CALL_KIND)
+            from engram import logs as _logs
+            _logs.swallowed("llm", f"{op} call — not sent, `llm_before_call` could not be asked", exc, advisory=False)
+            return ""
+        if _refusal is not None:
+            # A refusal is the operator's limit doing its work, like the day's budget above: nothing sent, nothing
+            # recorded against the model.
+            from engram import logs as _logs
+            _logs.swallowed("llm", f"{op} call refused by the function in `llm_before_call` — {_refusal}", None,
+                            advisory=True)
+            _hold(store_root, _purpose, _refusal, _door)        # it stands; the next calls do not ask again
+            return ""
+        _used = _told_once(_after)
     payload = json.dumps(_body).encode()
     global LAST_TOKENS, TOKENS_TOTAL
     try:
@@ -895,7 +1143,8 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
             _in, _out = int(_pin or 0), int(_pout or 0)
         LAST_TOKENS = _in + _out
         TOKENS_TOTAL += LAST_TOKENS
-        _spend.record(_root, tokens_in=_in, tokens_out=_out)
+        _spend.record(_root, tokens_in=_in, tokens_out=_out)   # the SAME ledger the check reads
+        _used(_in, _out)
         try:
             from engram import telemetry as _tel
             from engram.store import Store as _Store
@@ -924,6 +1173,7 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
         return text
     except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as exc:
         detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        _used(None, None)
         gone = model_gone(exc)
         if isinstance(exc, urllib.error.HTTPError):
             detail += _provider_message(exc)

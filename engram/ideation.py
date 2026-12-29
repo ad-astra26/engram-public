@@ -45,7 +45,7 @@ def record_idea(root: Path, text: str, origin: str, project: str,
             f"creative session to build on it.*\n")
     page = store.pages_dir / f"{name}.md"
     fm.append(f"writer: {writer}")               # NOT `origin:`, which is the idea's attribution
-    _pending.write_page(page, "---\n" + "\n".join(fm) + "\n---\n" + body)
+    _pending.write_page(page, "---\n" + "\n".join(fm) + "\n---\n" + body, credentials=_pending.REFUSE)
 
     Chain(store.chain_path("idea")).append("idea", name, content_hash(f"{origin}:{text}"))
     # 7: an idea was NEVER indexed at write; now its row is owed

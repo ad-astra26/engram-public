@@ -405,9 +405,9 @@ class ClaudeCodeAdapter(TerminalAdapter):
         return self.records(lines)
 
     def turn_steps(self, records) -> list[dict]:
-        """ONE turn's tool calls, in order: `{name, input, output, failed, said, ts}` each, from Claude Code
-        records. The ONE builder of a turn — the `Stop` hook and the replay both read a turn through it.
-        Records before the last genuine prompt are not this turn and are dropped; `said` is
+        """ONE turn's tool calls, in order: `{name, input, output, failed, said, ts, id}` each, from Claude
+        Code records. The ONE builder of a turn — the `Stop` hook and the replay both read a turn through
+        it. Records before the last genuine prompt are not this turn and are dropped; `said` is
         `words_about_call` at each call.
         """
         recs = [r for r in records if self.admits(r)]   # whoever parsed them, the turn admits by type
@@ -424,7 +424,8 @@ class ClaudeCodeAdapter(TerminalAdapter):
                 elif b.get("type") == "tool_use":
                     blocks.append((BLOCK_CALL, ""))
                     step = {"name": b.get("name") or "", "input": b.get("input") or {}, "output": "", "failed": False,
-                            "said": words_about_call(blocks), "ts": str(r.get("timestamp") or "")}
+                            "said": words_about_call(blocks), "ts": str(r.get("timestamp") or ""),
+                            "id": str(b.get("id") or "")}
                     steps.append(step)
                     by_id[b.get("id")] = step
                 elif b.get("type") == "tool_result":

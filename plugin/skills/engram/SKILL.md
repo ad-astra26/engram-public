@@ -43,7 +43,7 @@ Everything else below is a command you run in a shell; it has no tool.
 | *"is engram itself healthy?"*, or a `🚨 ENGRAM FAULT` line | `engram doctor` |
 | *"what does engram hold, and what has it saved me?"* | `engram_stats` |
 | *"a page keeps being offered for a question it may not answer"* — a disputed link, listed in the store's `context_disputes.txt` | `engram_judge`: `denied` when the page does answer it, `confirmed` when it does not |
-| *"a dated line for the record — what happened, a milestone — not a page to recall"* | `engram_note`; a how-to you want found again is a `command` or a `memory` |
+| *"a dated line for the record — what happened, a milestone"* | **`engram_note`**`(chain="epi", text="<the line>")`. `chain` is required: `epi` what happened · `mile` a milestone · `proc` a how-to · `idea`. Every note is sealed, and all but `idea` are written as a page: a question finds a `proc` note, an `epi` or `mile` note is opened by its name. A how-to you want found again is better a `command` or a `memory`; an idea, `engram_idea` |
 
 ---
 
@@ -69,8 +69,9 @@ Everything else below is a command you run in a shell; it has no tool.
 3. **Weigh what you read.** A page records what a session concluded. Sealing it to a hash chain proves
    it was not altered since, never that it is true. Check it against the code before you rest anything
    load-bearing on it; when they disagree the code wins, and you append the correction to the slot it
-   belongs in with `engram extend`. A page that carries `source_authority` says how well founded it
-   is: `traced` was read from the code, `inferred` was not.
+   belongs in with `engram extend`. No page's header says it was checked: `source_authority: inferred`,
+   where a page carries it (a note, an idea, an imported or split page), says nobody checked it against
+   the code. Whether a page was confirmed is shown on an advisor card (section 5).
 4. **Walk up when one page is not enough**: its links, then the session that wrote it — `engram_ask`
    with `session="<id>"` (`query` is ignored with it), the id in the page's `session:` field or on an
    advisor card's `↪` line (section 5) — then `superarc-<project>`.
@@ -146,9 +147,9 @@ whole in the preview. Act on the card in this order:
    are touching, not that they are idle. A `🚨 CONTENTION` line means two live sessions hold one file:
    tell the user before you touch it.
 
-*"No arc from a previous session"* means the last session changed nothing, not that something broke. An
-arc whose `next` was not authored still carries what that session touched and completed: open the arc
-the card names and read those.
+*"No arc from a previous session"* means no session in this project has written an arc yet, or the
+last one did not close cleanly. An arc whose `next` was not authored still carries what that session
+touched and completed: open the arc the card names and read those.
 
 ### At the first edit — claim it when another session is live here
 
@@ -171,8 +172,9 @@ mattered and what was ruled out (`problem`, `ruled_out`).
 
 The ask is one line on your next prompt after a commit — *arc: N completion(s) since you last wrote it*
 — with the call. Answer it in that turn. An ask you leave unanswered comes back: once more on a prompt,
-then once when you end a turn — that one time the turn goes on, and the ask arrives under the terminal's
-label `Stop hook error:`. It is the same ask, not a failure. The end of a turn is also where engram asks
+then once when you end a turn — that one time the turn goes on, and the ask arrives as feedback from the
+hook that runs at the end of a turn (Claude Code shows the person a line that begins `Stop hook says:`).
+It is the same ask, not a failure. The end of a turn is also where engram asks
 after `engram_work_done`, with a draft of the arc to edit and send, and where it asks, once, a session
 that changed files and finished nothing.
 
@@ -230,8 +232,9 @@ the session on its `↪` line, only when you need more.
   tasks.
 - **A page is offered once a session, and only this project's pages are offered.** `engram_ask` reaches
   every project. The absence of a card says nothing: ask.
-- **`⟨provisional⟩`** on a card means the page was saved and never confirmed; **`⟨DECAYED⟩`**, that it has
-  aged without being verified again. Check either against the code before you rely on it.
+- **`⟨provisional⟩`** on a card means the page was saved and never confirmed; **`⟨DECAYED — reverify⟩`**,
+  that it was confirmed once and has since been edited or refuted. Check either against the code before
+  you rely on it.
 - **`engram used <page>`** when a card changed what you did. It records that the card worked.
 
 ---
