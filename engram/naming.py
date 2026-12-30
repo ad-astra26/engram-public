@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 #: Default bound on a generated name. Names are user-visible in advisor cards and each one inflates a
-#: card's fixed token overhead, which is what forced cap from 40 to 60 tokens.
+#: card's fixed token overhead, which is what forced the card's token budget up from 40 to 60 tokens.
 MAX_NAME_LEN = 48
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")

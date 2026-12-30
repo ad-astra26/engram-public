@@ -10,7 +10,8 @@ from pathlib import Path
 DIR = ".dedup"                      # dot-named: never synced (`sync.engine.is_syncable`), never a page
 SHARDS = 256
 #: 🚨 Bump when WHAT IS INDEXED changes — the tokeniser, the stopwords, how much of the body is the lede — never when
-#: the pages do. The stamps below cannot see a change to the derivation itself ('s lesson, in this cache).
+#: the pages do. The stamps below cannot see a change to the derivation itself: a cache keyed on its inputs alone
+#: serves the old values after the logic changes.
 VERSION = "1"
 
 

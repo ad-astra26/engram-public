@@ -23,7 +23,7 @@ def registry_path(claude_dir: Path) -> Path:
 
 
 def engram_installs(claude_dir: Path) -> list[Install]:
-    """Every INSTALLED engram plugin entry, in registry order. when the host has no registry at all."""
+    """Every INSTALLED engram plugin entry, in registry order. `[]` when the host has no registry at all."""
     path = registry_path(claude_dir)
     if not path.exists():
         return []

@@ -35,7 +35,7 @@ class Type:
     surfaces_at: tuple[str, ...] = ()
     requires_session: bool = False
     context_slot: str = ""
-    #: For a LEGACY kind: the canonical kind that replaces it (migration phase 5). Declared
+    #: For a LEGACY kind: the canonical kind that replaces it. Declared
     #: as DATA because the migration must derive from it — the supersession used to live only in the
     #: `purpose` prose, which means a script would have had to parse English to find it.
     succeeded_by: str = ""
@@ -44,8 +44,8 @@ class Type:
     #: the two slots a CARD shows: the situation, then what to do.
     #: Read only for the cards actually offered. Empty: the card falls back to the index lede.
     card_face: tuple = ()
-    #: Can an author create one? `False` for DERIVED types — forbids hand-authoring
-    #: a derived view, so `save` must refuse rather than let one be written by hand.
+    #: Can an author create one? `False` for DERIVED types: a derived view is never hand-authored,
+    #: so `save` must refuse rather than let one be written by hand.
     authorable: bool = True
     stored: bool = True
     searchable: bool = True
@@ -318,7 +318,7 @@ _TYPES: tuple[Type, ...] = (
                Slot("ask", "the question as asked"),
                Slot("value", "the secret itself — ENCRYPTED, never indexed")),
         surfaces_at=(),                    # ← NEVER. The empty tuple is the security property.
-        searchable=False,                  # ← and NEVER rankable. split these two questions.
+        searchable=False,                  # ← and NEVER rankable. Offering and ranking are two questions.
         authoring=(
             'Never auto-surfaced — `surfaces_at` is empty by design, and that is a tested property, not a'
             ' promise. `value` is sealed at the write path (`secrets_at_rest.seal`) before any by'
@@ -335,9 +335,9 @@ _TYPES: tuple[Type, ...] = (
             'secret searches, finds nothing, and goes hunting through stale credential files instead: '
             'the boundary works and the findability does not.'),
         notes="Namespace `secrets` is NOT searched. Excluded from every SEARCHED index, the digest, "
-              "the OKF export and the public export. ⚠️ Known limitation: the value IS written "
-              "verbatim into `index-secrets.md` — not a recall leak (that namespace is UNSEARCHED), "
-              "but it is on disk in plaintext there. "
+              "the OKF export and the public export. The value is sealed before the page, its index "
+              "row or its chain entry is written, so `index-secrets.md` holds the handle and never "
+              "the value. "
               "Its own key, never the backup key — vault.py's master "
               "key is shared to the backup destination. An `infra` atom is the safe pointer: knowing "
               "a credential EXISTS is not a leak, the value is.",
@@ -439,7 +439,7 @@ _TYPES: tuple[Type, ...] = (
                     required=False),
                Slot("closes", "ids of previous arcs' `next` items this session finished, comma-"
                               "separated. You PROPOSE closure and a deterministic gate may only veto "
-                              "it — nothing else can know a promise was kept.",
+                              "it — nothing else can know a promise was kept.",  # model proposes, gate may only veto
                     required=False, links_to="arc")),
         authorable=True, stored=True,
         authoring=(
@@ -490,7 +490,7 @@ _TYPES: tuple[Type, ...] = (
         kind="session-brief", namespace="knowledge", actr="declarative",
         purpose="what you were doing, at session start",
         authorable=False, stored=False,
-        surfaces_at=(),   # see `arc` above —
+        surfaces_at=(),   # see `arc` above
         notes="Budgeted (~400 tokens), ranked by used + link strength and CO-RANKED BY RECENCY — "
               "recency belongs to the brief only, never the advisor: a frame from a month ago is "
               "exactly as true as one from yesterday. Includes provisional atoms awaiting "
@@ -533,7 +533,7 @@ _TYPES: tuple[Type, ...] = (
         requires_session=True,
         kind="thread", namespace="threads", actr="episodic", authorable=False,
         purpose="one CROSS-SESSION thread — a problem, how it closed, and what was ruled out",
-        # `surfaces_at=` — the advisor never offers an arc. An arc is the HIGHEST-level askable
+        # `surfaces_at=()` — the advisor never offers an arc. An arc is the HIGHEST-level askable
         # unit, reached by FOLLOWING a derived link from a small engram or by an explicit ask; push
         # stays cheap and small, depth is pulled when the reader judges it warranted.
         surfaces_at=(),
@@ -606,7 +606,7 @@ NO_PROBE: dict[str, str] = {
 
 @dataclass(frozen=True)
 class Outcome:
-    """HOW a kind's claim is observed to have HELPED —.B."""
+    """HOW a kind's claim is observed to have HELPED."""
 
     #: the slot holding the thing to watch for
     slot: str
@@ -616,13 +616,13 @@ class Outcome:
     match: str
     #: why this observation is evidence for this kind
     why: str
-    #: Does observing the outcome ATTEST the page? `command`: yes — its claim IS *running this works*. The
-    #: kinds (`match="backticked"`): NO — running a gotcha's fix proves the COMMAND works, not that the trap is real
-    #: ('s lesson, learned on `infra`).
+    #: Does observing the outcome ATTEST the page? `command`: yes — its claim IS *running this works*. The kinds matched
+    #: by a backticked command (`match="backticked"`): NO — running a gotcha's fix proves the COMMAND
+    #: works, not that the trap is real. An observation confirms only the claim its page's kind declares.
     attests: bool = True
 
 
-#: What each authorable kind's OUTCOME is —.B,.
+#: What each authorable kind's OUTCOME is.
 OUTCOMES_BY: dict[str, Outcome] = {
     "gotcha": Outcome("fix", "backticked", "ACTING ON THE CARD is observed — the command written in backticks in the card's action slot ran and succeeded after the card was offered in the session (match `backticked`, EXACT per command), or the agent said so with `engram used`. Gated on the OFFER and on the card's own exact command, so the agent's ordinary work scores nothing. It never ATTESTS the page. ⚠️ What stays unobservable, as before: the trap NOT biting is a non-event, and an absence reads identically to a success.", attests=False),
     "decision": Outcome("verdict", "backticked", "ACTING ON THE CARD is observed — the command written in backticks in the card's action slot ran and succeeded after the card was offered in the session (match `backticked`, EXACT per command), or the agent said so with `engram used`. Gated on the OFFER and on the card's own exact command, so the agent's ordinary work scores nothing. It never ATTESTS the page. ⚠️ What stays unobservable, as before: *cited rather than re-litigated* — no hook distinguishes following a decision from never reading it.", attests=False),
@@ -687,13 +687,13 @@ def never_surfaced() -> tuple[str, ...]:
 
 
 def opens_by_name(kind: str) -> bool:
-    """May `ask` print a page of this kind when it is given the page's exact NAME ?"""
+    """May `ask` print a page of this kind when it is given the page's exact NAME?"""
     t = TYPES.get(kind)
     return t is not None and t.namespace != "secrets"
 
 
 def is_searchable(kind: str) -> bool:
-    """May `ask` rank this kind in tier 1? — the other half of 's split."""
+    """May `ask` rank this kind in tier 1? A separate question from whether the advisor may offer it."""
     try:
         return get(kind).searchable
     except (KeyError, ValueError):
@@ -821,8 +821,8 @@ CONFIRMS_BY = {
     "infra": ("observed", "a probe confirmed the answer"),
     "gotcha": None,
     "secret": None,
-    # `frame` removed with — a self-confirmation rule for a kind nothing can author is dead
-    # policy, and `confirms_by` is only ever reached from the authoring path.
+    # `frame` removed when the kind was retired: a self-confirmation rule for a kind nothing can author
+    # is dead policy, and `confirms_by()` is only ever reached from the authoring path.
 }
 
 

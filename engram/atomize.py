@@ -35,7 +35,7 @@ def atomize(store: Store, page_name: str, min_atom_chars: int = 120, grouper=Non
             f"in the store is the session transcript; a canonical engram that reads as coarse is a "
             f"page to rewrite, not to split.")
 
-    parts = _SECTION.split(page.body)          # [preamble, head1, body1, head2, body2,.]
+    parts = _SECTION.split(page.body)          # [preamble, head1, body1, head2, body2, ...]
     preamble = parts[0]
     sections = [(parts[i], parts[i + 1]) for i in range(1, len(parts) - 1, 2)]
     substantial = [(h, b) for h, b in sections if len(b.strip()) >= min_atom_chars]

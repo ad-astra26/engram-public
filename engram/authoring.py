@@ -20,7 +20,7 @@ DUPLICATE_FLOOR = 0.55
 SHORT_DUPLICATE_FLOOR = 0.40
 
 #: How much of the text becomes the slug. Long enough to be readable as a `[[wikilink]]`, short enough
-#: that a name is not a sentence ('s malformed-name class).
+#: that a name is not a sentence (generated names were malformed).
 _SLUG_WORDS = 8
 
 
@@ -127,7 +127,9 @@ def set_title(root: Path, page: str, title: str) -> Path:
 
 
 def set_scope(root: Path, page: str, scope: str) -> Path:
-    """Record where a page applies beyond its `projects` — (amended), the ONE writer of a page's scope."""
+    """Record where a page applies beyond its `projects`, beside the page and never in its file: the ONE
+    writer of a page's scope.
+    """
     from engram import store as _store
     from engram.chain import Chain
     if not _store.is_scope(scope):
@@ -193,8 +195,8 @@ def covers(text: str, summary: str, body: str = "") -> tuple[float, float]:
 
 def find_duplicate_full(store: Store, text: str, kind: str) -> tuple[str, float] | None:
     """The page that already covers `text`, if any — compared against EVERY page of its namespace. The
-    REFERENCE: the save's indexed check (`find_duplicate`) is audited against this in the drain ( 4),
-    and this IS the check when there is no usable index ( 3).
+    REFERENCE: the save's indexed check (`find_duplicate`) is audited against this in the drain, and
+    this IS the check when there is no usable index.
     """
     from engram import schema as _schema
     derived = set(_schema.derived_views())
@@ -212,19 +214,18 @@ def find_duplicate_full(store: Store, text: str, kind: str) -> tuple[str, float]
     return best
 
 
-#: 4 — the background audit's record of a duplicate a save's check let through (dot-named: never synced, never a
+#: the background audit's record of a duplicate a save's check let through (dot-named: never synced, never a
 #: page). One JSON line per miss: both pages and the score. The corpus fault `duplicate-missed` reads it.
 DEDUP_MISSES = ".dedup-misses.jsonl"
-#: 4 — how often the indexed check agreed with the full comparison, counted on every audited save.
+#: how often the indexed check agreed with the full comparison, counted on every audited save.
 DEDUP_AUDIT = ".dedup-audit.json"
 
 
 def find_duplicate(store: Store, text: str, kind: str, *, check: dict | None = None) -> tuple[str, float] | None:
     """The page that already covers `text`, if any — the check a SAVE makes, read from the index of what
-    the comparison reads (`dedup`). Its verdict is `find_duplicate_full`'s for every page the index
-    holds current; with no usable index it IS `find_duplicate_full`. `check`, when given, receives
-    `indexed: True` when the index answered — the save then owes the drain a full audit of this verdict
-    ( 4).
+    the comparison reads, `dedup`. Its verdict is `find_duplicate_full`'s for every page the index holds
+    current; with no usable index it IS `find_duplicate_full`. `check`, when given, receives `indexed:
+    True` when the index answered — the save then owes the drain a full audit of this verdict.
     """
     from engram import dedup as _dedup, pending as _pending, schema as _schema
     from engram.advise.core import _distinctive
@@ -270,9 +271,9 @@ def find_duplicate(store: Store, text: str, kind: str, *, check: dict | None = N
 
 
 def audit_duplicates(root, owed: list[dict]) -> dict:
-    """4 — the drain's FULL comparison for every save the indexed check passed. A page of the namespace
-    that covers the saved text and is unchanged since the check is a MISS: appended to `DEDUP_MISSES`
-    (the fault `duplicate-missed`).
+    """The drain's FULL comparison for every save the indexed check passed. A page of the namespace that
+    covers the saved text and is unchanged since the check is a MISS: appended to `DEDUP_MISSES` (the
+    fault `duplicate-missed`).
     """
     from engram import paths, schema as _schema
 
@@ -403,7 +404,7 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
             duplicate = find_duplicate(store, lede, kind, check=_check)
             if duplicate:
                 raise DuplicatePage(*duplicate)
-            if _check.get("indexed"):                  # 4 — the index answered: the drain audits it in full
+            if _check.get("indexed"):                  # the index answered: the drain audits it in full
                 _audit = {"text": lede, "kind": kind, "checked_at": _checked_at}
         name = naming.page_name(lede, max_words=_SLUG_WORDS, fallback=kind)
         path = store.pages_dir / f"{name}.md"
@@ -441,7 +442,7 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
                 _declared.append(_ref)
     if _declared:
         # MERGE, never replace: `arc.write` passes derived links of its own, and dropping them here
-        # would make this fold a silent regression of.
+        # would silently undo the arc's links to its decisions.
         _seen = list(links or [])
         links = _seen + [r for r in _declared if r not in _seen]
     # WHO wrote this, declared by the caller and stamped as derived frontmatter. The
@@ -453,13 +454,13 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
                               projects=[project or _projects.resolve_here(root)],
                               created=date.today().isoformat(), links=links, extra=_extra)
     _refuse_if_lossy(kind, values, _rendered)
-    # 1 — SAVED = WRITTEN + SEALED, before anything else and before the reply (one door).
+    # SAVED = WRITTEN + SEALED, before anything else and before the reply (one door).
     from engram import pending as _pending
     # A deliberate save REFUSES a credential. A page of kind `secret` is the door for a real one: its value was
     # sealed above, before any byte was rendered, and ciphertext is not judged as if it were a leaked value.
     _seq = _pending.write_page(path, _rendered,
                                credentials=_pending.WRITER if kind == "secret" else _pending.REFUSE)
-    # 3 — everything DERIVED is owed, never waited on: the index row, the arc's links (and with them the
+    # everything DERIVED is owed, never waited on: the index row, the arc's links (and with them the
     # superarc), the context phrases. `pending.drain` does them in a batch; recall reads this page meanwhile.
     from engram import arc as _arc_mod
     _ops, _owed = ["index"], {}

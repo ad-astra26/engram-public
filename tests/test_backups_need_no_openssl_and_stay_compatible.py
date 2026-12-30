@@ -32,8 +32,11 @@ def test_a_round_trip_in_process(tmp_path):
 
 
 def test_a_wrong_key_never_yields_the_plaintext():
-    """The claim this layer CAN keep is the one in the name: never the plaintext. The certain refusal of a
-    wrong key is the backup's MAC, checked before any byte is decrypted (`vault`, Encrypt-then-MAC).
+    """AES-CBC (openssl's `enc` format) has no authentication: a wrong key is noticed only by the PKCS#7
+    padding of the last block, which a wrong key leaves random — and ~1 in 256 times random bytes ARE
+    valid padding, so the read returns garbage instead of raising. The claim this layer CAN keep is the
+    one in the name: never the plaintext. The certain refusal of a wrong key is the backup's MAC,
+    checked before any byte is decrypted (`vault`, Encrypt-then-MAC).
     """
     plain = b"secret store bytes" * 1000
     for _ in range(20):                          # 20 fresh salts: whichever outcome each one gives is judged

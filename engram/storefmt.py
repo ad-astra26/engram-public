@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable
 
 #: The format this engine reads and writes. Bump it ONLY with a registered migration (`MIGRATIONS`) and a new pinned
-#: fingerprint (`FINGERPRINTS`) — fails otherwise.
+#: fingerprint (`FINGERPRINTS`): a test fails otherwise.
 STORE_FORMAT = 2
 FORMAT_FILE = "FORMAT"
 
@@ -70,10 +70,11 @@ SEALED_AT_SAVE_FORMAT = 2
 
 
 def _format_by_content(root: Path) -> int:
-    """a store with NO FORMAT file is the format its CONTENT shows. Format 1 → 2 changed no page type; the
+    """A store with NO FORMAT file is the format its CONTENT shows. Format 1 → 2 changed no page type; the
     one difference is that a format-1 store may hold pages and no `log` chain — exactly what
-    `chain.verify_all` reads as missing, decided from the same layout (`Store.chain_names`). Two
-    directory checks; nothing is written.
+    `chain.verify_all` reads as missing, decided from the same layout (`Store.chain_names`). Such a
+    store is format 1 and owes the sealing step; any other is format 2. Two directory checks; nothing is
+    written.
     """
     from engram.store import Store
     store = Store(root)
@@ -113,10 +114,11 @@ def write(root: Path, n: int) -> None:
 
 def stamp_created(root: Path) -> None:
     """A store that did not exist before this command and exists now was made by THIS engine: record its
-    format (kept by). The creator KNOWS the format — that is a fact; `_format_by_content` is an
-    INFERENCE, for a store no stamp names (one from before, or one made outside any command). Without
-    the stamp, a store a command made before any page was sealed (a `session-open`, then a torn 0-byte
-    page) read as format 1 and refused `repair`. Never touches a store that already has a FORMAT file.
+    format. The creator KNOWS the format — that is a fact; `_format_by_content` is an INFERENCE, for a
+    store no stamp names: one older than the FORMAT file itself, or one made outside any command.
+    Without the stamp, a store a command made before any page was sealed (a `session-open`, then a torn
+    0-byte page) read as format 1 and refused `repair`. Never touches a store that already has a FORMAT
+    file.
     """
     root = Path(root)
     if root.is_dir() and not (root / FORMAT_FILE).exists():
@@ -244,8 +246,8 @@ def sealed(root: Path) -> tuple[int | None, str | None]:
     from engram import store as _store
     from engram.chain import Chain
     fmt, migrated = None, None
-    # No `exists` test: a chain is stored per DEVICE beside its legacy path, so `chain_path` itself never exists —
-    # `Chain` reads whatever is there and answers for a chain with no events.
+    # No `exists()` test: a chain is stored per DEVICE beside its legacy path, so `chain_path` itself never exists —
+    # `Chain` reads whatever is there and answers [] for a chain with no events.
     for e in Chain(_store.Store(root).chain_path("store")).events():
         if e.kind == "store-format" and (m := re.fullmatch(r"format-(\d+)", e.page)):
             fmt = int(m.group(1))

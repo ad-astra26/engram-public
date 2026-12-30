@@ -18,9 +18,10 @@ def _path() -> Path:
 
 
 def _today() -> str:
-    """Every other day in engram is local already (`date.today`, `datetime.now`, `stats`' "today" since);
-    this one was the UTC date, so off UTC the budget's total and its per-op breakdown covered different
-    days, and the budget reset at a midnight that was not the user's.
+    """The budget's day — the MACHINE'S LOCAL day: timing follows the user's machine. Every other day in
+    engram is local already: `date.today()`, `datetime.now()`, and the "today" of `stats`; this one was
+    the UTC date, so off UTC the budget's total and its per-op breakdown covered different days, and the
+    budget reset at a midnight that was not the user's.
     """
     return datetime.now().date().isoformat()
 
@@ -110,5 +111,5 @@ def remaining(root: Path, cfg=None) -> int:
         cfg = config.load(root)
     budget = int(getattr(cfg, "llm_tokens_per_day", 0) or 0)
     if budget <= 0:
-        return 0                       # 0 means OFF, and relies on that meaning exactly this
+        return 0                       # 0 means OFF, and switching the LLM lane off relies on exactly that
     return max(0, budget - today(root))

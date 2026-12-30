@@ -1,4 +1,4 @@
-"""The advisor as its OWN supervised process — /."""
+"""The advisor as its OWN supervised process."""
 from __future__ import annotations
 
 from engram import portable as _portable
@@ -51,8 +51,8 @@ def lock_path(root: Path) -> Path:
 
 
 def _stop_previous(root: Path) -> int | None:
-    """STOP the server recorded beside this socket, before its address is taken —. Returns its pid, or
-    `None` when there was nobody to stop.
+    """STOP the server recorded beside this socket, before its address is taken. Returns its pid, or `None`
+    when there was nobody to stop.
     """
     import time
 
@@ -157,7 +157,7 @@ def _handle(conn: socket.socket, root: Path) -> None:
     except Exception as exc:                       # noqa: BLE001
         # 🔑 The FAULT travels to the caller, which is what lets the hook declare it rather than
         # guess. A server that answered "" on an error would be indistinguishable from a correct
-        # silence — the exact confusion abolished.
+        # silence: not having run must never look like having rightly said nothing.
         reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         try:
             from engram import logs as _logs
@@ -272,7 +272,7 @@ def serve(root: Path) -> int:
         # REMOVE ONLY WHAT IS STILL OURS. This unlinked whatever stood at the path, so a replaced server
         # exiting cleanly would have deleted its SUCCESSOR's socket.
         try:
-            if server.owns(path):                  # kept by the listener (inode or endpoint text)
+            if server.owns(path):                  # the listener's own test: inode or endpoint text
                 path.unlink(missing_ok=True)
             if pid_path(root).read_text(encoding="utf-8").split()[:1] == [str(os.getpid())]:
                 pid_path(root).unlink(missing_ok=True)

@@ -1,4 +1,4 @@
-""""""
+"""The ONE way a test puts a page into a store: the way the product saves one."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +16,7 @@ def write_page(path: Path | str, text: str, encoding: str = "utf-8") -> Path:
     if path.parent.name != "pages":
         raise ValueError(f"write_page writes a page: `<store>/pages/<file>.md`, not {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending.write_page(path, text, credentials=pending.WRITER)   # a fixture answers for its own text: the product's ONE door — the write and the seal
+    pending.write_page(path, text, credentials=pending.WRITER)   # a fixture answers for its own text · the product's ONE door: the write and the seal
     _leave_only_what_the_save_decided(path)
     return path
 
@@ -56,7 +56,7 @@ def hand_edit(path: Path | str, text: str, encoding: str = "utf-8") -> Path:
 
 
 def cards_on(root: Path | str) -> Path:
-    """12 — THIS STORE ASKS FOR ADVISOR CARDS, in its own `config.toml`, as a user who wants them does."""
+    """THIS STORE ASKS FOR ADVISOR CARDS, in its own `config.toml`, as a user who wants them does."""
     path = Path(root) / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     before = path.read_text(encoding="utf-8") if path.exists() else ""

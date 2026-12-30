@@ -13,8 +13,8 @@ from pathlib import Path
 OK, BAD, UNKNOWN = "✅", "❌", "⚠️"
 #: the mark of a loss nothing repaired within `quality.LOSS_WARNED_DAYS`: shown by the doctor, told to no session.
 PAST = "🕰️"
-#: Information, never a pass and never a warning: what a NEW store cannot have yet ( still holds —
-#: an empty measurement is said, and on an established store it warns).
+#: Information, never a pass and never a warning: what a NEW store cannot have yet. A miss is still
+#: declared: an empty measurement is said, and on an established store it warns.
 INFO = "ℹ️"
 #: Below this many pages a store is new, and "nothing to measure yet" is the expected state, not a fault.
 FRESH_STORE_PAGES = 25
@@ -50,8 +50,8 @@ def _is_source_checkout(pkg: Path) -> bool:
 
 
 def release_state() -> tuple[str, str]:
-    """which commit the box runs, and whether `main` has moved past it (the decision's reversal condition).
-    An INSTALLED package (pip / pipx) has no repo and no release to make: it reports the version it is.
+    """Which commit the box runs, and whether `main` has moved past it. An INSTALLED package (pip / pipx)
+    has no repo and no release to make: it reports the version it is.
     """
     import json
     from engram import release as _release
@@ -133,7 +133,7 @@ NOT_RUNNING = "the background worker is NOT RUNNING"
 
 
 def worker_not_running(root: Path, derived: dict) -> str | None:
-    """no worker process holds this store: the sentence that says so, with what starts it HERE. Else
+    """No worker process holds this store: the sentence that says so, with what starts it HERE. Else
     `None`.
     """
     import os
@@ -166,9 +166,9 @@ def daemon_row(root: Path) -> tuple[str, str, bool]:
         from engram import config as _config, lanes as _lanes
         cfg = _config.load(root)
         derived = {l: _lanes.derive_state(l, cfg) for l in _lanes.LANES}
-        # 🚨 (a2) — RENDER THE FAULT, not just the timing word. A lane starved by a full
-        # disk read `stalled` here for 16.5 h in September and never said why. A `fault` field that
-        # no surface prints is the shape: recorded, correct, and consumed by nobody.
+        # 🚨 RENDER THE FAULT, not just the timing word. A lane starved by a full
+        # disk read `stalled` here for 16.5 hours and never said why. A `fault` field that
+        # no surface prints is recorded, correct, and consumed by nobody.
         states = {l: (f"{d['state']}:{d['fault']}" if d.get("fault") else d["state"])
                   for l, d in derived.items()}
     except Exception:      # silent-ok: reports outward as UNKNOWN + a why; a health check may never assert health it lacks
@@ -203,7 +203,7 @@ FRAMING_OFF_SAID = "framing off"
 
 
 def model(root: Path) -> tuple[str, str]:
-    """is the model ON, was a KEY found, and has a call been ANSWERED? One row, from what the product
+    """Is the model ON, was a KEY found, and has a call been ANSWERED? One row, from what the product
     already knows: the profile, `llm.provider_status` and `lanes._llm_health`, the one place model
     health is decided.
     """
@@ -571,7 +571,7 @@ def recall_rate(root: Path, sample: int = 25, *, live: bool = False) -> tuple[st
             return INFO, "nothing to measure yet — a new store; recall is scored once pages declare their questions"
         return UNKNOWN, "no page declares the question it answers — nothing to score"
     pct = float(g["rate"]) * 100
-    # the MARK follows the author-worded rate ('s choice (a)); the paraphrase figure is SHOWN, never alarmed
+    # the MARK follows the author-worded rate only, a deliberate choice; the paraphrase figure is SHOWN, never alarmed
     mark = OK if pct >= 90 else (UNKNOWN if pct >= 60 else BAD)
     window = f"over 24 h, {g.get('samples', 1)} sample(s)" if g.get("samples", 1) > 1 else "one sample"
     return mark, (f"author-worded: {g['answered']}/{g['asked']} ({pct:.0f}%) {window} — the page's own question, the "
@@ -584,7 +584,7 @@ NO_EVAL_SET = "realistic questions: no set configured (`recall_eval_set`)"
 
 
 def _paraphrase_line(root: Path) -> str:
-    """the realistic case, beside the author-worded rate and never merged into it."""
+    """The realistic case, beside the author-worded rate and never merged into it."""
     from engram import config as _config, health as _health
     if not getattr(_config.load(root), "recall_eval_set", ""):
         return NO_EVAL_SET
@@ -605,7 +605,7 @@ RECALL_STALE_S = 7200.0
 
 
 def measure_recall(root: Path, sample: int = 25, *, by: str = "the slow lane") -> dict:
-    """run the 25-question sample through the real `ask` and STORE it — the slow lane calls this every
+    """Run the 25-question sample through the real `ask` and STORE it — the slow lane calls this every
     tick.
     """
     from engram import health as _health, oracle
@@ -616,7 +616,7 @@ def measure_recall(root: Path, sample: int = 25, *, by: str = "the slow lane") -
 
 
 def measure_paraphrases(root: Path) -> dict | None:
-    """the configured paraphrase set through the real `ask`, STORED — the daily run calls this."""
+    """The configured paraphrase set through the real `ask`, STORED — the daily run calls this."""
     from engram import config as _config, health as _health, oracle
     path = getattr(_config.load(root), "recall_eval_set", "")
     if not path:
@@ -626,7 +626,7 @@ def measure_paraphrases(root: Path) -> dict | None:
     return s
 
 
-#: The telemetry event only `session.ensure` writes (b) — its first row is the
+#: The telemetry event only `session.ensure` writes — its first row is the
 #: CUTOVER: before it, a host id in a session slot is history to resolve; after it, one is a defect.
 SESSION_MINTED_EVENT = "session-minted"
 
@@ -690,7 +690,7 @@ def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
         return OK, "", f"no failed or slow tool call in {MCP_CALLS_DAYS} days{answered}", ""
     top = ", ".join(f"{t}×{n}" for t, n in Counter(str(r.get("tool")) for r in counted).most_common(3))
     worst = max(float(r.get("wall_s") or 0) for r in counted)
-    # 2: the count is the fault's SHORT line; the three tools it happened to most are its detail.
+    # the count is the fault's SHORT line; the three tools it happened to most are its detail.
     short = (f"{len(timed)} engram tool call(s) timed out, {len(failed)} failed, {len(slow)} were slow in "
              f"{MCP_CALLS_DAYS} days (worst {worst:.0f} s)")
     unexplained = sum(1 for r in failed if not r.get("why"))
@@ -713,7 +713,7 @@ def mcp_calls_said(root: Path) -> tuple[str, str, str, str]:
 
 
 def identity(root: Path) -> tuple[str, str]:
-    """Does every session slot hold ENGINE's id?"""
+    """Does every session slot hold ENGINE's id? No session may be without its session id."""
     try:
         from engram import device, session, telemetry as _telemetry, work as _work
         from engram.chain import Chain
@@ -749,7 +749,7 @@ def identity(root: Path) -> tuple[str, str]:
 
 
 def told(root: Path) -> tuple[str, str]:
-    """the published health verdict, exactly as the sessions read it (`health.read`): one list, never a
+    """The published health verdict, exactly as the sessions read it (`health.read`): one list, never a
     second.
     """
     from engram import health as _health
@@ -775,7 +775,7 @@ def config_projects(root: Path) -> tuple[str, str]:
 
 
 def store_format(root: Path) -> tuple[str, str]:
-    """the store's format against this engram's, and the last migration with its backup."""
+    """The store's format against this engram's, and the last migration with its backup."""
     from engram import storefmt
     try:
         fmt = storefmt.read(root)
@@ -809,8 +809,8 @@ INSTALL_COMMAND = ("irm https://engram.is/install.ps1 | iex" if os.name == "nt"
                    else "curl -fsSL https://engram.is/install.sh | sh")
 
 
-#: ( item 23) — a page over the answer budget opens with one line for EVERY section, and nothing
-#: bounds that list. A list over one answer divided by this is the deferral's tripwire: the row then says so.
+#: A page over the answer budget opens with one line for EVERY section, and
+#: nothing bounds that list. A list longer than one answer divided by this gets a row that says so.
 SECTION_LIST_OVER = 4
 SECTION_LIST_UNBOUNDED = "engram does not bound this list yet"
 
@@ -919,7 +919,7 @@ def report(root: Path, *, recall_live: bool = False) -> int:
             ("format", *store_format(root)),             # what the engine may read, and the last migration
             ("sections", *section_lists(root)),
             ("config", *config_projects(root)),         # what an older `config-set` damaged
-            ("disk", *disk(root)),                       # above the daemon, see `disk`
+            ("disk", *disk(root)),                       # above the daemon, see `disk()`
             ("owner", *store_owner(root)),
             ("daemon", *worker[:2]), ("cron", *cron(root)),     # a frozen watchdog line
             ("model", *model(root)),                     # is it on, has it a key, has it answered
@@ -941,7 +941,8 @@ def report(root: Path, *, recall_live: bool = False) -> int:
     from engram import exits as _exits, quality as _quality
     past: list = []
     waiting: list = []                                  # finished sessions the hourly cycle is about to page
-    faults = _quality.faults(root, past=past, waiting=waiting)
+    noted: list = []                                    # what happened below the level that warns
+    faults = _quality.faults(root, past=past, waiting=waiting, noted=noted)
     if faults:
         print("\n  📉 corpus quality")
         for f in faults:
@@ -950,9 +951,9 @@ def report(root: Path, *, recall_live: bool = False) -> int:
         print(f"\n  {PAST} lost more than {_quality.LOSS_WARNED_DAYS} days ago — no longer a warning to any session, kept here")
         for f in past:
             _fault_row(PAST, f)
-    if waiting:                                         # information, never a red row, and no exit code
+    if waiting or noted:                                # information, never a red row, and no exit code
         print()
-        for f in waiting:
+        for f in waiting + noted:
             _fault_row(INFO, f)
     # The `verdict` row says how many warnings every session opens with; each is SAID here, so a reader never meets a
     # bare name. Those the corpus block above already printed are not repeated.
@@ -983,7 +984,7 @@ def session_now(root: Path) -> tuple[str, str]:
         where = f"project `{project}`" if project else "NO PROJECT — writes cannot be scoped"
         return (OK if project else BAD), f"{sid[:8]} sealed · {where} · SessionStart fired"
     except Exception as exc:                              # noqa: BLE001
-        # reported outward AND recorded. Returning the message tells THIS
+        # Reported outward AND recorded. Returning the message tells THIS
         # caller; the log is what turns a failure that keeps happening into a countable
         # one, which is exactly what `doctor` reports as *swallowed in the last 24h*.
         from engram import logs as _logs
@@ -1010,7 +1011,7 @@ def owed_now(root: Path, project: str = "") -> tuple[str, str]:
         head = re.sub(r"\*\*|`", "", head).replace("\n", " ").strip()
         return UNKNOWN, f"{len(owed)} open promise(s) on `{project}` — first: {head[:120]}"
     except Exception as exc:                              # noqa: BLE001
-        # reported outward AND recorded. Returning the message tells THIS
+        # Reported outward AND recorded. Returning the message tells THIS
         # caller; the log is what turns a failure that keeps happening into a countable
         # one, which is exactly what `doctor` reports as *swallowed in the last 24h*.
         from engram import logs as _logs
@@ -1025,7 +1026,7 @@ def ledger_now(root: Path) -> tuple[str, str]:
         from engram.chain import Chain
         from engram.store import Store
 
-        claims = _cli._active_claims(root)       # clause 8: claims under the session holding them now
+        claims = _cli._active_claims(root)       # claims under the session holding them now
         if not claims:
             return UNKNOWN, "no live work claims — nobody has claimed anything, including you"
         conts = _work.live_contention(root, claims)      # the shared-checkout rule AND the configured threshold
@@ -1036,7 +1037,7 @@ def ledger_now(root: Path) -> tuple[str, str]:
                          f"you touch it")
         return OK, f"{len(claims)} live claim(s), no contention"
     except Exception as exc:                              # noqa: BLE001
-        # reported outward AND recorded. Returning the message tells THIS
+        # Reported outward AND recorded. Returning the message tells THIS
         # caller; the log is what turns a failure that keeps happening into a countable
         # one, which is exactly what `doctor` reports as *swallowed in the last 24h*.
         from engram import logs as _logs

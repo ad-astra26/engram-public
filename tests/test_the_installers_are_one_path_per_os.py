@@ -89,7 +89,9 @@ def test_uninstall_runs_engram_uninstall_and_keeps_the_store(path):
 
 @pytest.mark.parametrize("path", [SH, PS], ids=lambda p: p.name)
 def test_an_installer_never_hides_an_interactive_step(path):
-    """`engram init` asks a question when a person is there. It must run with its output live."""
+    """`engram init` asks a question when a person is there. Captured — `$(...)`, `2>&1 | ...` — the
+    question is invisible and the install looks hung. It must run with its output live.
+    """
     code = _code(path)
     assert "engram init" in code or "$engram init" in code
     for ln in code.splitlines():
@@ -99,8 +101,9 @@ def test_an_installer_never_hides_an_interactive_step(path):
 
 
 def test_the_windows_installer_sends_every_program_a_person_must_see_to_the_host():
-    """A call is either shown (`| Out-Host`) or explicitly discarded (`*> $null`, `| Out-Null`) — never
-    silently captured.
+    """Inside `Install-Engram`, a program's output is the function's return value unless it goes to
+    `Out-Host`. A call is either shown (`| Out-Host`) or explicitly discarded (`*> $null`, `| Out-Null`)
+    — never silently captured.
     """
     import re
     for ln in _code(PS).splitlines():

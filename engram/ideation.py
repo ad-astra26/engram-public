@@ -48,7 +48,7 @@ def record_idea(root: Path, text: str, origin: str, project: str,
     _pending.write_page(page, "---\n" + "\n".join(fm) + "\n---\n" + body, credentials=_pending.REFUSE)
 
     Chain(store.chain_path("idea")).append("idea", name, content_hash(f"{origin}:{text}"))
-    # 7: an idea was NEVER indexed at write; now its row is owed
+    # an idea was NEVER indexed at write; now its row is owed
     _pending.owe_index(root, name)
     return page
 
@@ -83,7 +83,7 @@ _SYNTH_PROMPT = (
 
 
 def synthesize(root: Path, llm_fn=None, limit: int = 5) -> list[Candidate]:
-    """Propose lightly-synthesised candidates across related ideas. unless explicitly enabled."""
+    """Propose lightly-synthesised candidates across related ideas. `[]` unless explicitly enabled."""
     from engram import config, links, telemetry
 
     cfg = config.load(root)
@@ -106,11 +106,11 @@ def synthesize(root: Path, llm_fn=None, limit: int = 5) -> list[Candidate]:
             texts = "\n".join(f"- {ideas[n].summary}" for n in sorted(pair))
             prompt = _SYNTH_PROMPT.format(n=2, ideas=texts)
             # the INJECTED path must state its op too, or the policy sees it only on
-            # the default path — the same half-wiring that left `counted` swallowing it.
+            # the default path — the same half-wiring that left `counted()` swallowing it.
             answer = llm_fn(prompt, "synthesize") if llm_fn else _default_llm(prompt, root)
             text = (answer or "").strip().lstrip("- ").strip()
             if not text or text.upper().startswith("NONE"):
-                continue                # a non-answer is not a synthesis ('s lesson)
+                continue                # a non-answer is not a synthesis: one was once sealed as a page
             out.append(Candidate(id=content_hash(" ".join(sorted(pair)))[:12], text=text,
                                  sources=sorted(pair)))
             if len(out) >= limit:

@@ -60,7 +60,7 @@ def _hard_wrap(text: str) -> list[str]:
 
 
 def split(text: str) -> list[str]:
-    """Split `text` into focused blocks, or if it is already focused enough to leave alone."""
+    """Split `text` into focused blocks, or `[]` if it is already focused enough to leave alone."""
     body = text.strip()
     if len(body) <= COARSE_THRESHOLD:
         return []

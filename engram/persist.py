@@ -32,7 +32,7 @@ def systemd_unit(root: Path, interp: str | None = None) -> str:
         "[Service]\n"
         "Type=simple\n"
         f"ExecStart={_interp(interp)} -m engram.cli daemon\n"   # cadence AND store: config
-        # the daemon — and every lane child, which inherits it — starts on the RELEASE, never the working tree.
+        # The daemon — and every lane child, which inherits it — starts on the RELEASE, never the working tree.
         f"Environment=PYTHONPATH={_release_path()}\n"
         "Restart=always\nRestartSec=30\n"
         # DERIVED from config, the one home. A literal here was a second
@@ -182,7 +182,7 @@ def has_systemd_user() -> bool:
 
 def _read_crontab() -> str:
     if not shutil.which("crontab"):
-        return ""          # no cron on this host (common beside systemd — reads it there): nothing to read
+        return ""          # no cron on this host (common beside systemd, where it is read too): nothing to read
     r = subprocess.run(["crontab", "-l"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else ""
 
@@ -284,7 +284,7 @@ def install(root: Path, *, systemd: bool | None = None, unit_dir: Path | None = 
         run(["systemctl", "--user", "enable", "--now", "engram.service"])
         # 🚨 systemd supervises now, so NO crontab watchdog line may stay: one left by an earlier
         # non-systemd install is a second supervisor (an old one decides liveness itself and restarts the daemon every
-        # 5 minutes — 's loop). Removed only when there is one, and SAID.
+        # 5 minutes). Removed only when there is one, and SAID.
         text = (read_crontab or _read_crontab)()
         old = [ln for ln in text.splitlines() if WATCHDOG_MARKER in ln]
         if old:

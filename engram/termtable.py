@@ -24,8 +24,8 @@ class OwnCounts(dict):
 
 
 class TermTable:
-    """`add(terms)` counts one page; `of(terms)` answers for one page's terms; `sorted_items` streams the
-    whole table in term order; `close` ends it. One writer, one thread, one build.
+    """`add(terms)` counts one page; `of(terms)` answers for one page's terms; `sorted_items()` streams the
+    whole table in term order; `close()` ends it. One writer, one thread, one build.
     """
 
     def __init__(self, directory: Path):
@@ -66,7 +66,7 @@ class TermTable:
         return self._db.execute("SELECT COUNT(*) FROM df").fetchone()[0]
 
     def sorted_items(self):
-        """Every `(term, count)`, in the order `sorted` gives the terms (code points: the table's own key
+        """Every `(term, count)`, in the order `sorted()` gives the terms (code points: the table's own key
         order).
         """
         yield from self._db.execute("SELECT term, n FROM df ORDER BY term")

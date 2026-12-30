@@ -1,4 +1,4 @@
-"""THE CONTEXT — the top-level knowledge object, and it HAS engrams. ·."""
+"""THE CONTEXT — the top-level knowledge object, and it HAS engrams."""
 from __future__ import annotations
 
 import hashlib
@@ -32,7 +32,7 @@ def normalise(ask: str) -> str:
 
 
 def ask_hash(ask: str) -> str:
-    """An interpretation's own hash — the O(1) exact-repeat key (Q1 R5)."""
+    """An interpretation's own hash — the O(1) exact-repeat key."""
     return hashlib.sha256(normalise(ask).encode("utf-8")).hexdigest()[:16]
 
 
@@ -112,7 +112,8 @@ class Context:
                         disputed[a["engram"]] = a["disputed"]
             c.interpretations.append(Interpretation(
                 ask=raw["ask"], hash=raw.get("hash", ""), answers=answers, disputed=disputed,
-                # absent on every node written before — reads back as `{}`, never as an error
+                # absent on every node written before a link could carry a proposal: reads back
+                # as `{}`, never as an error
                 proposed={k: v for k, v in (raw.get("proposed") or {}).items() if isinstance(v, dict)},
                 at=raw.get("at", ""), tool=raw.get("tool", ""), cmd=raw.get("cmd", ""),
                 raw=raw.get("raw", ""), src=raw.get("src", c.src)))
@@ -267,7 +268,7 @@ def _index_lookup(root: Path, ask_hash: str, engrams: list[str]) -> "tuple[str |
     return (exact, target)
 
 
-# ── THE WRITE RULE (Q1 R1) — deterministic, no similarity threshold ───────────────────────────────
+# ── THE WRITE RULE — deterministic, no similarity threshold ───────────────────────────────
 
 #: WHERE a session's active question is pinned. Derived state, safe to delete: losing it costs one
 #: session's Read-matching until its next ask, never a wrong answer.
@@ -392,7 +393,7 @@ def remember(root: Path, ask: str, engrams: list[str], *, src: str = SRC_PROMPT,
     return target.id
 
 
-#: The no-LLM failsafe report (Q1 R4). A GENERATED file, rewritten from the nodes every cycle and
+#: The no-LLM failsafe report. A GENERATED file, rewritten from the nodes every cycle and
 #: never hand-edited — so it cannot drift from the state it describes. **State lives in one place;
 #: reports are generated from it.**
 DISPUTES_REPORT = "context_disputes.txt"
@@ -468,7 +469,7 @@ def render_disputes(root: Path) -> int:
                              f"    ask: {i.ask}\n"
                              f"    {VERDICT_MARK} {verdict}")
     p = Path(root) / DISPUTES_REPORT
-    # ⚠️ The old header said "Do not hand-edit", which D3 reverses: this file is now the
+    # ⚠️ The old header said "Do not hand-edit", and that is reversed: this file is now the
     # EDIT SURFACE for a human or an agent. It is still GENERATED — the node stays the source of
     # truth — so edits are applied back with `engram judge --apply`, not read from here at runtime.
     header = ("# DISPUTED context links — a dispute is a SUSPICION, not a verdict.\n"
@@ -506,7 +507,7 @@ def remember_failure(root: Path, ask: str, *, src: str = SRC_FAILURE, scrub=None
     """Record a FAILED ask — a context node whose interpretation has an **EMPTY `answers` list**."""
     if not is_a_human_ask(ask):
         return None                        # the harness typed it, not a person
-    # the other door: a failed ask that is MARKUP is a live question nobody
+    # The other door: a failed ask that is MARKUP is a live question nobody
     # asked, and it enters the same graph with an empty `answers` list.
     from engram import naming as _naming
     if not _naming.is_meaningful_ask(ask):
@@ -531,7 +532,7 @@ def remember_failure(root: Path, ask: str, *, src: str = SRC_FAILURE, scrub=None
 
 
 def stamp_attempt(root: Path, node_id: str, by: str, result: str, at: str = "") -> bool:
-    """Record on the durable node that work was attempted — Q6 's *"delete the bulk, keep a stamp"*."""
+    """Record on the durable node that work was attempted: the bulk is deleted, a stamp is kept."""
     for c in all_contexts(root):
         if c.id != node_id:
             continue
@@ -543,7 +544,7 @@ def stamp_attempt(root: Path, node_id: str, by: str, result: str, at: str = "") 
 
 
 def _refresh_index(root: Path) -> None:
-    """Keep derived index in step with the nodes. Never raises — it is a cache, not a fact."""
+    """Keep the derived context index in step with the nodes. Never raises — it is a cache, not a fact."""
     try:
         build_index(root)
     except Exception as exc:
@@ -578,8 +579,7 @@ def score(ctx: Context, query_tokens: set[str]) -> tuple[float, Interpretation |
 INDEX_NAME = "index-context.md"
 
 #: One row per INTERPRETATION, tab-separated: the unit that matches is the interpretation, never the
-#: node (*"matching happens per INTERPRETATION, never per node"*), so the index is keyed the
-#: way it is read.
+#: node, so the index is keyed the way it is read.
 _ROW = "{ask_hash}\t{node_id}\t{src}\t{answers}\t{keys}"
 
 
@@ -602,7 +602,7 @@ def build_index(root: Path) -> int:
 
 
 def _read_index(root: Path) -> list[tuple[str, str, str, list[str], set[str]]]:
-    """`[(ask_hash, node_id, src, answers, keys)]`, or when there is no index yet."""
+    """`[(ask_hash, node_id, src, answers, keys)]`, or `[]` when there is no index yet."""
     p = index_path(root)
     if not p.exists():
         return []
@@ -638,7 +638,7 @@ def siblings(root: Path, name: str, limit: int = 5) -> list[tuple[str, int]]:
 
 
 def find_by_ask_hash(root: Path, ask: str) -> tuple[str, str] | None:
-    """`(node_id, src)` for an EXACT repeat of `ask`, via the derived index — O(1) fast path."""
+    """`(node_id, src)` for an EXACT repeat of `ask`, via the derived index: the O(1) fast path."""
     h = ask_hash(ask)
     for row_hash, node_id, src, _answers, _keys in _read_index(root):
         if row_hash == h:

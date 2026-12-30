@@ -4,7 +4,8 @@ $EngramPublicRepo = 'git+https://github.com/ad-astra26/engram-public.git'
 
 function Install-Engram {
   # INSIDE A FUNCTION, everything a program prints is the function's RETURN VALUE unless it is sent to the host: init's
-  # whose output a person must see is piped to Out-Host; Python is unbuffered so its lines appear as they happen.
+  # question and doctor's report were collected into `$ok` and never shown. Every program whose output a
+  # person must see is piped to Out-Host; Python is unbuffered so its lines appear as they happen.
   $env:PYTHONUNBUFFERED = '1'
   # engram prints UTF-8; through Out-Host PowerShell decodes it with the console's code page (OEM 852 on a Czech
   # Windows), which garbled every dash and mark. UTF-8 for the length of the install; the user's setting comes back.
@@ -33,7 +34,7 @@ function Install-Engram {
   $Root   = if ($env:ENGRAM_INSTALL_DIR) { $env:ENGRAM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\engram' }
   $BinDir = Join-Path $Root 'bin'
 
-  # 1. Python 3.11.4+ ------------------------------------------------------------------------------
+  # -- 1. Python 3.11.4+ ------------------------------------------------------------------------------
   # Windows ships an "App Execution Alias" python.exe under WindowsApps that only opens the Store. It is on
   # PATH and it is NOT Python, so a candidate is skipped by its path and then RUN, never trusted by name.
   function Find-Python {
@@ -69,7 +70,7 @@ function Install-Engram {
   }
   OK "python: $py"
 
-  # 2. the engine, in its own venv (no admin rights; the system Python is never touched) -------------
+  # -- 2. the engine, in its own venv (no admin rights; the system Python is never touched) -------------
   # One spelling for extras on a URL: `name[extras] @ url` (`url[extras]` is rejected by pip). The name is the
   # DISTRIBUTION, engram-ai-memory, not the command.
   if ($Repo -match '://') { $Spec = "engram-ai-memory[sync,secrets] @ $Repo" } else { $Spec = "$Repo[sync,secrets]" }
@@ -142,14 +143,15 @@ function Install-Engram {
   if ($LASTEXITCODE -ne 0) { Die "engram was installed but does not run: $engram" }
   OK "engine: $ver ($engram)"
 
-  # 3. the store, its self-test, and the background worker ------------------------------------------
+  # -- 3. the store, its self-test, and the background worker ------------------------------------------
   # LIVE, never captured: `init` asks one question when a person is at the console (how to tell projects apart), and a
+  # captured prompt is invisible: the install looks hung. CI has no console to ask.
   $env:ENGRAM_INSTALLER = '1'      # init then leaves the Claude Code steps to us, instead of listing them as to-do
   & $engram init | Out-Host
   if ($LASTEXITCODE -ne 0) { Die "'engram init' failed (above)." }
   OK "store: $(& $engram store-path)"
 
-  # 4. Claude Code: the MCP server (user scope, the bare name `engram`) and the plugin ---------------
+  # -- 4. Claude Code: the MCP server (user scope, the bare name `engram`) and the plugin ---------------
   if (Get-Command claude -ErrorAction SilentlyContinue) {
     Say 'Registering with Claude Code...'
     & claude mcp remove engram -s user *> $null
@@ -168,6 +170,7 @@ function Install-Engram {
     Warn 'Claude Code (the claude command) was not found. After installing it, run this installer again.'
   }
 
+  # -- 5. what is installed, read back -----------------------------------------------------------------
   Write-Host ''
   & $engram doctor | Out-Host
   $global:LASTEXITCODE = 0   # doctor's red rows are not an install failure (no Claude Code yet, say); failures throw above

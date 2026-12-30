@@ -266,7 +266,7 @@ def hook_failures(root: Path) -> "list[str] | None":
 
 
 #: Fault name → its note. A fault's sentence that names `engram doctor <name>` has an entry here, and every entry is
-#: named by its fault's sentence ( holds both ways).
+#: named by its fault's sentence; a test holds both ways.
 NOTES = {
     "disk": disk,
     "unreadable-pages": unreadable_pages,

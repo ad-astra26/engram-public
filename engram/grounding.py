@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-#: The token shape. `.` and are INSIDE the class on purpose — `twitterapi.io`, `docs_audit.py`,
+#: The token shape. `.` and `-` are INSIDE the class on purpose — `twitterapi.io`, `docs_audit.py`,
 #: `fail-safe` and `t2/t3-specific` are single distinctive terms and splitting them destroys exactly
 #: the evidence grounding is looking for. Trailing punctuation is stripped afterwards (see `terms`).
 WORD = re.compile(r"[a-z0-9][a-z0-9_./-]{3,}")

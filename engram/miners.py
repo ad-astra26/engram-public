@@ -5,7 +5,7 @@ import re
 
 from pathlib import Path
 
-#: What a repair records on the durable node, so a second device does not redo it (Q6 's stamp).
+#: The stamp a repair records on the durable node, so a second device does not redo it.
 BY_DELETION, BY_FAILED_ASK, BY_REFINE = "deletion-reconciler", "failed-ask-miner", "refine-miner"
 #: The GAP route: a failed ask that nothing answers, distilled from its own evidence.
 BY_GAP = "gap-miner"
@@ -68,7 +68,7 @@ def reconcile_deletions(root: Path) -> dict:
                 interp.answers = kept
                 interp.disputed = {k: v for k, v in interp.disputed.items() if k in kept}
             if had_answers and not kept:
-                out["orphaned"] += 1                 # a live question with no answer — Q3 's shape
+                out["orphaned"] += 1                 # a live question with no answer
         if changed:
             _context.save(root, node)
     if out["repointed"] or out["dropped"]:
@@ -179,13 +179,13 @@ def fill_gap(root: Path, record: dict, distil=None) -> dict | None:
 # ── 3 · REFINE — propose links from CO-CITATION, and let usage ratify ─────────────────────────────
 
 #: the predicate moved to `naming.is_meaningful_ask` and the guard moved to the
-#: DOOR (`context.remember`). This deferral keeps the producer refusing the rows already on disk —
-#: means the 83 that exist are not going anywhere.
-from engram.naming import is_meaningful_ask  # noqa: E402 (one home, re-exported)
+#: DOOR (`context.remember`). This deferral keeps the producer refusing the rows already on disk:
+#: decay never destroys, so the 83 that exist are not going anywhere.
+from engram.naming import is_meaningful_ask  # noqa: E402  (one home, re-exported)
 
 
 def propose_links(root: Path, min_strength: int = 2) -> int:
-    """Suggest `answers` edges from observed co-citation. — *"the daemon PROPOSES; usage RATIFIES."*"""
+    """Suggest `answers` edges from observed co-citation: the daemon PROPOSES; usage RATIFIES."""
     from engram import context as _context
     from engram.links import observed_strength
     from engram.store import Store
@@ -225,7 +225,7 @@ def propose_links(root: Path, min_strength: int = 2) -> int:
     return queued
 
 
-# ── THE DRAIN — one dispatcher, in Q3 's order ─────────────────────────────────────────────────
+# ── THE DRAIN — one dispatcher, the daemon's queues in order ───────────────────────────
 
 def drain(root: Path, record: dict, propose=None, llm_fn=None,
           deadline: float | None = None) -> tuple[int, dict | None]:
@@ -269,7 +269,7 @@ def _distil_for(llm_fn):
 
 
 def _stopped_at_the_deadline(fstats: dict, who: str, sid: str):
-    """what a framing pass that stopped at the cycle's deadline returns, or `False` when it did not."""
+    """What a framing pass that stopped at the cycle's deadline returns, or `False` when it did not."""
     if not (fstats.get("deadline_stop") and fstats.get("remaining")):
         return False
     if not fstats.get("judged"):
@@ -312,18 +312,21 @@ def _dispatch(root: Path, record: dict, propose, llm_fn, _commands, _queue,
         page = (root / "pages" / f"{(record.get('subject') or {}).get('frame', '')}.md")
         if not page.exists():
             return 0, {"by": "frame-distil", "result": "frame is gone"}
+        _said: dict = {}
         with _llm.availability_scope() as _endpoint:
-            made = _frames.distil(root, page, (record.get("subject") or {}).get("project", ""), llm_fn=llm_fn)
-        if not _endpoint["unavailable"]:                    # a refusal never counts
+            made = _frames.distil(root, page, (record.get("subject") or {}).get("project", ""), llm_fn=llm_fn,
+                                  said=_said)
+        # a refusal never counts. Nor does a distillation that did not try (`why` is empty).
+        if made or (_said.get("why") and not _endpoint["unavailable"]):
             _frames.record_framing_attempt(root, page.stem, wrote=1 if made else 0,
-                                           key=_frames.DISTIL_ATTEMPTS_KEY)
+                                           key=_frames.DISTIL_ATTEMPTS_KEY, why=_said.get("why", ""))
         return 0, {"by": "frame-distil", "result": f"wrote {made.stem}" if made else "earned no kind"}
     if rtype == _queue.SESSION_TO_FRAME:
         from engram import frames as _frames
         from engram.store import Store as _Store
         subject = record.get("subject") or {}
         sid, project = subject.get("session", ""), subject.get("project", "")
-        # clause 5: a JOINED page is framed up to its head — read off the page, the one home of that fact.
+        # a JOINED page is framed up to its head — read off the page, the one home of that fact.
         through = _frames.through_of(_Store(root), sid) if sid else ""
         if not sid or not _frames.needs_framing(root, _Store(root), sid, through=through):
             return 0, {"by": "session-framer", "result": "already framed"}
@@ -440,7 +443,7 @@ def bearing_excerpt(page, question: str, *, width: int = 700,
 
 
 def adjudicate_dispute(root: Path, record: dict, llm_fn=None) -> dict | None:
-    """Ask the model whether a disputed link is genuinely wrong. `Q1 R4` stage 4."""
+    """Ask the model whether a disputed link is genuinely wrong."""
     from engram import context as _context
     subject = record.get("subject") or {}
     if subject.get("kind") != "context" or not subject.get("id"):
@@ -469,8 +472,8 @@ def adjudicate_dispute(root: Path, record: dict, llm_fn=None) -> dict | None:
 
     verdict = ""
     try:
-        # a one-word verdict — 's original case, and the op keeps its budget SMALL
-        # so a slow model cannot stall the lane.
+        # a one-word verdict, the case a short timeout is right for, and the op keeps
+        # its budget SMALL so a slow model cannot stall the lane.
         verdict = (llm_fn(VERDICT_PROMPT.format(
             question=question, engram=engram, excerpt=excerpt,
             evidence=record.get("before_context", "")), "dispute") or "").strip().upper()

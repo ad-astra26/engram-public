@@ -43,9 +43,9 @@ _EVIDENCED_METHODS = {"traced", "tested"}
 _HOOK_STDIN_TIMEOUT_S = 2.0
 
 HARVEST_WINDOW_BYTES = 262_144
-#: A failed result whose call fell outside the window. A2 pairs its budget with a counted
-#: degrade for the same reason: a heuristic whose misses are counted HAS a reversal condition; one
-#: whose misses are invisible does not.
+#: A failed result whose call fell outside the window. `capture` pairs its budget with a counted
+#: degrade for the same reason: a heuristic whose misses are counted HAS a reversal
+#: condition; one whose misses are invisible does not.
 HARVEST_MISS_EVENT = "harvest-window-miss"
 #: What a tool record says when the end-of-turn pass rebuilt a call that did NOT fail and that its own hook never
 #: recorded. Its `output` then has the transcript's shape, not the hook's.
@@ -55,9 +55,9 @@ RECOVERED_AT_END_OF_TURN = "end-of-turn"
 PRE_COMPACT_EVENT = "pre-compact"
 CAPTURE_BUDGET_S = 25.0
 
-#: Emitted when `capture` abandoned a turn. reversal condition reads the COUNT of these
-#: (`telemetry.summary["capture_degraded"]`), so recording without aggregating would leave the
-#: condition unmeasurable — the same pairing `arc.DEGRADED_EVENT` has.
+#: Emitted when `capture` abandoned a turn. In normal operation these mean its budget is too tight,
+#: and that is read from their COUNT (`telemetry.summary()["capture_degraded"]`), so recording without
+#: aggregating would leave the condition unmeasurable — the same pairing `arc.DEGRADED_EVENT` has.
 CAPTURE_DEGRADED_EVENT = "capture-degraded"
 
 CAPTURE_SEEDED_EVENT = "capture-seeded"
@@ -84,7 +84,7 @@ def _payload_dict(payload: str | None) -> dict:
 
 
 def _hook_session(root: Path, hook: dict, host: str | None = None, *, terminal: str | None = None) -> str:
-    """THE DOOR, from a hook — every hook entrypoint's FIRST act, before any session-keyed write ( c)."""
+    """THE DOOR, from a hook — every hook entrypoint's FIRST act, before any session-keyed write."""
     from engram.advise import adapters as _adapters
     ad = _adapters.get(terminal)
     host = host or ad.host_session_id(hook)
@@ -134,7 +134,7 @@ def _hook_stdin() -> dict:
 def cmd_reindex(root: Path) -> int:
     store = Store(root)
     # `engram reindex` is an EXPLICIT, human-invoked rebuild — it builds everything, transcripts
-    # included ( option D defers those only on the automatic write path).
+    # included: those are deferred only on the automatic write path.
     # and it makes EVERY derived view current — first what saves still owe (links, context, their rows).
     from engram import pending as _pending
     _pending.drain(root)
@@ -175,7 +175,8 @@ def cmd_init(root: Path, profile: str | None = None, projects: str | None = None
     store.pages_dir.mkdir(parents=True, exist_ok=True)
     if not (Path(root) / _storefmt.FORMAT_FILE).exists():
         # a NEW store is this engram's format; one that predates the FORMAT file is stamped what its CONTENT
-        # shows (`storefmt.read`) — never current by default, which would skip the migrations it owes.
+        # shows, through `storefmt.read` — never current by default, which would skip the migrations
+        # it owes.
         _storefmt.write(root, _storefmt.read(root) if existed else _storefmt.STORE_FORMAT)
     cfg = root / "config.toml"
     from engram import config as _config_mod
@@ -320,7 +321,7 @@ GAP_QUERY_MAX = 200
 
 
 def _record_gap(store: Store, query: str) -> None:
-    """Name a recall MISS ( Stage 3, C9)."""
+    """Name a recall MISS."""
     from engram import secrets, telemetry
 
     metrics: dict = {"query_len": len(query)}
@@ -335,8 +336,12 @@ def _record_gap(store: Store, query: str) -> None:
 def answer(root: Path, query: str, k: int | None = None,
            from_advisor: bool = False, frames: bool = False,
            threads: bool = False, kinds=None, *, text: bool = False) -> "router.AskResult":
-    """BOTH `engram ask` (CLI) and the `engram_ask` MCP tool go through here, so a query seals a cite
-    however it arrives — one product path, not two.
+    """The SHARED ask product path: index-first retrieval + seal one `cite` per surfaced page — the
+    tamper-evident substrate the `used` axis derives from. The count can never exceed what the log
+    witnessed, though the axis measures DISTINCT QUESTIONS, deduplicated by `(page, query)` at read
+    time, not calls; only a targeted recall counts as fired usefully. BOTH `engram ask` (CLI) and the
+    `engram_ask` MCP tool go through here, so a query seals a cite however it arrives — one product
+    path, not two.
     """
     store = Store(root)
     kk = config.load(root).ask_default_k if k is None else k
@@ -356,7 +361,7 @@ def answer(root: Path, query: str, k: int | None = None,
     chain = Chain(store.log_path)
     for name in result.citations:
         # the slot carries the session, so `pulled` can be DERIVED from sealed offers
-        # cites instead of self-reported by the agent. Slot 0 is unchanged — `used` keys on it.
+        # + cites instead of self-reported by the agent. Slot 0 is unchanged — `used` keys on it.
         chain.append("cite", name, cites.slot(content_hash(query), session.current(root)))
         from engram.keys import remember_context
         remember_context(store, name, query)
@@ -365,8 +370,8 @@ def answer(root: Path, query: str, k: int | None = None,
         if _hit is not None:
             _ctx_active.set_active(root, session.current(root), _hit[0])
     if from_advisor:
-        # `pulled` stage. A cite alone cannot say whether the read was prompted by a CARD or was a
-        # cold ask, and that ambiguity is what made the advisor's usefulness unmeasurable — see
+        # The funnel's `pulled` stage. A cite alone cannot say whether the read was prompted by a CARD
+        # or was a cold ask, and that ambiguity is what made the advisor's usefulness unmeasurable — see
         # `ledger.PULL`. Attribution comes from the card's own pull command, so it is OBSERVED.
         from engram.advise import ledger as _ledger
         for name in result.citations:
@@ -410,7 +415,8 @@ def _record_recall(store: Store, query: str, result: "router.AskResult") -> None
 
     cf = _grep_counterfactual(store, query)
     # the recall HOME, never telemetry: telemetry rotates, and a rotated recall row was a key the
-    # index stopped learning (2 of 167 read). Same fields; `recalls.EVENT` is the `event` they carry.
+    # index stopped learning: 2 of 167 rows were read. Same fields; `recalls.EVENT` is the `event`
+    # they carry.
     recalls.record(store, {
         "query": _scrub_query(query),
         "cited": list(result.citations),
@@ -458,9 +464,7 @@ def cmd_oracle(root: Path, kind: str = "", limit: int = 0) -> int:
 
 
 def _ask_session(root: Path, wanted: str, *, text: bool = False) -> int:
-    """`ask --session <id|prefix>` — the pages of ONE CONVERSATION, across its continuation chain ( stage
-    2).
-    """
+    """`ask --session <id|prefix>` — the pages of ONE CONVERSATION, across its continuation chain."""
     from engram.chain import Chain as _Chain
     known = [s.id for s in session.sessions_from(_Chain(Store(root).chain_path("session")))]
     exact = [s for s in known if s == wanted]
@@ -475,8 +479,8 @@ def _ask_session(root: Path, wanted: str, *, text: bool = False) -> int:
         print(f"ask --session: no pages for {wanted!r}"
               f"{' (unknown session)' if not matches else ''}", file=sys.stderr)
         return 0
-    # `_budgeted` is the ONE home for the pull's ceiling (12,000 chars, and it SAYS when it
-    # cut) — a second cap here would be a fitted constant nobody could argue with.
+    # `_budgeted` is the ONE home for the pull's ceiling: 12,000 chars, and it SAYS when it cut
+    # — a second cap here would be a fitted constant nobody could argue with.
     from engram.router import _budgeted
     from engram.store import parse_page as _parse_page
     _labels = Store(root).labels()                                  # one read, every row's complete label
@@ -492,7 +496,7 @@ def _ask_session(root: Path, wanted: str, *, text: bool = False) -> int:
 
 
 def _answer_line(store: "Store", name: str, label: str) -> str:
-    """9 — ONE LINE OF AN ANSWER TO A QUESTION: `[[name]] · kind · project — label`."""
+    """ONE LINE OF AN ANSWER TO A QUESTION: `[[name]] · kind · project — label`."""
     from engram import store as _store
     path = store.page_path(name)
     fm = _store.frontmatter_of(path) if path else {}
@@ -518,9 +522,9 @@ def cmd_ask(root: Path, query: str, k: int | None = None, from_advisor: bool = F
     cited = set(result.citations)
     for name in result.citations:
         print(_answer_line(_answered, name, labels.get(name, "")))
-        # 🚨 `ask` is a PULL when asked to be. Beneath the citation, never
-        # instead of it: the names are what the default surface promises and refused an
-        # unbounded body injection at 79% of a 56 KB payload, so this is an EXPLICIT verb.
+        # 🚨 `ask` is a PULL when asked to be. Beneath the citation, never instead of it: the
+        # names are what the default surface promises, and an unbounded injection was refused once, when a copy of
+        # the index was 79% of a 56 KB session start. So this is an EXPLICIT verb.
         if text and (body := result.bodies.get(name)):
             print(body if body.endswith("\n") else body + "\n")
         try:
@@ -572,8 +576,8 @@ def cmd_signature(root: Path, page: str) -> int:
         table = _segments.signature_table(turns, _adapters.get(None).is_machine_turn, _floor)
         if not table:
             # a TRUE zero, not a failed measurement: the page has turns, and no segment in it
-            # carries the assistant prose a frame needs. Said as such, exit 0 ( refuses only the
-            # case where there was nothing to measure).
+            # carries the assistant prose a frame needs. Said as such, exit 0: only the case where there was
+            # nothing to measure is refused.
             print(f"{hits[0].name}: {len(turns)} turns -> 0 candidates (no segment has {_floor} chars of "
                   f"assistant prose) — nothing for the drafter, no model call")
             return 0
@@ -671,7 +675,7 @@ def _tool_verdict(store, root: Path, request, already, *, semantic_of):
             # the path is evidence, never the query
             return verdict, backend_q, sem_q, {"scored": "question", "question": question}
     elif request.checkpoint == schema.PRE_READ:
-        # COST guard: no question and nothing worth matching, so return before reading any
+        # The COST guard: no question and nothing worth matching, so return before reading any
         # index or scoring any row. This fires on every `Read`, the most frequent tool call there is.
         return core.Verdict(None, core.SILENCE_NO_CANDIDATE), "", [], {"scored": "question", "question": None}
 
@@ -700,7 +704,7 @@ def cmd_advise(root: Path, terminal: str | None, from_stdin: bool, context: str 
         if session_id is None:
             session_id = _hook_session(root, _payload_dict(payload), terminal=terminal)
             if not session_id:
-                return 0          # (f): the door counted it; an advise for no session seals nothing session-keyed
+                return 0          # the door counted it; an advise for no session seals nothing session-keyed
         try:
             from engram import advisor_server as _adv
 
@@ -741,7 +745,7 @@ def cmd_advise(root: Path, terminal: str | None, from_stdin: bool, context: str 
 
 
 def _advise_failure(store: Store, root: Path, request, adapter, emit, measure: bool = False) -> int:
-    """at an UNEXPECTED ENVIRONMENT FAILURE, what engram holds, BEFORE the agent reasons about it."""
+    """At an UNEXPECTED ENVIRONMENT FAILURE, what engram holds, BEFORE the agent reasons about it."""
     from collections import Counter as _Counter
     from engram import schema as _schema, superarc as _superarc, arc as _arc_page
     from engram.advise import core as _core, failure as _failure, ledger as _ledger
@@ -762,7 +766,7 @@ def _advise_failure(store: Store, root: Path, request, adapter, emit, measure: b
     lines = ["engram: " + " · ".join(f"{n} {k}" for k, n in sorted(counts.items())) + " match this failure · "
              + f"`engram_ask('{ask}')`"]
     lines += [f"- [[{h}]]" + (f" — {labels[h]}" if labels.get(h) else "") for h in hits]
-    # (e) — the walk climbs from THIS SESSION's arc to its project's superarc, so both are the session's
+    # the walk climbs from THIS SESSION's arc to its project's superarc, so both are the session's
     # project; `request.project` is the cwd's, which only scoped the match above.
     session_project = session.project_for_session(root, request.session_id or "")
     if session_project:
@@ -896,7 +900,7 @@ def _cmd_advise_inner(root: Path, terminal: str | None, from_stdin: bool, contex
             _hit = context_mod.find_by_ask_hash(root, request.context)
             if _hit is not None:
                 context_mod.set_active(root, request.session_id, _hit[0])
-    # 2 — ONE DELIVERY for everything this run says: the notices, then the card. Before a tool call that is one
+    # ONE DELIVERY for everything this run says: the notices, then the card. Before a tool call that is one
     # JSON object; plain text printed beside it made the whole output plain, and none of it arrived.
     _said = adapter.emit_said(_notes, verdict.card if rendered else None, request.checkpoint, request.event)
     if _said:
@@ -966,7 +970,7 @@ _OPEN_THREADS = 4
 def _last_session_arc(store: Store, project: str, entries: list | None = None) -> tuple[str, list[str]]:
     """`(arc page name, lines)` — what the LAST session of this project did, and what is next."""
     from engram import arc as _arc_mod          # the ONE home of `LINKED_KINDS`
-    # B: find the arc through the INDEX, then read that ONE file — not the corpus.
+    # Find the arc through the INDEX, then read that ONE file — not the corpus.
     arcs = [p for p in (store.index_entries() if entries is None else entries)
             if p.kind == "arc" and project in (p.projects or [])]
     if not arcs:
@@ -1070,7 +1074,7 @@ def _carry_promise(root, arc_name: str, _arc_lines: list[str], sid: str) -> str:
     if not _arc_kind.is_a_promise(nxt, _arc_kind.source_in(_raw, "next")):
         return ""
     try:
-        if not sid:                               # the door could not answer ( f)
+        if not sid:                               # the door could not answer
             return ""
         chain = Chain(Store(root).chain_path("work"))
         if any(page == arc_name for page, _promise in _work_mod.carried_of(chain, sid)):
@@ -1086,7 +1090,7 @@ def _carry_promise(root, arc_name: str, _arc_lines: list[str], sid: str) -> str:
 
 
 def _owed_across_sessions(root, project: str, top: int = 3, skip: str = "") -> list[str]:
-    """The superarc's OWED + DEFERRED, as session-start lines. when the project has no arcs."""
+    """The superarc's OWED + DEFERRED, as session-start lines. `[]` when the project has no arcs."""
     from engram import superarc as _superarc
     page = Path(root) / "pages" / f"{_superarc.page_name(project)}.md"
     if not page.exists():
@@ -1142,7 +1146,7 @@ def _snip(text: str, limit: int = 150) -> str:
 
 
 def _last_session_line(store: Store, project: str, entries, current: str, cwd: str) -> str:
-    """the header line: the project's LAST session (not this one), when its arc ended, and the commits that
+    """The header line: the project's LAST session (not this one), when its arc ended, and the commits that
     landed in this repo since. `""` when the project has no earlier arc.
     """
     import re as _re
@@ -1217,7 +1221,7 @@ def cmd_session_start(root: Path, project: str) -> int:
     # the card LEADS with every current fault of every subsystem.
     try:
         from engram import health as _health
-        out[1:1] = [ln + "\n" for ln in _health.card_lines(root, _sid or "")]   # 4: what the card lists counts as told
+        out[1:1] = [ln + "\n" for ln in _health.card_lines(root, _sid or "")]   # what the card lists counts as told
     except Exception as exc:                      # noqa: BLE001 — never break a session open
         from engram import logs as _logs
         _logs.swallowed("health", "leading the card with the faults", exc, advisory=False)
@@ -1516,7 +1520,7 @@ def cmd_repair(root: Path, dry_run: bool = False) -> int:
 def _real_attestations(store: Store) -> set[tuple[str, str]]:
     """(page, content_hash) pairs carrying a REAL attestation — a `method` above `inferred-self`, bound to
     that exact content. The daemon's `verify` SNAPSHOTS are on the log, not here, so they never back a
-    `verified:` claim (this is the split that kills the false green).
+    `verified:` claim: without this split a planted `verified:` was backed after one daemon tick.
     """
     events = Chain(store.chain_path("attest")).events()
     refuted = {(e.page, e.content_hash) for e in events if e.kind == "refute"}
@@ -1560,7 +1564,7 @@ def _commit_resolves(sha: str) -> bool:
 
 
 def _commit_reverted(sha: str) -> bool:
-    """Has a later commit REVERTED this one? ( — the decay trigger.)"""
+    """Has a later commit REVERTED this one? That is the decay trigger."""
     import subprocess
     if not sha:
         return False
@@ -1573,7 +1577,9 @@ def _commit_reverted(sha: str) -> bool:
 
 
 def _evidence_resolves(method: str, evidence: str | None) -> bool:
-    """The weaker methods carry no pointer, so they always resolve."""
+    """A byte-authority attestation is refused unless its evidence pointer resolves: nothing load-bearing
+    may rest on a claim nobody checked. The weaker methods carry no pointer, so they always resolve.
+    """
     if method not in _EVIDENCED_METHODS:
         return True
     if not evidence:
@@ -1593,7 +1599,10 @@ def _evidence_resolves(method: str, evidence: str | None) -> bool:
 
 
 def _source_line_hash(evidence: str) -> str:
-    """Empty if unreadable — evidence already resolved at attest time, so this is belt-and-braces."""
+    """The content-hash of the exact source LINE an attestation cites by `file:line`, recorded at attest
+    time so the auto-runner can detect when that source moves and mark the page `stale`. Empty if
+    unreadable — evidence already resolved at attest time, so this is belt-and-braces.
+    """
     path, _, line = evidence.rpartition(":")
     try:
         lines = Path(path).read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -1673,7 +1682,7 @@ def cmd_session_open(root: Path, sid: str | None, project: str | None, at: str |
             from engram import logs as _logs
             _logs.swallowed("session", "recording where a session begins in its transcript", exc)
     project_now = session.project_for_session(root, minted)
-    # The terminal's own id is not on this line (the session's record keeps it as its alias, and
+    # The terminal's own id is not on this line: the session's record keeps it as its alias, and
     # no reader of the line used it — 44 of its 101 characters, at every start and after every compaction.
     banner = f"session-open {minted} [{project_now}]"
     if hook and str(hook.get("source") or "") == "compact":
@@ -1699,7 +1708,7 @@ def cmd_session_open(root: Path, sid: str | None, project: str | None, at: str |
 
 
 def _contexts_learned(root: Path, sid: str) -> int:
-    """How many contexts this session added — 's K9 accretion number."""
+    """How many contexts this session added: the accretion number."""
     try:
         from engram import context as _context
         from engram.chain import Chain
@@ -1717,7 +1726,7 @@ def _contexts_learned(root: Path, sid: str) -> int:
 
 
 def _flush_sync_before_shutdown(root: Path) -> None:
-    """get this session's work onto the transport NOW, not within `sync_poll_interval`."""
+    """Get this session's work onto the transport NOW, not within `sync_poll_interval`."""
     try:
         from engram import control
         if control.call(root, "sync-now") is not None:
@@ -1749,10 +1758,10 @@ def cmd_session_end(root: Path, sid: str | None = None, transcript: str | None =
 def end_session(root: Path, sid: str, transcript: str | None = None, *, project: str | None = None,
                 at: str | None = None) -> int:
     """THE SESSION TEARDOWN for a session ALREADY RESOLVED — what `session-end` does once it knows the id.
-    🔑: the daemon's drain (`endings.drain`) calls this with the id a request's OWN alias resolved, never
+    🔑 The daemon's drain (`endings.drain`) calls this with the id a request's OWN alias resolved, never
     through the door, so it can never close a session found by the caller's ancestry.
     """
-    # 🚨 (e) — the transcript page is THIS SESSION's, filed under the project its open sealed, never the
+    # 🚨 the transcript page is THIS SESSION's, filed under the project its open sealed, never the
     # directory `SessionEnd` fired from. A session no open sealed a project for (pre-door) is `unassigned`: the one
     # reserved name for "no project" — this read `project or "unknown"` at the page write, a second name for it.
     project = project or session.project_for_session(root, sid) or _projects.UNASSIGNED
@@ -1830,7 +1839,7 @@ def _end_conversation(root: Path, sid: str, project: str, _ts: str, *,
         for _m in _members:
             # ONCE per session, checked inside the chain's lock: a second end, or a crash-door
             # recovery racing a clean end, adds nothing. *Closed because it continued* is NOT
-            # written — the `session-continues` link already says it ( clause 5).
+            # written — the `session-continues` link already says it.
             _sc.append_unless("session-close", _m, "", _ts,
                               present=lambda evs, _m=_m: any(
                                   ev.kind == "session-close" and ev.page == _m for ev in evs))
@@ -1838,7 +1847,9 @@ def _end_conversation(root: Path, sid: str, project: str, _ts: str, *,
 
 
 def _close_arcs(root: Path, members, closing_at: str) -> None:
-    """Only a session that already has an arc gets one (the close owes none by itself)."""
+    """Each closing member's arc is refreshed ONE last time, with `ended` = the close stamp about to be
+    sealed. Only a session that already has an arc gets one (the close owes none by itself).
+    """
     from engram import arc as _arc
     for _m in members:
         try:
@@ -1853,7 +1864,7 @@ def _close_arcs(root: Path, members, closing_at: str) -> None:
 def cmd_digest_session(root: Path, sid: str, project: str | None) -> int:
     """Render ONE session's discussion page from OUR TRACE — the single mechanic."""
     from engram import digest as _digest_mod
-    # 🚨 (e) — the page is THAT session's, under the project its open sealed. This child is spawned by
+    # 🚨 the page is THAT session's, under the project its open sealed. This child is spawned by
     # ANOTHER session's catchup, in that hook's cwd, so the cwd here names whoever ran catchup — never this session.
     # A session no open sealed a project for (pre-door) is `unassigned`, as at `session-end`.
     project = project or session.project_for_session(root, sid) or _projects.UNASSIGNED
@@ -1905,7 +1916,8 @@ UNRECOVERABLE_NOTE = (
 
 def _fill_trace_from_events(session_id: str, events: list) -> int:
     """Append a vendor transcript's events to OUR trace — the ONE translator step (vendor format in, our
-    format out), shared by `repair_empty_page` and 's catch-up. Returns the events appended.
+    format out), shared by `repair_empty_page` and the catch-up of a pageless session with no trace.
+    Returns the events appended.
     """
     from engram import trace as _trace
     for e in events:
@@ -1916,9 +1928,9 @@ def _fill_trace_from_events(session_id: str, events: list) -> int:
 
 
 def _fill_trace_from_transcript(root: Path, rec, chain) -> int:
-    """a pageless over session with no trace: fill its trace from the host transcript, when one exists and
-    its alias is its own (a transcript shared by several sessions would land whole on each). Returns the
-    events appended.
+    """A session that is over, with no page and no trace: fill its trace from the host transcript, when one
+    exists and its alias is its own (a transcript shared by several sessions would land whole on each).
+    Returns the events appended.
     """
     if not rec.alias or sum(1 for s in session.sessions_from(chain) if s.alias == rec.alias) != 1:
         return 0
@@ -1975,17 +1987,18 @@ def repair_empty_page(root: Path, session_id: str, project: str, vendor: Path) -
 
 def cmd_session_catchup(root: Path, transcript: str | None = None, cap: int = 3) -> int:
     """SessionStart: digest recent transcripts a crashed SessionEnd MISSED — so capture survives a
-    crash/kill, not just a clean exit. Makes "mandatory" actually true ('s reversal condition).
+    crash/kill, not just a clean exit. Makes "mandatory" actually true: killed sessions skip SessionEnd,
+    and this is the sweep that answers it.
     """
     hook = {} if transcript else _hook_stdin()
     from engram import trace as _trace
     chain = Chain(Store(root).chain_path("session"))
     known = {x.id: x for x in session.sessions_from(chain)}
-    # (c) — as a HOOK, through the door (it may be the first of `SessionStart`'s concurrent hooks to
+    # as a HOOK, through the door (it may be the first of `SessionStart`'s concurrent hooks to
     # arrive); by hand (`--transcript`), a person at a CLI, resolved by ancestry and never minted.
     live = _hook_session(root, hook) if not transcript else session.current(root)
     # *captured* has ONE home. A page a CHECKPOINT rendered is not a capture: a session that died after
-    # one still has a tail only its trace holds, and skipping it here was.
+    # one still has a tail only its trace holds, and skipping it here left that session unrecovered.
     from engram import digest as _digest_captured
     have = _digest_captured.captured_sessions(Store(root))
     from engram import quality as _quality
@@ -2005,7 +2018,7 @@ def cmd_session_catchup(root: Path, transcript: str | None = None, cap: int = 3)
         if not _m:
             continue
         # The page's own `projects:` first (it is that page being rebuilt); else ITS session's sealed project
-        # ( e) — never `"unknown"`, a second name for `unassigned`, which is what a session with neither is.
+        # — never `"unknown"`, a second name for `unassigned`, which is what a session with neither is.
         repair_empty_page(root, _m.group(1), (_pm.group(1).strip() if _pm else
                                               session.project_for_session(root, _m.group(1)) or _projects.UNASSIGNED),
                           vendor=Path(transcript) if transcript else Path("/nonexistent"))
@@ -2014,7 +2027,7 @@ def cmd_session_catchup(root: Path, transcript: str | None = None, cap: int = 3)
         print(f"session-catchup: triaged {_triaged} empty page(s) — see `engram doctor`")
 
     n = catch_up_sessions(root, live, cap)
-    if n:       # a non-event is not told (116 of 117 of these lines said "0 missed session(s)"
+    if n:       # a non-event is not told: 116 of 117 of these lines said "0 missed session(s)"
         print(f"session-catchup: {n} missed session(s) queued for digest [{session.project_for_session(root, live)}]")
     return 0
 
@@ -2053,7 +2066,7 @@ def backfill_prompts_plan(root: Path) -> "tuple[dict, dict, dict]":
 
 
 def cmd_backfill_prompts(root: Path, apply: bool = False) -> int:
-    """`engram backfill-prompts [--apply]` — page every session no page holds from 's own prompts."""
+    """`engram backfill-prompts [--apply]` — page every session no page holds from your own prompts."""
     import collections
     from engram import digest as _digest
     todo, projects, _real = backfill_prompts_plan(root)
@@ -2080,7 +2093,7 @@ def cmd_backfill_prompts(root: Path, apply: bool = False) -> int:
 
 
 def catch_up_sessions(root: Path, live: "str | None", cap: int, *, spawn=None) -> int:
-    """Page every session that is OVER and has no page naming it, newest first, up to `cap` —. Returns how
+    """Page every session that is OVER and has no page naming it, newest first, up to `cap`. Returns how
     many.
     """
     from engram import digest as _digest_captured, trace as _trace
@@ -2105,7 +2118,7 @@ def catch_up_sessions(root: Path, live: "str | None", cap: int, *, spawn=None) -
 
 
 def _has_had_a_turn(root: Path, sid: str) -> bool:
-    """has this session said or done anything yet? Its trace holds a turn, read to the first one only."""
+    """Has this session said or done anything yet? Its trace holds a turn, read to the first one only."""
     from engram import trace as _trace
     rec = session.record_of(Chain(Store(root).chain_path("session")), sid)
     ids = {sid, getattr(rec, "alias", "") or ""} - {""}
@@ -2113,9 +2126,7 @@ def _has_had_a_turn(root: Path, sid: str) -> bool:
 
 
 def _active_claims(root: Path) -> list:
-    """The live work claims, each under the session that holds it NOW — clause 8's ONE home for the
-    question.
-    """
+    """The live work claims, each under the session that holds it NOW: the ONE home for the question."""
     return work.active_claims(Chain(Store(root).chain_path("work")), _open_sessions(root),
                               session.heads_of(Chain(Store(root).chain_path("session"))))
 
@@ -2133,7 +2144,9 @@ def _presumed_dead_sessions(root: Path) -> dict[str, str]:
 
 
 def cmd_capture(root: Path) -> int:
-    """RECORD ONE TURN OF THE SESSION, whole. The hook that makes true."""
+    """RECORD ONE TURN OF THE SESSION, whole. The hook that makes it true that the hooks ARE the
+    transcript.
+    """
     try:
         from engram import trace as _trace
         hook = _hook_stdin()
@@ -2180,7 +2193,7 @@ def cmd_capture(root: Path) -> int:
 
 
 def _capture_at_close(root: Path, sid: str, transcript: str) -> None:
-    """capture the session's transcript tail AT ITS CLOSE, before its page is rendered from the trace."""
+    """Capture the session's transcript tail AT ITS CLOSE, before its page is rendered from the trace."""
     import threading as _threading
     _done: list[bool] = []
 
@@ -2272,8 +2285,8 @@ def _capture_one_pass(root: Path, sid: str, transcript_path: str) -> list[str]:
     if prior is None:
         seeded = adapter.complete_end(transcript_path, 0)
         _trace.set_position(transcript_path, seeded)
-        # a capture that skipped bytes is a MISS of that session's capture; the row names it, since
-        # 's reversal condition asks which session's `SessionStart` never reached `session-open`.
+        # a capture that skipped bytes is a MISS of that session's capture; the row names it, since a
+        # non-zero count of these means some session's `SessionStart` never reached `session-open`.
         _telemetry.record_degraded(_Store(root), CAPTURE_SEEDED_EVENT, session=sid,
                                    reason="no-position", skipped_bytes=seeded)
         return []
@@ -2325,7 +2338,7 @@ def _digest_utc(at: str):
 
 
 def _conversation_open_utc(root: Path, sid: str):
-    """when `sid`'s conversation opened (`session.conversation_open`), as UTC; `None` when unknown."""
+    """When `sid`'s conversation opened (`session.conversation_open`), as UTC; `None` when unknown."""
     from engram.store import Store as _Store
     return _digest_utc(session.conversation_open(Chain(_Store(root).chain_path("session")), sid))
 
@@ -2363,7 +2376,7 @@ def _harvest_tool_outcomes(root: Path, sid: str, transcript_path: str | None,
     _opened = _conversation_open_utc(root, sid)     # a verdict said before the conversation is not its own
     with Path(transcript_path).open("rb") as _fh:
         if _start:
-            _fh.seek(_start)                   # binary: a TextIOWrapper.seek takes only a tell cookie
+            _fh.seek(_start)                   # binary: a TextIOWrapper.seek takes only a tell() cookie
         _raw = _fh.read(max(0, end - _start))
     _off = _start
     for _bline in _raw.split(b"\n"):
@@ -2421,7 +2434,7 @@ def _harvest_tool_outcomes(root: Path, sid: str, transcript_path: str | None,
             seen.add(tuid)
             n += 1
     if _missed:
-        # ⛔ COUNTED, never silent. This is the number 's reversal condition reads: if it is
+        # ⛔ COUNTED, never silent. This is the number the window is judged by: if it is
         # ever non-zero in normal operation, 256 KB is too small and the margin was wrong.
         _telemetry.record_degraded(_Store(root), HARVEST_MISS_EVENT, session=sid,
                                    missed=_missed, window_bytes=HARVEST_WINDOW_BYTES, start=_start)
@@ -2434,7 +2447,7 @@ def cmd_work_claim(root: Path, sid: str | None, project: str | None,
     if sid is None or project is None:                 # hook mode — read the CC payload
         hook = _hook_stdin()
         from engram.advise import adapters as _adapters
-        sid = sid or _adapters.get().host_session_id(hook)   # (a): the adapter reads it
+        sid = sid or _adapters.get().host_session_id(hook)   # the adapter reads it
         _cwd_project = _project_of_hook(root, hook)
         project = project or ""
     sid = session.current(root, sid)
@@ -2493,7 +2506,7 @@ def cmd_work_auto(root: Path, sid: str | None, project: str | None, at: str | No
     if not sid:
         print("work-auto: the hook payload named no session — no claim recorded", file=sys.stderr)
         return 0
-    # cl.6 / (e) — a claim is recorded under the SESSION's project, as `work-claim` records it,
+    # a claim is recorded under the SESSION's project, as `work-claim` records it,
     # never the cwd's: a claim filed under the directory you stand in is invisible to the ledger looking at the session.
     # `""` (a pre-door session that sealed none) stays `""`: the cwd would be a guess about whose work this is.
     project = project or session.project_for_session(root, sid)
@@ -2630,7 +2643,7 @@ def cmd_note(root: Path, chain: str, text: str) -> int:
         return 2
     if chain == "idea":
         # The idea chain ALREADY has a recallable surface — `engram idea` writes a page with the
-        # honest `origin:` attribution refuses to guess. So this stays a plain sealed append:
+        # honest `origin:` attribution, never a guessed one. So this stays a plain sealed append:
         # page-ifying it here would give idea pages a SECOND definition with no origin.
         try:
             _secrets.refuse(text)      # this row keeps the note's first words, and no page write stands behind it
@@ -2644,7 +2657,7 @@ def cmd_note(root: Path, chain: str, text: str) -> int:
         return 0
     from engram import procedural, projects as _projects
     # A PERSON typed this in their project directory, so ambient resolution is correct here — and
-    # requires it to be said at the call site rather than hidden as a writer fallback.
+    # it has to be said at the call site rather than hidden as a writer fallback.
     try:
         page = procedural.record_note(root, chain, text, project=_projects.resolve_here(root), writer="operator")
     except _secrets.CredentialRefused as exc:          # refused at the page write, before the chain row
@@ -2699,7 +2712,9 @@ def cmd_bootstrap(root: Path, source: str | None, project: str | None = None) ->
 
 
 def cmd_suggest_links(root: Path, backend: str, threshold: float | None = None) -> int:
-    """An operator tuning it on their own corpus needs the knob the measurement used."""
+    """`--threshold` is exposed because the right value is CORPUS-DEPENDENT, not universal. An operator
+    tuning it on their own corpus needs the knob.
+    """
     from engram.links import suggest_links
     for a, b, score in suggest_links(Store(root), threshold=threshold, backend=backend):
         print(f"{score:.3f}  [[{a}]] ~ [[{b}]]")
@@ -2726,7 +2741,7 @@ def cmd_queue_framing(root: Path, days: int, project: str | None, limit: int | N
 
 
 def cmd_project_assign(root: Path, sid: str, project: str) -> int:
-    """`engram project assign <session> <project>` — give a session its project after the fact ( g)."""
+    """`engram project assign <session> <project>` — give a session its project after the fact."""
     from engram import exits as _exits
     sid, project = (sid or "").strip(), (project or "").strip()
     if not any(s.id == sid for s in session.sessions_from(Chain(Store(root).chain_path("session")))):
@@ -2759,7 +2774,7 @@ def cmd_project_assign(root: Path, sid: str, project: str) -> int:
 def cmd_repair_projects(root: Path, bad: str | None, dry_run: bool = True, merge: str | None = None,
                         restore: str | None = None, drop: str | None = None) -> int:
     """Re-attribute pages the basename rule mis-filed — or, explicitly, merge one project name into
-    another, undo one run, or drop a registry name ( (i)).
+    another, undo one run, or drop a registry name.
     """
     # `_projects`, the alias this file uses for it everywhere else: `_p` is also `paths` further down, and
     # `check_wiring` keys aliases per FILE, so `_p.restore` was credited to the wrong module.
@@ -3116,7 +3131,9 @@ def _semver(v: str) -> tuple[int, ...]:
 
 
 def _fetch(url: str, attempts: int = 3) -> str:
-    """A 404 is an answer, not a failure, and is never retried."""
+    """GET `url`, retried: one slow TLS handshake is not "GitHub is unreachable". A 404 is an answer, not a
+    failure, and is never retried.
+    """
     import time as _time
     import urllib.error
     import urllib.request
@@ -3148,8 +3165,8 @@ def _changes_between(changelog: str, here: str, target: str) -> list[str]:
 
 
 def _release_format(tag: str) -> int:
-    """The store format a release declares. A release from before has no `engram/storefmt.py` (404): format
-    1.
+    """The store format a release declares. A release from before stores had a format version has no
+    `engram/storefmt.py` (404): format 1.
     """
     import re
     import urllib.error
@@ -3237,7 +3254,7 @@ UNINSTALL_NO_STORE_SAID = "There is no store at"
 
 
 def _delete_all_paths(root: Path) -> "list[tuple[Path, str]]":
-    """what `--delete-all` deletes ON THIS MACHINE, by path, and only what is there: the store, the private
+    """What `--delete-all` deletes ON THIS MACHINE, by path, and only what is there: the store, the private
     home (this machine's keys and settings) and THIS store's own snapshots (`vault.backup_dir`: one
     folder for each store, so another store's snapshots are never in it). Read BEFORE anything is
     removed: the snapshot folder is named by the store's own identity and settings. A store that is gone
@@ -3363,7 +3380,7 @@ def cmd_sync_push(root: Path, to: str) -> int:
         print(f"engram sync-push: {exc}")
         return 2
     except WriteRefused as exc:
-        # 🚨. Before this, a suspended account got an uncaught `HTTPError` traceback — the product
+        # 🚨 Before this, a suspended account got an uncaught `HTTPError` traceback — the product
         # telling a paying customer their bill lapsed by printing a stack trace. The server's sentence
         # is printed VERBATIM: it knows the state, the amount and the dates, and we do not.
         print(f"engram sync-push: the server refused this write.\n  {exc}")
@@ -3391,7 +3408,7 @@ def cmd_sync_pull(root: Path, frm: str) -> int:
           f"{len(r['conflicts'])} conflict(s) · {len(r['refused'])} refused · {len(r['missing'])} missing")
     if r.get("tiers"):
         # The ladder's rungs, named. "could not merge" and "genuinely overlapped" are different facts
-        # and a single conflict count cannot tell them apart ('s shape).
+        # and a single conflict count cannot tell them apart.
         print("  ladder: " + " · ".join(f"{k}={v}" for k, v in sorted(r["tiers"].items())))
     for rel in r["conflicts"]:
         print(f"  ! conflict (kept YOUR copy, nothing discarded): {rel}")
@@ -3416,9 +3433,9 @@ def cmd_sync_status(root: Path) -> int:
     if s["last_error"]:
         print(f"  last error  : {s['last_error']}")
 
-    # 🔑, the TERMINAL half. The same `identity` functions the dashboard calls, so the name and
-    # the pattern a user sees here are the ones they see in the browser — identical because both are
-    # derived from the account id, not because two surfaces were kept in step by hand.
+    # 🔑 The terminal's half of showing a device's name. The same `identity` functions the dashboard calls,
+    # so the name and the pattern a user sees here are the ones they see in the browser — identical because both
+    # are derived from the account id, not because two surfaces were kept in step by hand.
     account_id = s.get("account_id") or ""
     if account_id:
         print()
@@ -3475,7 +3492,7 @@ def _clear_the_screen() -> None:
 
 
 def _show_and_confirm_phrase(phrase: str, seed: bytes, stream, *, what: str) -> bool:
-    """Show the phrase, then confirm it by POSITION — and ONE implementation."""
+    """Show the phrase, then confirm it by POSITION, in ONE implementation."""
     from engram.sync import recovery
 
     print("\n  ╭─ YOUR RECOVERY PHRASE ─────────────────────────────────────────────╮")
@@ -3571,7 +3588,7 @@ def _found_the_vault(root: Path, dest: str, account_id: str, stream) -> bool:
     try:
         tp = transport.from_uri(dest)
     except Exception as exc:           # noqa: BLE001 — a refused or unknown endpoint, not a vault
-        # lands here for a plaintext remote, and that refusal is CORRECT —
+        # A plaintext remote is refused and lands here, and that refusal is CORRECT —
         # report it rather than asking for a phrase we could not use anyway.
         print(f"\nengram signup: no vault was created — {exc}", file=sys.stderr)
         return False
@@ -3693,7 +3710,7 @@ def cmd_signup(root: Path, account_service: str | None = None, stdin=None,
     _store_sync_credentials(out)
 
     # 🔑 FOUND THE VAULT, with the phrase this machine minted. Until this runs, the
-    # recovery phrase opens nothing: the first push would found a vault through `ensure`/`create`
+    # recovery phrase opens nothing: the first push would found a vault through `ensure()`/`create()`
     # with no recovery member, and `engram login` on a second machine could never work.
     dest = _cfg.load(root).sync_transport
     vault_ok = _found_the_vault(root, dest, account_id, stream) if dest else False
@@ -3829,7 +3846,7 @@ def cmd_login(root: Path, account_service: str | None = None, stdin=None,
         return 1
 
     # the URI carries nothing identifying, and the code is typed rather than clicked.
-    # fingerprint is rendered by the shared block, so signup cannot lose it again.
+    # The fingerprint is rendered by the shared block, so signup cannot lose it again.
     on_wait = _announce_the_device(grant, lead="Now approve this machine in your browser:")
 
     try:
@@ -4055,7 +4072,7 @@ def _write_arc(root: Path, project: str | None, did: str | None, next_: str | No
                   ", silently, and the losing session was left with no page at all.",
                   file=sys.stderr)
             return 2
-    # 🚨 / (e) — the arc is NAMED by the SESSION's project, the one the `Stop` gate looks it up
+    # 🚨 the arc is NAMED by the SESSION's project, the one the `Stop` gate looks it up
     # under. From the cwd, an `arc-so-far` sent from another directory filed the arc where no gate would ever find it.
     # A session no open sealed a project for (pre-door) is `unassigned` — the one reserved name for "no project".
     project = project or session.project_for_session(root, session_id) or _projects.UNASSIGNED
@@ -4134,12 +4151,13 @@ def cmd_guard(root: Path) -> int:
         payload = _hook_stdin()
     except Exception:                    # silent-ok: no payload ⇒ nothing to judge ⇒ allow
         return 0
-    # 2 — THIS BASH CALL STARTS NOW. The after-command hook (`cmd_observe`) reads the stamp to know which commits
+    # THIS BASH CALL STARTS NOW. The after-command hook (`cmd_observe`) reads the stamp to know which commits
     # the call created: sessions share a repository, and the call's own window is what says whose commit it is.
     try:
         from engram import work as _work_stamp
         _work_stamp.stamp_call(str(payload.get("tool_use_id") or ""))
-    except Exception as exc:             # noqa: BLE001 — a stamp may never stop the gate; without one 's rule stands
+    except Exception as exc:             # noqa: BLE001 — a stamp may never stop the gate;
+        # without one a commit is told from the command's words
         from engram import logs as _logs
         _logs.swallowed("work", "stamping the start of a Bash call", exc, advisory=True)
     verdict = _guard.decide(payload)
@@ -4261,9 +4279,10 @@ def cmd_arc_refresh(root: Path, sid: str, project: str) -> int:
 
 
 def cmd_turn_end(root: Path, emit=print) -> int:
-    """`engram turn-end` — the `Stop` hook's: a costly or repeated failure this turn is offered a PREFILLED
-    save, as non-blocking `additionalContext` (Claude Code 2.1.295); one reminder at most. Never raises,
-    always 0.
+    """`engram turn-end` — at the `Stop` hook: a costly or repeated failure this turn is offered a
+    PREFILLED save, once and with no reminder. It goes out as `additionalContext`, which Claude Code
+    2.1.295 returns with the turn's blocking errors: the turn goes on with the offer in front of the
+    agent. Never raises, always 0.
     """
     try:
         hook = _hook_stdin()
@@ -4271,11 +4290,11 @@ def cmd_turn_end(root: Path, emit=print) -> int:
             return 0                                # the vendor's anti-loop contract, as `arc-gate` honours it
         from engram.advise import adapters as _adapters, failure as _failure
         adapter = _adapters.get(None)
-        sid = _hook_session(root, hook)               # (c) — the door, first
+        sid = _hook_session(root, hook)               # the door, first
         if not sid:
-            return 0                                  # (f): the door counted it; nothing session-keyed is written
-        # (e) — the save it prefills is THIS SESSION's, so its scope is the session's project, never the
-        # directory the `Stop` happened to fire from. `""` (a pre-door session) matches no project-scoped page.
+            return 0                                  # the door counted it; nothing session-keyed is written
+        # The save it prefills is THIS SESSION's, so its scope is the session's project, never the directory the
+        # `Stop` happened to fire from. `""` (a pre-door session) matches no project-scoped page.
         project = session.project_for_session(root, sid) or None
         steps = adapter.turn_steps(adapter.transcript_tail(hook.get("transcript_path")))
         text = _failure.turn_end(Store(root), steps, sid, project)
@@ -4296,7 +4315,7 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
         if hook.get("stop_hook_active"):
             return 0
         from engram import arc as _arc_mod
-        sid = _hook_session(root, hook)           # (c) — the door, first
+        sid = _hook_session(root, hook)           # the door, first
         if not sid:
             return 0                              # unattributable: silent beats misattributed
         _arc_mod.turn_ended(root, sid)
@@ -4343,7 +4362,7 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
             from engram.advise import adapters as _adapters
             reason = _arc_mod.draft(root, sid, project, finished,
                                     short=_arc_mod.told(root, sid, _arc_mod.TOLD_BLOCK))
-            _arc_mod.block_asked(root, sid)          # 4: the block is its own ask
+            _arc_mod.block_asked(root, sid)          # the block is its own ask
             emit(_adapters.get().emit_text(reason, "Stop"))
             return 0
     except Exception as exc:                      # noqa: BLE001 — a hook may never break the session
@@ -4353,7 +4372,7 @@ def cmd_arc_gate(root: Path, project: str | None, emit=print) -> int:
 
 
 def _checkpoint_at_compaction(root: Path, project: str | None) -> str:
-    """the terminal is about to compact: record the boundary in engram's OWN trace and enqueue ONE
+    """The terminal is about to compact: record the boundary in engram's OWN trace and enqueue ONE
     `session-checkpoint`. Nothing is rendered or framed here — a 40 MB render inside a terminal hook
     would stall the compaction; the daemon's work lane does it (`miners`). Idempotent: the queue id is
     `hash(type, subject)`.
@@ -4363,7 +4382,7 @@ def _checkpoint_at_compaction(root: Path, project: str | None) -> str:
     try:
         from engram import frames_gate as _gate, trace as _trace
         hook = _hook_stdin()
-        sid = _hook_session(root, hook)            # (c) — the door, never the host's id
+        sid = _hook_session(root, hook)            # the door, never the host's id
         if not sid:
             _logs.get("frames").warning("pre-compact: no session id from the door (the payload named none, or the "
                                         "session chain was busy) — no checkpoint recorded")
@@ -4390,8 +4409,9 @@ def cmd_pre_compact(root: Path, project: str | None) -> int:
     _telemetry.record(_Store(root), PRE_COMPACT_EVENT,
                       {"run": _run, "phase": "checkpoint", "ms": int((_time.perf_counter() - _t0) * 1000)})
     if not project:
-        # (f)/(e): no session (the door counted it), or one no open sealed a project for — there is no
-        # project this compaction belongs to, and refreshing the cwd's would be the defect (e) closes.
+        # No session (the door counted it), or one no open sealed a project for — there is no
+        # project this compaction belongs to, and refreshing the cwd's would be the defect itself: the directory's
+        # project in place of the session's.
         print("engram pre-compact: no session project — frame NOT refreshed")
         return 0
     _t1, _frame = _time.perf_counter(), "refreshed"
@@ -4461,16 +4481,16 @@ def cmd_save(root: Path, kind: str, values: dict, project: str | None, force: bo
         print(f"engram save {kind}: missing {', '.join(exc.slots)}", file=sys.stderr)
         return 2
     except authoring.DuplicatePage as exc:
-        # The exception's message is the whole refusal: what happened, the one command, the way out. A second
-        # line here said the same thing again in 170 characters and named an RFP.: said for the door this
-        # command was run through — the tool server marks its children, and a caller there is told that door's forms.
+        # The exception's message is the whole refusal: what happened, the one command, the way out. It is said
+        # for the door this command was run through: the tool server marks its children, and a caller there
+        # is told that door's forms.
         print(f"engram save {kind}: {exc.said(tool_door=bool(os.environ.get(authoring.TOOL_DOOR_ENV)))}", file=sys.stderr)
         return 3
     except ValueError as exc:
         print(f"engram save: {exc}", file=sys.stderr)
         return 2
     _lessons_mod.note_saved(root, path)
-    # 2 — the receipt says exactly what is DURABLE (written + sealed) and what is only queued.
+    # the receipt says exactly what is DURABLE (written + sealed) and what is only queued.
     print(f"saved [[{path.stem}]] ({kind}, provisional) · sealed seq {_receipt.get('seq')} · "
           f"queued: {', '.join(_receipt.get('queued') or []) or 'nothing'}")
     return 0
@@ -4495,7 +4515,7 @@ def cmd_observe(root: Path, command: str | None = None, exit_code: int | None = 
                     break
     _sid_obs = _hook_session(root, hook) if hooked else session.current(root)
     if hooked and not _sid_obs:
-        return 0                                   # (f): the door counted it; nothing session-keyed is written
+        return 0                                   # the door counted it; nothing session-keyed is written
     if command:
         from engram import trace as _trace
         _trace.append(_sid_obs, "PostToolUse[Bash]",
@@ -4506,7 +4526,7 @@ def cmd_observe(root: Path, command: str | None = None, exit_code: int | None = 
     if command and _sid_obs:
         try:
             from engram import work as _work
-            # (e) — the completion is THIS SESSION's, so it carries the session's project; the repo the
+            # the completion is THIS SESSION's, so it carries the session's project; the repo the
             # commit landed in is `base`, a different fact.
             _work.seal_commit(root, _sid_obs, session.project_for_session(root, _sid_obs),
                               str(hook.get("cwd") or Path.cwd()), command,
@@ -4524,7 +4544,7 @@ def cmd_observe(root: Path, command: str | None = None, exit_code: int | None = 
 
 
 def _confirm_observed(root: Path, _sid_obs: str, command: str) -> int:
-    """A command SUCCEEDED in this session — confirm what it confirms. R0.1, moved here by."""
+    """A command SUCCEEDED in this session — confirm what it confirms, where the verdict is known."""
     store = Store(root)
     matched = 0
     from engram import commands as _commands
@@ -4538,13 +4558,13 @@ def _confirm_observed(root: Path, _sid_obs: str, command: str) -> int:
 
     _sid0 = _sid_obs
     from engram import pending as _pending_obs
-    # 5 — a page saved moments ago is not in the command tree until the drain; it is still checked, by the SAME
+    # a page saved moments ago is not in the command tree until the drain; it is still checked, by the SAME
     # exact-match rules below, so running a command right after saving its page confirms it.
     _names = sorted({n for n in ({_candidate} if _candidate else set()) if n}
                     | _ledger0.offered(store, _sid0) | set(_pending_obs.pending_pages(root)))
-    # R0.B — the KIND declares how its claim is observed; this no longer knows any kind
+    # the KIND declares how its claim is observed; this no longer knows any kind
     # by name. Naming one kind inline is why six of seven primitives had no outcome and
-    # nothing reported it: 's default standing in for a decision.
+    # nothing reported it: a default standing in for a decision.
     for _name in _names:
         _path = store.pages_dir / f"{_name}.md"
         if not _path.exists():
@@ -4599,9 +4619,19 @@ def _confirm_observed(root: Path, _sid_obs: str, command: str) -> int:
     return matched
 
 
-def cmd_reframe(root: Path, session_id: str, reason: str) -> int:
-    """`engram reframe --session <id> --reason <text>` — re-open one session for framing."""
-    from engram import frames as _frames
+def cmd_reframe(root: Path, session_id: "str | None", reason: str, given_up: bool = False) -> int:
+    """`engram reframe --session <id> --reason <text>` re-opens one session for framing; `engram reframe
+    --given-up --reason <text>` gives everything that used all its attempts another round.
+    """
+    from engram import exits as _exits, frames as _frames
+    if given_up == bool(session_id):
+        print("reframe: name ONE of `--session <id>` and `--given-up`", file=sys.stderr)
+        return _exits.BAD_REQUEST
+    if given_up:
+        done = _frames.reopen_given_up(root, reason)
+        print(f"reframe: {done['sessions']} session(s) re-opened ({done['queued']} framing job(s) queued) · "
+              f"{done['frames']} frame(s) offered to the distillation again")
+        return 0
     queued = _frames.reopen(root, session_id, reason)
     print(f"reframe {session_id[:8]}: earlier verdicts cleared; framing job {'queued' if queued else 'NOT queued (framing is off)'}")
     return 0
@@ -4817,7 +4847,7 @@ def cmd_ideas(root: Path, search: str | None, limit: int, synth: bool = False) -
             print(f"    ↳ related: [[{other}]] ({score:.2f})")
 
     if candidates:
-        # Visibly marked, never blended in: neither of us had these thoughts (constraint 2).
+        # Visibly marked, never blended in: neither of us had these thoughts.
         print(f"\n🔀 {len(candidates)} SYNTHESISED candidate(s) — origin: synthesized, not recorded "
               f"anywhere until you promote one:")
         for cand in candidates:
@@ -4841,7 +4871,7 @@ def cmd_idea_promote(root: Path, candidate_id: str, project: str | None) -> int:
 
 
 def cmd_repair_capture(root: Path, session_id: str | None, apply: bool) -> int:
-    """the ONE door for repairing what the per-session capture cursor corrupted."""
+    """The ONE door for repairing what the per-session capture cursor corrupted."""
     from collections import Counter
     from engram import digest as _digest
     from engram import frames as _frames
@@ -4873,13 +4903,13 @@ def _live_page_sessions(root: Path) -> list[str]:
 
 
 def cmd_rebuild_capture(root: Path, session_id: str | None, apply: bool, also_from: str | None = None) -> int:
-    """rebuild every live page whose transcript-derived half DIVERGES from its source, tool turns included."""
+    """Rebuild every live page whose transcript-derived half DIVERGES from its source, tool turns included."""
     from collections import Counter
     from engram import digest as _digest
     verdicts: Counter = Counter()
     added = removed = 0
     graft = None
-    if also_from:                                  # B′: one page's hook turns grafted from ANOTHER page
+    if also_from:                                  # one page's hook turns grafted from ANOTHER page
         if not session_id:
             print("repair-capture: --also-from grafts onto ONE page — name it with --session", file=sys.stderr)
             return 2
@@ -4896,13 +4926,13 @@ def cmd_rebuild_capture(root: Path, session_id: str | None, apply: bool, also_fr
             print(f"  {sid[:8]}: {r['verdict']} · +{r.get('added', 0)} −{r.get('removed', 0)}"
                   + (f" · would still read {r['after']}" if r["verdict"] == "refused" else ""))
     mode = "applied" if apply else "DRY RUN — nothing written; --apply to write"
-    what = "turns (grafted user/tool + rebuilt assistant)" if graft else "assistant turns"   # B′: say what moved
+    what = "turns (grafted user/tool + rebuilt assistant)" if graft else "assistant turns"   # say what moved
     print(f"repair-capture --rebuild ({mode}): {dict(verdicts)} · +{added} −{removed} {what}")
     return 1 if verdicts.get("refused") else 0
 
 
 def cmd_dedupe_capture(root: Path, session_id: str | None, apply: bool) -> int:
-    """remove EXACTLY the copied assistant turns from live pages, applied only once PROVEN FAITHFUL."""
+    """Remove EXACTLY the copied assistant turns from live pages, applied only once PROVEN FAITHFUL."""
     from collections import Counter
     from engram import digest as _digest
     from engram import session as _session
@@ -4997,7 +5027,7 @@ def cmd_anchor_upgrade(root: Path) -> int:
 
 
 def cmd_backup_verify(root: Path, enc: str | None) -> int:
-    """Round-trip an existing snapshot — the operation was missing."""
+    """Round-trip an existing snapshot: before this, nothing verified one."""
     from engram import vault
     target = Path(enc) if enc else vault.latest_path(Store(root).root)
     if not target.exists():
@@ -5354,7 +5384,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("reindex", help="build index.md from the page store")
     from engram import opened as _opened
     p_ask = sub.add_parser("ask", help="recall: a question finds pages; a page's name or address opens it",
-                           description=_opened.asking(router.ASK_TEXT_BUDGET_CHARS),   # item 21: built from the reader's one list
+                           description=_opened.asking(router.ASK_TEXT_BUDGET_CHARS),   # built from the reader's one list
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     p_ask.add_argument("query", help="a question in your own words, or an address (above)")
     p_ask.add_argument("--kind", action="append", metavar="KIND",
@@ -5382,7 +5412,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "ambiguous prefix is refused rather than guessed, and an unknown session returns "
                             "nothing — never the whole store.")
     p_ask.add_argument("--from-advisor", action="store_true", dest="from_advisor",
-                       help="attribute this read to an advisor card (C4's `pulled` stage) — the card's "
+                       help="attribute this read to an advisor card (its `pulled` stage) — the card's "
                             "own pull command sets it, so the attribution is observed, not claimed. A "
                             "BARE flag on purpose: the session is read from the environment rather than "
                             "embedded in the card, which would spend the card's token budget on a uuid")
@@ -5587,9 +5617,12 @@ def build_parser() -> argparse.ArgumentParser:
                                         "used although you never opened it")
     p_used.add_argument("page")
     p_used.add_argument("--session", default=None)
-    p_reframe = sub.add_parser("reframe", help="re-open ONE session for framing, with the reason logged")
-    p_reframe.add_argument("--session", required=True)
-    p_reframe.add_argument("--reason", required=True, help="why its earlier verdicts are not trusted")
+    p_reframe = sub.add_parser("reframe", help="re-open one session for framing, or everything that used all its attempts, with the reason logged")
+    p_reframe.add_argument("--session", default=None)
+    p_reframe.add_argument("--given-up", action="store_true",
+                           help="everything that used all its attempts gets another round")
+    p_reframe.add_argument("--reason", required=True,
+                           help="why the earlier attempts or verdicts are not trusted; it is logged")
     sub.add_parser("store-path", help="print the resolved store root (for scripts and service units)")
     p_sig = sub.add_parser("signature", help="stage 0+1 of the frame producer: segment a "
                                              "session and cost its signature")
@@ -5613,12 +5646,12 @@ def build_parser() -> argparse.ArgumentParser:
                                         "declares them (both layers fire — the advisor runs twice)")
     p_doctor = sub.add_parser("doctor", help="is Engram actually installed and reachable? (engine · "
                                              "store · daemon · MCP name + tool prefix · hooks)")
-    # clause 5. A SUBSET, not a second command: it answers *"is Engram live in THIS
-    # conversation?"* and skips the box-level probes that make the full report too slow to inject
-    # (`hooks` 439 ms; `mcp_registration` shells to `claude mcp list` with a 60 s timeout).
     p_doctor.add_argument("fault", nargs="?", default=None, metavar="FAULT",
                           help="one fault by its name, e.g. `disk`: the steps to take by hand where Engram cannot "
                                "repair it, else the fault's own row. Says so when the fault does not stand.")
+    # A SUBSET, not a second command: it answers *"is Engram live in THIS
+    # conversation?"* and skips the box-level probes that make the full report too slow to inject
+    # (`hooks()` 439 ms; `mcp_registration()` shells to `claude mcp list` with a 60 s timeout).
     p_doctor.add_argument("--session", action="store_true",
                           help="only what is true of THIS session — identity, owed, work ledger. "
                                "Sub-second, so a skill can inject it on every fire.")
@@ -5750,7 +5783,7 @@ def build_parser() -> argparse.ArgumentParser:
     _rp_what.add_argument("--drop", default=None, metavar="NAME",
                           help="remove NAME from the project registry, with its cached directories")
     p_rp.add_argument("--apply", dest="apply", action="store_true", help="write (default is a dry run)")
-    # (g) — `engram project assign <session> <project>`, the fix `session-open`'s alert names.
+    # `engram project assign <session> <project>`, the fix `session-open`'s alert names.
     p_proj = sub.add_parser("project", help="a session's project: `assign` moves a session (and its pages) to one "
                                             " — reversible")
     _proj_sub = p_proj.add_subparsers(dest="project_cmd", required=True)
@@ -5834,10 +5867,11 @@ STORE_OPTIONAL: dict[str, str] = {
 
 
 def _is_the_declared_store(store: Path) -> bool:
-    """Is `store` the store this machine DECLARES — `ENGRAM_STORE`, or `store = …` in the machine config ?
-    2 guards exactly that one: it is what every hook, the daemon and the MCP children target. A path
-    given ad hoc (a test's, an experiment's) is not declared, and a never-configured machine declares
-    none — both keep creating their store as before.
+    """Is `store` the store this machine DECLARES — `ENGRAM_STORE`, or `store = …` in the machine config?
+    The guard that refuses an ABSENT store instead of creating it covers exactly that one: it is what
+    every hook, the daemon and the MCP children target. A path given ad hoc (a test's, an experiment's)
+    is not declared, and a never-configured machine declares none — both keep creating their store as
+    before.
     """
     import os as _os
     from engram import config as _config
@@ -5849,7 +5883,7 @@ def _is_the_declared_store(store: Path) -> bool:
 
 def _refuse_an_absent_store(cmd: str | None, store: Path) -> int | None:
     """`3` (and why, on stderr) when `cmd` needs a store, `store` is the DECLARED one, and it does not
-    exist — 2: refused, never created. `None` when the command may go on.
+    exist — refused, never created. `None` when the command may go on.
     """
     if not cmd or cmd in STORE_OPTIONAL or Path(store).exists() or not _is_the_declared_store(store):
         return None
@@ -5868,7 +5902,7 @@ HOOK_NEWER_THAN_ENGINE = ("this engine does not have what its hook called, so th
 
 
 def _a_hook_called_what_this_engine_lacks(argv: list[str] | None) -> bool:
-    """was the call the argument parser just refused made by a HOOK? Then it is said in `hooks.log`."""
+    """Was the call the argument parser just refused made by a HOOK? Then it is said in `hooks.log`."""
     hook = _hook_stdin()
     event = hook.get("hook_event_name") if isinstance(hook, dict) else None
     if not event:
@@ -5891,7 +5925,7 @@ def _run(argv: list[str] | None = None) -> int:
         return cmd_help(ap, args.topic, args.all)
     if args.store is None:                 # resolve the default store at call time (reads env now)
         args.store = _default_store()
-    refused = _refuse_an_absent_store(getattr(args, "cmd", None), args.store)   # 2: before ANY command runs
+    refused = _refuse_an_absent_store(getattr(args, "cmd", None), args.store)   # before ANY command runs
     if refused is not None:
         return refused
     from engram import storefmt as _storefmt
@@ -5902,7 +5936,7 @@ def _run(argv: list[str] | None = None) -> int:
             return 0
         print(why, file=sys.stderr)
         return 3
-    # kept by: a store THIS command creates is THIS engine's format — a fact the creator knows, recorded
+    # a store THIS command creates is THIS engine's format — a fact the creator knows, recorded
     # on every exit. The content rule (`storefmt.read`) is for a store no stamp names; it must never be asked to infer
     # what the engine that made the store could simply have written down.
     _created_here = not Path(args.store).exists()
@@ -6046,7 +6080,7 @@ def _dispatch(args, ap) -> int:
         if args.cmd == "used":
             return cmd_used(args.store, args.page, args.session)
         if args.cmd == "reframe":
-            return cmd_reframe(args.store, args.session, args.reason)
+            return cmd_reframe(args.store, args.session, args.reason, args.given_up)
         if args.cmd == "store-path":
             return cmd_store_path(args.store)
         if args.cmd == "signature":

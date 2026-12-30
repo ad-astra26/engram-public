@@ -111,7 +111,7 @@ class TerminalAdapter:
         raise NotImplementedError
 
     def intent_signal(self, record: dict) -> tuple[str, str] | None:
-        """what one transcript record says about the agent's intent: `(INTENT_TEXT, text)`, `(INTENT_PROMPT,
+        """What one transcript record says about the agent's intent: `(INTENT_TEXT, text)`, `(INTENT_PROMPT,
         "")`, or `None` for anything else. The base cannot read any vendor's records, so it says nothing —
         never another vendor's shape.
         """
@@ -136,18 +136,18 @@ class TerminalAdapter:
         return True
 
     def import_transcript(self, transcript, start: int = 0, end: int | None = None) -> list[dict]:
-        """A HISTORICAL transcript in the core's turn vocabulary. = this terminal cannot say."""
+        """A HISTORICAL transcript in the core's turn vocabulary. `[]` = this terminal cannot say."""
         return []
 
     def admits(self, record) -> bool:
-        """Is this transcript RECORD part of the conversation?. The base admits nothing, for the reason
-        `import_transcript` returns: a terminal whose record shape we do not know must not inherit another
-        vendor's.
+        """Is this transcript RECORD part of the conversation? The base admits nothing, for the reason
+        `import_transcript` returns `[]`: a terminal whose record shape we do not know must not inherit
+        another vendor's.
         """
         return False
 
     def model_spoke(self, record) -> bool:
-        """is this transcript RECORD a message of the model in the main conversation? A terminal asks the model
+        """Is this transcript RECORD a message of the model in the main conversation? A terminal asks the model
         again only after the hooks of the calls it just ran have ended, so a tool result with such a record
         after it has no hook of its own still running. The base says no: an unknown terminal never has a
         call rebuilt on that ground.
@@ -155,8 +155,8 @@ class TerminalAdapter:
         return False
 
     def transcript_for(self, alias: str):
-        """The host's transcript file for a session's host id, or `None` —. `None` = this terminal keeps no
-        file for it, or it is gone; a caller must then say it CANNOT check, never guess.
+        """The host's transcript file for a session's host id, or `None`. `None` = this terminal keeps no file
+        for it, or it is gone; a caller must then say it CANNOT check, never guess.
         """
         return None
 
@@ -167,7 +167,7 @@ class TerminalAdapter:
         return ""
 
     def prompt_history(self):
-        """every prompt this terminal logged, as `{session, project, at, text}`; nothing when it keeps no log."""
+        """Every prompt this terminal logged, as `{session, project, at, text}`; nothing when it keeps no log."""
         return iter(())
 
     def complete_end(self, transcript, start: int = 0) -> int:
@@ -175,7 +175,7 @@ class TerminalAdapter:
         return start
 
     def command_outcomes_since(self, session_id: str, start: int = 0, waiting: "dict | None" = None):
-        """`(pairs, end, waiting)` for the transcript bytes from `start` —. `None` = this terminal cannot say."""
+        """`(pairs, end, waiting)` for the transcript bytes from `start`. `None` = this terminal cannot say."""
         return None
 
     def command_outcomes(self, session_id: str) -> list[tuple[str, bool]] | None:
@@ -188,11 +188,11 @@ class TerminalAdapter:
 
 
     def host_session_id(self, payload: dict) -> str:
-        """The HOST's own id for this session, off its hook payload — `""` when it names none ( a)."""
+        """The HOST's own id for this session, off its hook payload — `""` when it names none."""
         return ""
 
     def emit_alert(self, user_text: str, model_text: str, event: str) -> str:
-        """ONE hook output that tells the PERSON `user_text` and hands the MODEL `model_text` ( g)."""
+        """ONE hook output that tells the PERSON `user_text` and hands the MODEL `model_text`."""
         return model_text
 
     def owner_binding(self) -> tuple[int, int] | None:
@@ -322,7 +322,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
     _unknown_said: set = set()
 
     def admits(self, record) -> bool:
-        """the ONE test of whether a Claude Code record is the conversation, by its `type`."""
+        """The ONE test of whether a Claude Code record is the conversation, by its `type`."""
         kind = record.get("type") if isinstance(record, dict) else None
         if kind in self.TURN_RECORDS:
             return True
@@ -333,7 +333,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
         return False
 
     def model_spoke(self, record) -> bool:
-        """an `assistant` record of the conversation itself; a subagent's messages kept in the same file
+        """An `assistant` record of the conversation itself; a subagent's messages kept in the same file
         (`isSidechain`) are another loop and say nothing about the main loop's hooks.
         """
         return isinstance(record, dict) and record.get("type") == "assistant" and not record.get("isSidechain")
@@ -389,8 +389,8 @@ class ClaudeCodeAdapter(TerminalAdapter):
     TAIL_BYTES = 4 * 1024 * 1024
 
     def transcript_tail(self, transcript_path) -> list[dict]:
-        """The records at the end of the transcript (bounded), parsed — when unreadable. `turn_steps` cuts the
-        turn.
+        """The records at the end of the transcript (bounded), parsed — `[]` when unreadable. `turn_steps` cuts
+        the turn.
         """
         if not transcript_path:
             return []
@@ -440,7 +440,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
 
     def emit_text(self, text: str, event: str) -> str:
         """Advisor text in the shape `event` delivers to the model — the one home of that rule, for a card and
-        for.
+        for what is said at an unexpected failure.
         """
         if not text:
             return ""
@@ -457,9 +457,9 @@ class ClaudeCodeAdapter(TerminalAdapter):
 
     def intent_signal(self, record: dict) -> tuple[str, str] | None:
         """Claude Code's records: an assistant record's TEXT blocks are the agent's intent; a user record
-        carrying text that is not harness-written (`is_machine_turn`, `isMeta`), or a prompt absorbed mid-
-        turn (`queued_command`, as `import_transcript` reads it), is a genuine prompt. A `tool_result` is
-        neither — it sits between the agent's text and its next call.
+        carrying text that is not harness-written (`is_machine_turn`, `isMeta`), or a prompt absorbed
+        mid-turn (`queued_command`, as `import_transcript` reads it), is a genuine prompt. A `tool_result`
+        is neither — it sits between the agent's text and its next call.
         """
         if record.get("type") == "attachment":
             att = record.get("attachment")
@@ -501,7 +501,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
         return self.emit_text(text, event or self._event_of(checkpoint))
 
     def reaches_model(self, event: str, checkpoint: str | None) -> bool:
-        """3 — the contract is the authority on what CANNOT reach the model (`hooks_contract.DELIVERY`: `Stop`,
+        """The contract is the authority on what CANNOT reach the model (`hooks_contract.DELIVERY`: `Stop`,
         `SubagentStop`, `SessionEnd`, `PreCompact`). The event the terminal reported decides; without one,
         the checkpoint's. An event the contract does not name gets the JSON envelope, as in `emit_text` —
         wrapped and visible, never plain and lost.
@@ -511,8 +511,8 @@ class ClaudeCodeAdapter(TerminalAdapter):
         return declared is None or declared.reaches_model
 
     #: Where Claude Code keeps its own session record. **Read-only, and read ONLY for the failure
-    #: bit** — the hook trace remains the source of what happened (*"hooks are the SOURCE, a
-    #: vendor transcript is an OPTIONAL enrichment"*). This is the enrichment, not the base.
+    #: bit** — the hook trace remains the source of what happened: hooks are the SOURCE, a vendor
+    #: transcript is an OPTIONAL enrichment. This is the enrichment, not the base.
     TRANSCRIPTS = Path.home() / ".claude" / "projects"
     #: Claude Code's own prompt log: every prompt, with its project and session, kept past the transcript cleanup.
     HISTORY = Path.home() / ".claude" / "history.jsonl"
@@ -562,14 +562,14 @@ class ClaudeCodeAdapter(TerminalAdapter):
         return list(self.iter_events(transcript, start, end))
 
     def _stream(self, transcript, start: int = 0, end: int | None = None, needle: bytes = b""):
-        """the admitted records of `[start, end)`, parsed ONE LINE AT A TIME: the slice is never held, decoded
+        """The admitted records of `[start, end)`, parsed ONE LINE AT A TIME: the slice is never held, decoded
         or split whole (that peaked at ~7.5× the file — 294 MB for a 39 MB transcript). A line reaching past
         `end` is a record the vendor is still writing, as `complete_end` frames it: it is not read. `needle`
         skips, unparsed, a line that cannot be what the caller looks for.
         """
         with Path(transcript).open("rb") as fh:
             if start:
-                fh.seek(start)          # binary: a TextIOWrapper.seek takes only a tell cookie
+                fh.seek(start)          # binary: a TextIOWrapper.seek takes only a tell() cookie
             pos = start
             for raw in fh:
                 pos += len(raw)
@@ -687,7 +687,7 @@ class ClaudeCodeAdapter(TerminalAdapter):
                 hi = lo
         return start
     def host_session_id(self, payload: dict) -> str:
-        """Claude Code's `session_id`, on every hook payload ( a). Only ever an alias."""
+        """Claude Code's `session_id`, on every hook payload. Only ever an alias."""
         return str((payload or {}).get("session_id") or "")
 
     def owner_binding(self) -> tuple[int, int] | None:
@@ -702,14 +702,14 @@ class ClaudeCodeAdapter(TerminalAdapter):
         return None if started is None else (pid, started)
 
     def owner_candidates(self) -> list[tuple[int, int]]:
-        """Our own ancestry, nearest first — `procs.ancestry`."""
+        """Our own ancestry, nearest first — `procs.ancestry()`."""
         from engram import procs
         return procs.ancestry()
 
     def owner_alive(self, binding) -> bool | None:
-        """is the recorded owner still THAT process, and not a zombie? `procs.still_running`, the one answer
-        for a record we wrote ( b): a killed `claude` stays in the table as a zombie with its pid and start
-        time, and `owner_alive` alone called it alive — so its session was never continued.
+        """Is the recorded owner still THAT process, and not a zombie? `procs.still_running`, the one answer
+        for a record we wrote: a killed `claude` stays in the table as a zombie with its pid and start time,
+        and `owner_alive` alone called it alive — so its session was never continued.
         """
         from engram import procs
         return procs.still_running(binding.owner_pid, binding.owner_started)
@@ -745,9 +745,10 @@ def timed_messages_from_transcript(transcript: Path, terminal: str | None = None
                                    start: int = 0, end: int | None = None, src: bool = False) -> list[tuple]:
     """`(at, role, text)` per turn — the turns capture appends, each with its SOURCE time, a PROJECTION of
     the adapter's import (never a second parser). The ONE rendering of a tool turn: capture appends from
-    it and 's copy repair compares a page against it, so what the repair expects can never drift from
-    what capture wrote. Its time is what attributes a turn by. (It replaced `messages_from_transcript`,
-    which dropped the time — new path, old deleted.)
+    it and the repair that removes doubled turns from a stored page compares the page against it, so
+    what the repair expects can never drift from what capture wrote. Its time decides whose turn it is:
+    the conversation open when it was said. (It replaced `messages_from_transcript`, which dropped the
+    time — new path, old deleted.)
     """
     out: list[tuple[str, str, str]] = []
     # STREAMED — each tool output is truncated as it is rendered, so no list of untruncated outputs is ever held.
@@ -773,8 +774,8 @@ def timed_messages_from_transcript(transcript: Path, terminal: str | None = None
 
 
 # ⚠️ Its partner, moved with it. `timed_messages_from_transcript` calls this, so leaving it behind
-# in the deleted core module would have made the adapter a half-move — the shape warns about
-# when a "new path" keeps one foot in the old one.
+# in the module it came from would have made the adapter a half-move: a "new path" that keeps one
+# foot in the old one.
 
 def events_from_transcript(transcript: Path, terminal: str | None = None,
                            start: int = 0, end: int | None = None) -> list[dict]:

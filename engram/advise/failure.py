@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 ERR_LINE = re.compile(r"(Traceback|Error\b|error:|FAILED|fatal:|denied|No such file|not found|refused|"
                       r"timed? ?out|Exit code [1-9]|AssertionError|assert )", re.I)
 #: A failure visible in the OUTPUT. `N failed` counts only in a pytest SUMMARY (`=== 2 failed, … ===` or `2 failed,
-#: 40 passed in …`): the harvest found `INFO last heartbeat … 1760 prior iterations, 14 failed` — a healthy log line.
+#: 40 passed in …`): a harvest of recorded sessions found `INFO last heartbeat … 1760 prior iterations, 14 failed`, a
+#: healthy log line.
 TEXT_FAIL = re.compile(r"Traceback \(most recent call last\)|^E\s+\w+(Error|Exception)\b|^FAILED |"
                        r"^(=+ )?[1-9]\d* failed(,| in )|"
                        r"(^|: )\w*(Error|Exception): |(^|: )error(\[\w+\])?: |^fatal: |command not found|"
@@ -61,7 +62,7 @@ _PLACEHOLDER = re.compile(r"<[nphq]>")
 @dataclass(frozen=True)
 class Failure:
     error: str                          # the most informative line of the output
-    signature: str                      # `error_signature(error)` — dedup key
+    signature: str                      # `error_signature(error)`: the dedup key
     literals: tuple[str, ...] = field(default_factory=tuple)   # its SPECIFIC literal runs, generic ones removed
     via: str = "text"                   # "exit" (the terminal said so) or "text" (read from the output)
 
@@ -78,7 +79,7 @@ def error_line(text: str) -> str:
 
 
 def error_signature(line: str) -> str:
-    """the error with what varies between occurrences removed: quoted text, paths, hex, numbers."""
+    """The error with what varies between occurrences removed: quoted text, paths, hex, numbers."""
     s = line.lower()
     s = re.sub(r"(['\"`]).*?\1", "<q>", s)
     s = re.sub(r"(~|\.{0,2})?/[\w.\-/]+", "<p>", s)
@@ -122,7 +123,7 @@ def is_reader(command: str) -> bool:
 
 def prints_content(command: str) -> bool:
     """Does ANY shell part of `command` print FILE CONTENT (`is_reader`)? The ONE answer for the text path,
-    the exit path and the episode instrument —. 🚨: the text path asked `is_reader` of the FIRST part, so
+    the exit path and the episode instrument. 🚨 The text path asked `is_reader` of the FIRST part, so
     `nproc; …; tail -8 hooks.log` printing a logged `BrokenPipeError` read as this turn's failure. A
     heredoc body is data, never a part (`bodies=False`). ⛔ A reader at the END of a pipe prints what
     flowed INTO it, not a file — `git rev-parse … 2>&1 | cat`, `widgetctl status 2>&1 | tail -5` — so
@@ -135,9 +136,9 @@ def prints_content(command: str) -> bool:
 def _needs_a_failure_line(command: str) -> bool:
     """Does ANY simple command of `command` print file content or answer by its exit? Then its output may
     name an error without anything failing, and its exit may be planned — so only a failure-SHAPED line
-    (`TEXT_FAIL`) may be the error.: the exit path skipped this, and `error_line`'s broad `ERR_LINE`
+    (`TEXT_FAIL`) may be the error. The exit path skipped this, and `error_line`'s broad `ERR_LINE`
     fallback named an nginx `proxy_read_timeout 1h;`, a `git log` subject and a Solidity `error
-    ZeroWork;` as errors.
+    ZeroWork();` as errors.
     """
     from engram import commands
     if prints_content(command):
@@ -160,7 +161,7 @@ def read(tool: str, tool_input: dict, output: str, failed: bool, *, said: str = 
     """The unexpected environment failure in one tool result, or `None`."""
     command = str((tool_input or {}).get("command") or "")
     if tool != "Bash":
-        return None                                     # reads command results; engram's MCP tools included
+        return None                                     # command results only: never an MCP tool's, engram's included
     if command.lstrip().startswith("engram "):
         return None                                     # engram's own command: its failure is engram's defect, not a lesson
     text = output or ""
@@ -211,7 +212,8 @@ def quoted_by(text: str, literals: tuple[str, ...]) -> bool:
 
 def kinds() -> tuple[str, ...]:
     """The kinds a failure may be answered by — the schema's `surfaces_at` at `POST_FAIL`, through
-    `core.eligible_kinds` (one home: a kind joins by declaring the moment, never by a list here).
+    `core.eligible_kinds` (one home: a kind is offered at a failure by declaring the moment, never by a
+    list here).
     """
     from engram import schema
     from engram.advise import core
@@ -219,7 +221,9 @@ def kinds() -> tuple[str, ...]:
 
 
 def matches(root, found: Failure, command: str, project: str | None, k: int = 3) -> list[str]:
-    """The pages engram holds for this failure, IN SCOPE — the one definition of *"engram has matches"*."""
+    """The pages engram holds for this failure, IN SCOPE: the one definition of what it means that engram
+    has matches, the condition for speaking at a failure.
+    """
     from pathlib import Path
     from engram import keys, router
     from engram.advise.core import _scope_applies
@@ -265,8 +269,9 @@ def _seen(store) -> dict:
 
 def record_seen(store, found: Failure, session_id: str | None) -> None:
     """Record that this session hit `found` — once per (signature, session). Every failure READ is
-    recorded, matched or not: the ones no page holds are exactly what asks about. A rare duplicate from
-    racing hooks is harmless — the count is of DISTINCT sessions.
+    recorded, matched or not: the ones no page holds are exactly the ones the turn's end asks about,
+    whether the failure is worth a page. A rare duplicate from racing hooks is harmless — the count is
+    of DISTINCT sessions.
     """
     if not session_id or session_id in _seen(store).get(found.signature, []):
         return
@@ -275,13 +280,15 @@ def record_seen(store, found: Failure, session_id: str | None) -> None:
 
 
 def repeats(store, signature: str, session_id: str | None = None) -> int:
-    """How many OTHER sessions hit this signature — repeat signal. A session is never its own repeat."""
+    """How many OTHER sessions hit this signature: the repeat signal for whether a failure is worth a page.
+    A session is never its own repeat.
+    """
     return len([s for s in _seen(store).get(signature, []) if s != session_id])
 
 
 # ── at the turn's end, is this turn's failure worth a page? ──────────────────────────────────────────
 
-#: The bars ("Lock it as described"): calls or minutes spent after the failure, or earlier sessions.
+#: The bars: calls or minutes spent after the failure, or earlier sessions.
 COST_CALLS = 3
 COST_MINUTES = 5.0
 REPEAT_SESSIONS = 2
@@ -297,7 +304,9 @@ def _minutes(a: str, b: str) -> float:
 
 
 def _asked_about(step: dict, found: Failure, pages: list[str]) -> bool:
-    """Did this step PULL what offered — an `engram_ask` naming the error or one of the offered pages?"""
+    """Did this step PULL what was offered at the failure — an `engram_ask` naming the error or one of the
+    offered pages?
+    """
     if step["name"] == "mcp__engram__engram_ask" or str(step["input"].get("command", "")).lstrip().startswith("engram ask"):
         import json as _json
         blob = (_json.dumps(step["input"]) + " " + step["output"]).lower()
@@ -311,7 +320,8 @@ _SSH_VALUE_OPTS = frozenset({"-o", "-i", "-p", "-l", "-F", "-J", "-b", "-c", "-D
 
 def _operation(command: str) -> str:
     """What a command DOES, for "the same operation succeeded": `commands.signature_key`, except that for
-    `ssh <host> '<cmd>'` it is the REMOTE command's — the host is where, not what (found building).
+    `ssh <host> '<cmd>'` it is the REMOTE command's — the host is where, not what; found while building
+    the prefilled save.
     """
     from engram import commands
     # from the BINARY on (`commands.operation_words`), so `timeout 120 ssh h '…'` and `cd /x && ssh h '…'` are
@@ -330,7 +340,7 @@ def _operation(command: str) -> str:
 
 
 def _does(command: str, op: str) -> bool:
-    """Does ANY simple command of `command` perform `op`?: a fix is often chained — `ps …; git worktree
+    """Does ANY simple command of `command` perform `op`? A fix is often chained — `ps …; git worktree
     unlock … && git worktree remove …` — and read off its first command it was a `ps`, so the failure's
     cost ran to the turn's end (49 calls for a fix in one). Split by the ONE splitter.
     """
@@ -341,8 +351,8 @@ def _does(command: str, op: str) -> bool:
 
 
 def _operations(command: str) -> "set[str]":
-    """Every NAMED operation `command` ran —. 🚨: the fix was paired by the FIRST part's operation, so `cd …
-    && cat >> d <<'EOF' … EOF …; systemctl --user is-active …` (first part `cd`, operation `""`) took an
+    """Every NAMED operation `command` ran. 🚨 The fix was paired by the FIRST part's operation, so `cd … &&
+    cat >> d <<'EOF' … EOF …; systemctl --user is-active …` (first part `cd`, operation `""`) took an
     unrelated `cp … && python3` edit 14 calls later as what "worked"; the real fix was the next call.
     Navigation and announcements (`cd`, `export`, `echo`, …) run nothing worth pairing; a heredoc body
     is data.
@@ -412,7 +422,7 @@ _BOX_PHRASES = ("command not found", "permission denied", "connection refused", 
 
 
 def proposed_scope(command: str, error: str) -> str:
-    """scope proposed for the new page: `host:<h>` when the command addressed a host, `box` for an
+    """The scope proposed for the new page: `host:<h>` when the command addressed a host, `box` for an
     environment error, `""` (the project's) otherwise. A PROPOSAL — the author confirms with `engram
     scope`.
     """
@@ -426,20 +436,20 @@ def proposed_scope(command: str, error: str) -> str:
     return ""
 
 
-#: the slot of each answering kind that takes *what this turn found*. Every kind `kinds` names has one,
+#: the slot of each answering kind that takes *what this turn found*. Every kind `kinds()` names has one,
 #: and a test holds that: a call naming a slot its page lacks is refused when used.
 REFINE_SLOT = {"gotcha": "fix", "fix": "fix", "command": "caveat", "infra": "answer"}
 #: The refine offer's one sentence — a shared constant, because proofs read it (a reworded message orphans its proof).
 REFINE_ASK = "If this turn found what the page does not say, add it; if the page was right, nothing is owed."
 
-#: rule 6 — the most characters the offer to save a failure may add AROUND what it quotes (the error, the failed
+#: the most characters the offer to save a failure may add AROUND what it quotes (the error, the failed
 #: command, the working command). What it quotes is shown whole and is outside this budget.
 SAVE_PROMPT_OWN_WORDS = 400
 
 
 def save_prompt(store, got: dict, session_id: str | None, when: str) -> str:
-    """The text delivers: WHY it fired, what engram observed, and the call with only `trap` and `fix` left
-    to the agent — engram never writes the lesson.
+    """The text of the prefilled save offer: WHY it fired, what engram observed, and the call with only
+    `trap` and `fix` left to the agent — engram never writes the lesson.
     """
     import json as _json
     why = (f"{got['calls']} calls" + (f", {got['minutes']:g} min" if got["minutes"] >= 1 else "")
@@ -532,7 +542,9 @@ def _close(chain, signature: str, session_id: str) -> None:
 
 
 def turn_end(store, steps: list[dict], session_id: str | None, project: str | None) -> str:
-    """the ONE decision at the turn's end: a prefilled save, or nothing (amended by)."""
+    """The ONE decision at the turn's end: a prefilled save, or nothing, offered once and never repeated as
+    a reminder.
+    """
     from engram.chain import Chain
     if not session_id:
         return ""

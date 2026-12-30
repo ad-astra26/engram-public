@@ -1,13 +1,13 @@
-"""a chain ships as log-structured SEGMENTS, so an append costs the open segment."""
+"""A chain ships as log-structured SEGMENTS, so an append costs the open segment."""
 from __future__ import annotations
 
 from pathlib import PurePosixPath
 
 SEGMENT_EVENTS = 256
 
-#: A chain lives under one of these roots, plus the legacy single-file chain at the store root
-#: ( migrates it on the first append, so an un-migrated store still keeps its history there —
-#: the omission that shipped a green `1148 written · 0 missing` while 7,013 events never crossed).
+#: A chain lives under one of these roots, plus the legacy single-file chain at the store root. That one
+#: is migrated on the first append, so an un-migrated store still keeps its history there —
+#: the omission that shipped a green `1148 written · 0 missing` while 7,013 events never crossed.
 _CHAIN_ROOTS = ("log", "chains")
 _LEGACY_CHAIN = "log.jsonl"
 

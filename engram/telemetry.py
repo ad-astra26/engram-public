@@ -108,7 +108,8 @@ def read_jsonl(p: Path, having: str | tuple[str, ...] = "") -> list[dict]:
 
 def read_history(store, *, having: tuple[str, ...] = (), since: datetime | None = None) -> list[dict]:
     """Every record in EVERY telemetry file — the rotated `telemetry-<stamp>.jsonl` and the current one —
-    once each, in `ts` order. Reads only. The ONE reader that sees past a rotation ( `_gather`, 's NET).
+    once each, in `ts` order. Reads only. The ONE reader that sees past a rotation: `recalls._gather`
+    and the NET read through it.
     """
     cur = _path(store)
     # the rotated names `_rotate_if_needed` writes: `telemetry-<stamp>.jsonl`, derived from the current path
@@ -174,8 +175,8 @@ def summary(store, *, now: datetime | None = None) -> dict:
     # the same pairing for hook 1: a `capture` that abandoned a turn must be COUNTABLE,
     # or its reversal condition ("degraded events in normal operation") has no number to read.
     cap_degraded = by_event[_cli.CAPTURE_DEGRADED_EVENT]
-    # clause 3's reversal condition: a capture that met a file with no position. Non-zero in normal
-    # operation after the first day means `SessionStart` is not reaching `session-open`.
+    # What would reverse starting an unread file at its END: a capture that met a file with no
+    # position. Non-zero in normal operation after the first day means `SessionStart` is not reaching `session-open`.
     cap_seeded = by_event[_cli.CAPTURE_SEEDED_EVENT]
     latest = ticks[-1] if ticks else {}
 
@@ -211,9 +212,9 @@ def summary(store, *, now: datetime | None = None) -> dict:
         "net_window_hours": round(NET_WINDOW.total_seconds() / 3600),
         "net_window_recalls": len(win_recalls),
         "ticks": len(ticks),
-        "arc_gate_degraded": len(degraded),              # 's reversal condition reads THIS
-        "capture_degraded": len(cap_degraded),
-        "capture_seeded": len(cap_seeded),               # clause 3's reversal condition
+        "arc_gate_degraded": len(degraded),              # what would reverse the gate's time bound reads THIS
+        "capture_degraded": len(cap_degraded),           # … and the capture's time bound
+        "capture_seeded": len(cap_seeded),               # … and starting an unread file at its END
         "recalls": len(recalls),
         # The savings figures below are derived from THESE rows only — stated so a reader can see
         # what the average is over, rather than assuming it covers every recall ever made.
@@ -228,7 +229,7 @@ def summary(store, *, now: datetime | None = None) -> dict:
         "recall_saved_rows": _saved_rows,
         "grep_matching_files_bytes": grep_total if measured else None,   # the honest counterfactual
         "grep_matching_lines_bytes": grep_line_total,                    # the raw-lines lower bound
-        # the token-savings proxy ('s before/after question), stated as a conservative lower bound:
+        # the token-savings proxy, a before/after question, stated as a conservative lower bound:
         "est_tokens_saved_recall": tok_saved,
         "est_tokens_injected_autosearch": tok_injected,
         "est_tokens_net_saved": tok_saved - tok_injected,
@@ -237,7 +238,7 @@ def summary(store, *, now: datetime | None = None) -> dict:
 
 
 def _advisor(store) -> dict:
-    """The advisor's live offer rate — denominator, from the chains."""
+    """The advisor's live offer rate: offers over every run, silent ones included, from the chains."""
     try:
         from engram.advise import ledger
         c = ledger.counts(store)

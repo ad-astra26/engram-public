@@ -66,8 +66,8 @@ MIN_PAGES_FOR_DF_FILTER = 50
 
 
 def recall_contexts(store) -> dict[str, list[set[str]]]:
-    """`{page: [keys-per-query]}` learned from real recalls — rows, from `recalls.rows`: what was typed,
-    and what it found.
+    """`{page: [keys-per-query]}` learned from real recalls: the recorded recall queries, from
+    `recalls.read`, what was typed and what it found.
     """
     from engram import recalls
     out: dict[str, list[set[str]]] = {}
@@ -111,7 +111,7 @@ def keys_index(store, contexts=None, context_part=None) -> dict[str, list[set[st
     """
     src = context_keys(store, contexts) if context_part is None else context_part
     out: dict[str, list[set[str]]] = {name: list(sets) for name, sets in src.items()}
-    # C9 telemetry stays a source. K9 now writes every recall query to the context store too, so this
+    # The recall telemetry stays a source. Every recall query is written to the context store too, so this
     # is arguably a second derivation of the same fact — but its key sets dedup against the ones above,
     # and removing it is its own claim rather than a side-effect of this one.
     learned = recall_contexts(store)

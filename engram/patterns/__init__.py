@@ -112,7 +112,7 @@ def may_shortcut(root: Path, pattern: dict) -> bool:
 
 
 def steps_skipped(pattern: dict, full_traversal: int = 4) -> int:
-    """How much of the traversal this pattern skips — Q5 's measure of a pattern's whole value."""
+    """How much of the traversal this pattern skips: the measure of a pattern's whole value."""
     return max(0, full_traversal - len(pattern.get("steps") or []))
 
 
@@ -139,7 +139,7 @@ def matching(root: Path, ptype: str, guard: dict) -> list[dict]:
 
 def consult(root: Path, ask: str, candidates: list[str],
             project: str = "", raw_command: bool = False, in_scope=None) -> tuple[list[str], str]:
-    """The hot-path call: `(candidates, via_pattern)`. **Power is bound to stage.**."""
+    """The hot-path call: `(candidates, via_pattern)`. **Power is bound to stage**."""
     hits = matching(root, "path", {"ask_signature": signature_of(ask)})
     if raw_command:
         from engram import commands as _commands

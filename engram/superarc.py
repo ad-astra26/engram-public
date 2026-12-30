@@ -89,7 +89,7 @@ def _arcs(root: Path, project: str) -> list[dict]:
 def _used(root: Path, names: set) -> dict:
     """The `used` axis per page — distinct questions answered. `{}` when it cannot be read."""
     try:
-        # 🚨 read from `index_entries`, which DELIBERATELY carries no `used` — every page read 0, so the tail
+        # 🚨 read from `index_entries()`, which DELIBERATELY carries no `used` — every page read 0, so the tail
         # below was empty in every project while 34 real arcs had answered questions. The axis has ONE definition.
         from engram import rename as _rename
         from engram.store import Store
@@ -107,7 +107,7 @@ def derive(root: Path, project: str) -> dict:
     arcs = _arcs(root, project)
     closed: set = set()
     for a in arcs:
-        # 's asymmetry: the assistant PROPOSES closure by naming ids; the deterministic gate
+        # The asymmetry: the assistant PROPOSES closure by naming ids; the deterministic gate
         # may only refuse. Closure is never inferred by fuzzy-matching a later arc's prose — that
         # would let a passing mention of the same words retire a promise nobody kept.
         closed.update(x.strip() for x in a["closes"].split(",") if x.strip())
@@ -160,8 +160,8 @@ def render(d: dict) -> str:
                    if _arc_id.is_unauthored(cur["did"]) else f"**Did:** {cur['did']}"), "",
                   ("**Next:** — the last session did not author one —"
                    if _arc_id.is_unauthored(cur["next"]) else f"**Next:** {cur['next']}"), ""]
-        # WHAT THE SESSION SETTLED, as walkable links. This is the line that turns
-        # 's stored links into the few fast greps they exist to be: one hop from "where am I"
+        # WHAT THE SESSION SETTLED, as walkable links. This is the line that turns the
+        # links an arc stores into the few fast greps they exist to be: one hop from "where am I"
         # to what was decided and what was deliberately not done, without an `ask` and without a scan.
         if d.get("settled"):
             lines += ["**Settled:**", ""] + [f"- {k} · [[{n}]]" + (f" — {lab}" if lab else "") for n, k, lab in d["settled"]]
@@ -173,7 +173,7 @@ def render(d: dict) -> str:
 
     lines += ["## What is owed", ""]
     if d["inflated"]:
-        # L3, and it is a REQUIREMENT: say so rather than sort by them.
+        # Required: say that the priorities are inflated rather than sort by them.
         lines += [f"> ⚠️ **{d['high']} of {d['open']} open promises are `high`** — above a third, so "
                   f"the labels have stopped meaning anything. Read this list by its CONTENT, not by "
                   f"its order.", ""]

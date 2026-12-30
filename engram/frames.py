@@ -9,6 +9,7 @@ import re as _re
 
 import hashlib
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from engram import naming
@@ -18,8 +19,8 @@ from engram.paths import atomic_write, atomic_write_stream
 from engram import pending as _pending
 
 
-#: Mirrors `atomize`'s existing `min_atom_chars`. A guard, explicitly NOT a cap: decision 1c
-#: forbids capping frames per session — a debugging session SHOULD yield more than a design session,
+#: Mirrors `atomize`'s existing `min_atom_chars`. A guard, explicitly NOT a cap: frames per session are
+#: never capped — a debugging session SHOULD yield more than a design session,
 #: and the count falls out of the work.
 MIN_FRAME_CHARS = 120
 
@@ -30,7 +31,7 @@ _TURN = re.compile(r"^###\s+(.*?)\s+·\s+(user|assistant|tool)\b(.*)$", re.I)
 
 #: A tool's INPUT inside a turn, as `digest._render_turn` writes it: `**input**`, then the input as JSON in a fence.
 #: ONE pattern for both of its readers — `parse_page` reads a session's own marks with it, and `opened` what a turn too
-#: large to print was ( item 14).
+#: large to print was.
 TOOL_INPUT = re.compile(r"\*\*input\*\*\s*```\s*(\{.*?\})\s*```", re.S)
 
 
@@ -41,13 +42,13 @@ def _role_and_tool(m: "re.Match") -> "tuple[str, str]":
     role = m.group(2).lower()
     return role, (m.group(3).strip().lstrip("·").strip() if role == "tool" else "")
 
-#: 's deterministic anti-templating check: a PROBLEM naming nothing specific is refused, not
+#: The deterministic anti-templating check: a PROBLEM naming nothing specific is refused, not
 #: tuned. A frame whose problem could belong to any session is worthless.
 _CONCRETE = re.compile(
     r"[A-Z]{2,}-[A-Z0-9-]+"
     r"|\.?\b[\w./-]*[a-z][\w./-]*\.[a-z]{2,8}\b"
     r"|\b(?:Dockerfile|Makefile|Procfile)\b"                        # bare conventional filenames
-    r"|(?:^|\s)\.[a-z]{2,10}\b"                                     # a dotfile:.env,.gitignore
+    r"|(?:^|\s)\.[a-z]{2,10}\b"                                     # a dotfile: .env, .gitignore
     r"|`[^`]+`"                                                    # quoted as code
     r"|\b\d[\d,._]*\b"                                             # a number
     r"|\b_?[a-z]+_[a-z_]+\b"                                       # snake_case
@@ -75,17 +76,88 @@ FRAMING_MAX_ATTEMPTS = 3
 _ATTEMPTS_KEY = "framing_attempts"
 
 
-def framing_attempts(root, session_id: str, *, key: str = _ATTEMPTS_KEY) -> int:
-    """How many times framing this session produced NOTHING. `0` once it succeeds."""
+#: the cause an attempt carries when it was charged as a bare number, by a release that kept none.
+NOT_KEPT = "not-kept"
+
+#: WHY an attempt produced nothing: the declared set, each with the words a report says it in. An attempt
+#: is charged with one of these keys, and nothing else is read back as a cause.
+ATTEMPT_CAUSES = {
+    "no-turns": "there was no conversation text to read",
+    "no-candidates": "no stretch of the session qualified for a frame",
+    "model-said-none": "the model answered that nothing was settled",
+    "empty-reply": "the model's reply was empty",
+    "unreadable-reply": "the model's reply could not be read",
+    "frames-refused": "every frame the model drafted was refused as incomplete or too general",
+    "no-kind": "the model named no kind that can be saved",
+    "not-saved": "the engram the model drafted could not be saved",
+    NOT_KEPT: "charged before causes were kept",
+}
+
+
+def _attempt_list(value) -> list[dict]:
+    """One tally entry as its attempts. A bare number `n`, as older releases wrote it, is `n` attempts
+    whose time and cause were not kept.
+    """
+    if isinstance(value, list):
+        return [a for a in value if isinstance(a, dict)]
+    try:
+        n = int(value or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return [{"at": "", "why": NOT_KEPT} for _ in range(n)]
+
+
+def attempts_of(root, session_id: str, *, key: str = _ATTEMPTS_KEY) -> list[dict]:
+    """Each attempt that produced NOTHING, oldest first: `{"at": <UTC time>, "why": <ATTEMPT_CAUSES key>}`.
+    Empty once an attempt succeeds.
+    """
     from engram.sync import internal_store as _internal
     try:
-        return int((_internal.read(root, key) or {}).get(session_id, 0))
+        return _attempt_list((_internal.read(root, key) or {}).get(session_id))
     except Exception:                      # silent-ok: an unreadable tally must not block framing
-        return 0
+        return []
+
+
+def framing_attempts(root, session_id: str, *, key: str = _ATTEMPTS_KEY) -> int:
+    """How many times framing this session produced NOTHING. `0` once it succeeds."""
+    return len(attempts_of(root, session_id, key=key))
+
+
+def given_up(root) -> dict[str, dict[str, list[dict]]]:
+    """What used all `FRAMING_MAX_ATTEMPTS` and is no longer tried, with its attempts: `{"sessions": {id:
+    [...]}, "frames": {name: [...]}}`. A frame whose page is gone is not in it.
+    """
+    from engram.sync import internal_store as _internal
+    out: dict[str, dict[str, list[dict]]] = {"sessions": {}, "frames": {}}
+    for group, key in (("sessions", _ATTEMPTS_KEY), ("frames", DISTIL_ATTEMPTS_KEY)):
+        for name, value in (_internal.read(root, key) or {}).items():
+            tried = _attempt_list(value)
+            if len(tried) < FRAMING_MAX_ATTEMPTS:
+                continue
+            if group == "frames" and not (Path(root) / "pages" / f"{name}.md").exists():
+                continue
+            out[group][name] = tried
+    return out
+
+
+def reopen_given_up(root, reason: str) -> dict[str, int]:
+    """ANOTHER ROUND for everything `given_up` names, once and out loud. A frame's attempts are forgotten,
+    so `undistilled` offers it again; a session goes through `reopen`. Explicit by design: nothing calls
+    it on a schedule, because the cap is what bounds the loop.
+    """
+    from engram.sync import internal_store as _internal
+    from engram import logs as _logs
+    found = given_up(root)
+    names = set(found["frames"])
+    if names:
+        _internal.update(root, DISTIL_ATTEMPTS_KEY, lambda rec: {k: v for k, v in rec.items() if k not in names})
+        _logs.get("frames").warning("gave %d frame(s) that used all their attempts another round: %s", len(names), reason)
+    queued = sum(1 for sid in found["sessions"] if reopen(root, sid, reason))
+    return {"sessions": len(found["sessions"]), "queued": queued, "frames": len(names)}
 
 
 def _reset_framing_attempts(root, session_id: str) -> None:
-    """forget this session's failed attempts: its page grew, so the next pass is over new material."""
+    """Forget this session's failed attempts: its page grew, so the next pass is over new material."""
     from engram.sync import internal_store as _internal
     try:
         _internal.update(root, _ATTEMPTS_KEY, lambda rec: {k: v for k, v in rec.items() if k != session_id})
@@ -95,7 +167,7 @@ def _reset_framing_attempts(root, session_id: str) -> None:
 
 
 def _record_page_bytes(root, session_id: str, size: int) -> None:
-    """the page size this pass read, so `page_grew` can tell new material from the same."""
+    """The page size this pass read, so `page_grew` can tell new material from the same."""
     from engram.sync import internal_store as _internal
     try:
         _internal.update(root, _PAGE_BYTES_KEY, lambda rec: {**rec, session_id: int(size)})
@@ -104,7 +176,8 @@ def _record_page_bytes(root, session_id: str, size: int) -> None:
         _logs.swallowed("frames", "recording the framed page size", exc, advisory=False)
 
 
-def record_framing_attempt(root, session_id: str, *, wrote: int, key: str = _ATTEMPTS_KEY) -> int:
+def record_framing_attempt(root, session_id: str, *, wrote: int, key: str = _ATTEMPTS_KEY,
+                           why: str = NOT_KEPT) -> int:
     """Record one framing attempt. `wrote=0` counts against the cap; anything else CLEARS it."""
     from engram.sync import internal_store as _internal
     try:
@@ -115,8 +188,11 @@ def record_framing_attempt(root, session_id: str, *, wrote: int, key: str = _ATT
             if wrote:
                 rec.pop(session_id, None)
             else:
-                n = int(rec.get(session_id, 0)) + 1
-                rec[session_id] = n
+                tried = _attempt_list(rec.get(session_id))
+                tried.append({"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              "why": why if why in ATTEMPT_CAUSES else NOT_KEPT})
+                n = len(tried)
+                rec[session_id] = tried
             return rec
 
         _internal.update(root, key, _apply)
@@ -215,7 +291,7 @@ _REMAINING_KEY = "framing_remaining"
 
 
 def judged_keys(root, session_id: str) -> list[str]:
-    """the `segments.segment_key`s framing already judged for this session."""
+    """The `segments.segment_key`s framing already judged for this session."""
     from engram.sync import internal_store as _internal
     try:
         return list((_internal.read(root, _JUDGED_KEY) or {}).get(session_id, []))
@@ -226,7 +302,7 @@ def judged_keys(root, session_id: str) -> list[str]:
 
 
 def remaining(root, session_id: str) -> int:
-    """candidates the last pass left for the next one. `0` when none, or never built."""
+    """Candidates the last pass left for the next one. `0` when none, or never built."""
     from engram.sync import internal_store as _internal
     try:
         return int((_internal.read(root, _REMAINING_KEY) or {}).get(session_id, 0))
@@ -237,7 +313,7 @@ def remaining(root, session_id: str) -> int:
 
 
 def reopen(root, session_id: str, reason: str) -> bool:
-    """RE-OPEN a session for framing, once and out loud —. Returns whether a framing job was queued."""
+    """RE-OPEN a session for framing, once and out loud. Returns whether a framing job was queued."""
     from engram.sync import internal_store as _internal
     from engram import logs as _logs
     for key in (_JUDGED_KEY, _REMAINING_KEY, _ATTEMPTS_KEY, _PAGE_BYTES_KEY):
@@ -245,7 +321,7 @@ def reopen(root, session_id: str, reason: str) -> bool:
     _logs.get("frames").warning("re-opened session %s for framing: %s", session_id[:8], reason)
     from engram import frames_gate as _gate, session as _session
     from engram.store import Store
-    # (e) — THE ONE DOOR to a session's project; this re-derived it beside the door.
+    # THE ONE DOOR to a session's project; this re-derived it beside the door.
     project = _session.project_for_session(root, session_id)
     if not project:
         page = next(Store(root).pages_dir.glob(f"discussion-*{session_id[:8]}*.md"), None)
@@ -287,7 +363,9 @@ def _page_of(store: "Store", session_id: str) -> "Path | None":
 
 
 def framed_page_bytes(root, session_id: str) -> "int | None":
-    """The page size the last framing pass read. `None` = never recorded (framed before) — CANNOT SAY."""
+    """The page size the last framing pass read. `None` = never recorded (framed before the size was kept)
+    — CANNOT SAY.
+    """
     from engram.sync import internal_store as _internal
     try:
         v = (_internal.read(root, _PAGE_BYTES_KEY) or {}).get(session_id)
@@ -299,7 +377,7 @@ def framed_page_bytes(root, session_id: str) -> "int | None":
 
 
 def page_grew(root, store: "Store", session_id: str, page: "Path | None" = None) -> bool:
-    """is the page LARGER than the one the last framing pass read? No record ⇒ no (cannot say), so a corpus
+    """Is the page LARGER than the one the last framing pass read? No record ⇒ no (cannot say), so a corpus
     framed before this shipped is not re-framed all at once.
     """
     seen = framed_page_bytes(root, session_id)
@@ -315,7 +393,7 @@ def page_grew(root, store: "Store", session_id: str, page: "Path | None" = None)
 
 
 def needs_framing(root, store: "Store", session_id: str, through: str = "", page: "Path | None" = None) -> bool:
-    """the ONE answer to *"should this session be framed (again)?"*: never framed up to its head, OR an
+    """The ONE answer to *"should this session be framed (again)?"*: never framed up to its head, OR an
     earlier pass left candidates, OR the page GREW since the last pass — a checkpoint framed it, and the
     session went on. `framable`, the drain and `digest.page_from_trace` all ask this.
     """
@@ -344,8 +422,8 @@ MAX_FRAMES_PER_SESSION = 25
 
 
 #: 🔧 THE `[frames]` SECTION — every tunable of frame production, its default and what it MEANS.
-#: ONE home: `init` writes it and `config-set` re-renders it through `config.section_block`, `docs/CONFIG.md`
-#: documents it, `settings` validates it. Written COMMENTED at the defaults.
+#: ONE home: `init` writes it and `config-set` re-renders it through `config.section_block`, and
+#: `settings()` validates it. Written COMMENTED at the defaults.
 SETTINGS: tuple[tuple[str, int, str], ...] = (
     ("session_budget_share", 25,
      "The most of the daily LLM token budget (llm_tokens_per_day) that framing ONE session may spend in one "
@@ -381,20 +459,20 @@ def config_block(values: dict | None = None) -> str:
 def build(root: Path, session_id: str, project: str, llm_fn=None,
           stats: dict | None = None, hold_back_last: bool | None = None,
           deadline: float | None = None) -> list[Path]:
-    """Produce every `session-frame` for one session. is a VALID result."""
+    """Produce every `session-frame` for one session. `[]` is a VALID result."""
     store = Store(root)
     # the session's START, read ONCE — it is fixed for the session's life, which is what
     # keeps every frame's id stable across a re-run.
-    from engram.session import start_of as _start_of   # 's ONE home for this fact
+    from engram.session import start_of as _start_of   # the ONE home for this fact
     _started = _start_of(root, session_id)
     # the shared bounded reader. ⚖️ `read_head` answers `""` on `OSError` where this
-    # RAISED. The read sits inside a `next(.)` over a glob, so ONE unreadable page aborted the
+    # RAISED. The read sits inside a `next(...)` over a glob, so ONE unreadable page aborted the
     # search for a session whose own page was perfectly readable; skipping it is better.
     page = next((p for p in store.pages_dir.glob("discussion-*.md")
                  if f"session: {session_id}" in _paths.read_head(p, 400)), None)
     if page is None:
         return []                       # no page at all — not evidence about the MATERIAL, and
-                                        # `framable` only yields sessions that have one
+                                        # `framable()` only yields sessions that have one
     _size = page.stat().st_size
     _hold = hold_back_last
     if _hold is None:
@@ -404,7 +482,7 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
     if _seen is not None and _size > _seen:
         _reset_framing_attempts(root, session_id)
     _record_page_bytes(root, session_id, _size)
-    # clause 5: a JOINED page names its conversation's last session, and every frame built over it carries
+    # a JOINED page names its conversation's last session, and every frame built over it carries
     # that too — so `existing_for` can tell them from frames an older capture built over the first half alone.
     _through_id = through_in(_paths.read_frontmatter(page))
     _through = f"through: {_through_id}\n" if _through_id else ""
@@ -414,9 +492,9 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
         turns, _marks = parse_page(page_lines(_fh), _adapters.get(None))
     if not turns:
         # ⚖️ COUNTS. A `full` page that parses to zero turns will parse to zero turns forever
-        # ('s empty shells travel as `full`), so this is a permanent entrance to the retry
+        # (empty shells travel as `full`), so this is a permanent entrance to the retry
         # loop — exactly what the cap exists to bound.
-        record_framing_attempt(root, session_id, wrote=0)
+        record_framing_attempt(root, session_id, wrote=0, why="no-turns")
         return []
 
     llm_fn = llm_fn or _default_llm(root)
@@ -426,8 +504,9 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
     from engram import llm as _llm
     from engram import segments as _segments
     from engram.advise import adapters as _adapters
-    # each frame names its session's ARC. ⚠️ The arc is no longer SENT to the drafter: retired
-    # `open_at_end` question (76 yes / 0 no; the arc named 4 of 76), so the page is located, never read here.
+    # each frame names its session's ARC. ⚠️ The arc is no longer SENT to the drafter: the question it
+    # was sent for, `open_at_end`, is retired: it was answered yes 76 times of 76. So the page
+    # is located, never read here.
     _arc_page = _arc_of(root, project, session_id)
     with _llm.availability_scope() as _endpoint:
         # every discussion page is Claude Code's today; a page from another terminal must name it.
@@ -484,8 +563,8 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
             f"{'arc: ' + _arc_page.stem + chr(10) if _arc_page is not None else ''}---\n"
             f"**Problem:** {problem}\n\n**Outcome:** {outcome}\n\n"
             # Coverage travels ON the page: a frame set built over part of a session must never be
-            # indistinguishable from one built over all of it (behaviour at the cap is
-            # DECLARED). `ranges:` is the provenance — any frame is re-checkable against its source.
+            # indistinguishable from one built over all of it: behaviour at the cap is DECLARED.
+            # `ranges:` is the provenance — any frame is re-checkable against its source.
             f"*Assembled from turns {ranges} of session `{session_id}` "
             f"(map coverage {cov:.1%}). Verbatim, original order.*\n\n## Turns\n\n{body}\n", credentials=_pending.WRITER)
         written.append(store.pages_dir / f"{name}.md")
@@ -508,7 +587,7 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
         stats["produced"] = len(written)
         stats["refused"] = _total_refused
         stats["tokens_spent"] = report.get("tokens_spent", 0)      # what this session REALLY cost
-        # what the caller needs to tell a pass that FINISHED from one the cycle's deadline stopped.
+        # What the caller needs to tell a pass that FINISHED from one the cycle's deadline stopped.
         stats["judged"] = len(report.get("judged") or [])
         stats["remaining"] = report.get("remaining", 0)
         stats["deadline_stop"] = bool(report.get("deadline_stop"))
@@ -532,7 +611,7 @@ def build(root: Path, session_id: str, project: str, llm_fn=None,
     # empty attempt, and counting it would retire a long session before it was ever read to the end.
     if report["judged"] and report["remaining"]:
         return written
-    n = record_framing_attempt(root, session_id, wrote=len(written))
+    n = record_framing_attempt(root, session_id, wrote=len(written), why=_why_no_frame(report, _total_refused))
     if not written and n >= FRAMING_MAX_ATTEMPTS:
         from engram import logs as _logs
         _logs.get("frames").warning(
@@ -556,13 +635,13 @@ def turn_head(kind: str, line: str) -> "tuple[str, str] | None":
 
 
 def _ruled_out_line(items) -> str:
-    """`ruled_out: a;; b` frontmatter —. Empty when nothing was ruled out; one line always."""
+    """`ruled_out: a ;; b` frontmatter. Empty when nothing was ruled out; one line always."""
     items = [" ".join(str(x).split()) for x in (items or []) if str(x).strip()]
     return f"ruled_out: {' ;; '.join(items)}\n" if items else ""
 
 
 def stamp_metadata(page: Path, key: str, value: str) -> bool:
-    """Write ONE frontmatter field on a frame — `CORE ` as amended by."""
+    """Write ONE frontmatter field on a frame."""
     # the FRONTMATTER is read and rewritten; the body is STREAMED from the old file, never held — this read
     # and rewrote the whole page, 2.6 GB for a 274 MB discussion page. The body is byte-identical by construction.
     with page.open("rb") as fh:
@@ -577,7 +656,7 @@ def stamp_metadata(page: Path, key: str, value: str) -> bool:
         else:
             return False
         body_at = fh.tell() - len(b"---\n")
-    head = b"".join(front).decode("utf-8")[:-1]            # as `text[:end]` was: without the newline before
+    head = b"".join(front).decode("utf-8")[:-1]            # as `text[:end]` was: without the newline before `---`
     new_head = stamped_head(head, key, value)
     if new_head is None:
         return False
@@ -585,7 +664,7 @@ def stamp_metadata(page: Path, key: str, value: str) -> bool:
     def _chunks():
         yield new_head
         with page.open("rb") as src:
-            src.seek(body_at - 1)                          # from the newline before: the body is copied as is
+            src.seek(body_at - 1)                          # from the newline before `---`: the body is copied as is
             while chunk := src.read(1 << 20):
                 yield chunk
 
@@ -594,9 +673,9 @@ def stamp_metadata(page: Path, key: str, value: str) -> bool:
 
 
 def stamped_head(head: str, key: str, value: str) -> str | None:
-    """`head` (a page's text up to its frontmatter's closing, without the newline before it) with ONE field
-    set; `None` when it would not change. The one home of the stamp rule — `stamp_metadata` and 's
-    streamed repairs, which write the stamp INTO the head as they stream, both use it.
+    """`head` (a page's text up to its frontmatter's closing `---`, without the newline before it) with ONE
+    field set; `None` when it would not change. The one home of the stamp rule — `stamp_metadata` and
+    the streamed repairs, which write the stamp INTO the head as they stream, both use it.
     """
     line = f"{key}: {' '.join(str(value).split())}"
     pat = re.compile(rf"^{re.escape(key)}:.*$", re.M)
@@ -661,21 +740,44 @@ def linked_engrams(root, frame: str) -> list[str]:
     return out
 
 
-def distil(root, frame_page: Path, project: str, llm_fn=None) -> "Path | None":
+def _why_no_frame(report: dict, refused: int) -> str:
+    """The commonest reason a framing pass wrote no frame, as a key of `ATTEMPT_CAUSES`; the one declared
+    first wins a tie.
+    """
+    counts = dict(report.get("nothing") or {})
+    if report.get("failed"):
+        counts["empty-reply"] = counts.get("empty-reply", 0) + int(report["failed"])
+    if refused:
+        counts["frames-refused"] = refused
+    return max(ATTEMPT_CAUSES, key=lambda c: counts.get(c, 0)) if counts else "no-candidates"
+
+
+def distil(root, frame_page: Path, project: str, llm_fn=None, said: "dict | None" = None) -> "Path | None":
     """Distil a frame that never got its engram — the SAME draft call `build` makes."""
     from engram import segments as _segments
+    said = {} if said is None else said
+    said["why"] = ""
     if linked_engrams(root, frame_page.stem):
         return None
     text = frame_page.read_text(encoding="utf-8")
     turns = turns_of_frame(text)
     if not turns:
+        said["why"] = "no-turns"
         return None
     llm_fn = llm_fn or _default_llm(root)
     if llm_fn is None:
         return None
-    d = _segments.draft(turns, _segments.Segment(0, len(turns)), llm_fn)
+    heard: dict = {"reply": None}
+
+    def _listening(prompt, op=""):
+        heard["reply"] = llm_fn(prompt, op)
+        return heard["reply"]
+
+    d = _segments.draft(turns, _segments.Segment(0, len(turns)), _listening)
     if not d:
+        said["why"] = _segments.why_nothing(heard["reply"])
         return None
+    said["why"] = "not-saved" if (d.get("kind") or "").strip() else "no-kind"      # read only when nothing is saved
     if d.get("ruled_out"):                         # metadata only — body and name untouched
         stamp_metadata(frame_page, "ruled_out", _ruled_out_line(d["ruled_out"])[len("ruled_out: "):].strip())
     m = re.search(r"^session:\s*(\S+)", text.split("\n---", 1)[0], re.M)
@@ -715,7 +817,7 @@ def keep_engram(root, name: str, session: str, project: str, kind: str, slots: d
     from engram import schema as _schema
     _kind, _slots = (kind or "").strip().lower(), (slots or {})
     # 🚨 a MODEL may never mint a `secret`, however well-formed its proposal.
-    # `secret` is in `authorable`, so this gate alone would let a judge create one — the exact
+    # `secret` is in `authorable()`, so this gate alone would let a judge create one — the exact
     # hole `_NEVER_DISTILLED` guarded in the deleted distiller.
     if _kind in _schema.NEVER_MODEL_MINTED:
         _kind = ""
@@ -768,9 +870,7 @@ def link_to_existing(root, existing: str, frame: str, ask: str = "") -> bool:
 
 
 def through_in(page_text: str) -> str:
-    """The `through:` a JOINED discussion page names — its conversation's last session ( clause 5). `""` if
-    none.
-    """
+    """The `through:` a JOINED discussion page names — its conversation's last session. `""` if none."""
     import re
     m = re.search(r"^through:\s*(\S+)", page_text.split("\n---", 1)[0], re.M)
     return m.group(1) if m else ""
@@ -794,9 +894,9 @@ def existing_for(store: Store, session_id: str, through: str = "") -> list[Path]
             and (not through or f"through: {through}\n" in head)]
 
 
-#: PASS 4 · JUDGE. stage 3 — one `frame-candidate` becomes a typed canonical engram, or
+#: THE JUDGE: one `frame-candidate` becomes a typed canonical engram, or
 #: nothing. The precedent is exact: `command-candidate` already turns an observed trajectory into a
-#: `command` engram on a background lane, and the ratifier is `schema.missing_slots`.
+#: `command` engram on a background lane, and the ratifier is `schema.missing_slots()`.
 JUDGE = """You are deciding whether one closed piece of work is worth keeping as a REUSABLE engram.
 
 Below is a frame from a real session: a problem, what closed it, and the turns it happened in.
@@ -864,15 +964,25 @@ def parse_judgement(raw: str) -> tuple[str, dict, str]:
 
 
 def judge_frame(root: Path, frame_page: Path, project: str, llm_fn=None, stats: dict | None = None) -> Path | None:
-    """One frame → a typed canonical engram, or `None`. stage 3."""
-    from engram import authoring, schema
+    """One frame → a typed canonical engram, or `None`."""
+    from engram import authoring, llm as _llm, schema
 
     llm_fn = llm_fn or _default_llm(root)
     if llm_fn is None:
         return None                                  # no model ⇒ UNAVAILABLE, never a degraded engram
 
     text = frame_page.read_text(encoding="utf-8")
-    reply = llm_fn(JUDGE.format(frame=text[:20_000]), "judge") or ""
+    with _llm.availability_scope() as _asked:
+        reply = llm_fn(JUDGE.format(frame=text[:20_000]), "judge") or ""
+    if not reply.strip() and _asked["unavailable"]:
+        # the call was NOT SENT or the endpoint refused it. Nothing was learned about this frame: it waits,
+        # said as a warning with who refused. At ERROR, eight waiting frames wrote 248 errors in a day of a used-up quota.
+        from engram import logs as _logs
+        _logs.swallowed("frames", f"judging {frame_page.stem} — the model could not be asked ({_asked['why']}), "
+                                  f"so this frame waits for it", None, advisory=True)
+        if stats is not None:
+            stats["failed"] = True                   # not a verdict: the record stays, and the lane charges no attempt
+        return None
     if not reply.strip():
         from engram import logs as _logs
         _logs.swallowed("frames", f"judging {frame_page.stem} — the model returned nothing, so this "
@@ -898,7 +1008,7 @@ def judge_frame(root: Path, frame_page: Path, project: str, llm_fn=None, stats: 
         _logs.swallowed("frames", "saving the engram distilled from a frame", exc)
         return None
     # `source:` records WHICH frame this came from, so the engram is answerable to its evidence and
-    # the frame's "engrams distilled from me" list is DERIVED at read time ( decision 2) rather
+    # the frame's "engrams distilled from me" list is DERIVED at read time rather
     # than stored on the frame — which would make an immutable page mutable.
     body = page.read_text(encoding="utf-8")
     atomic_write(page, body.replace("\n---\n", f"\nsource: {frame_page.stem}\n---\n", 1))

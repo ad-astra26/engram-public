@@ -28,7 +28,7 @@ def path_for(session_id: str) -> Path:
     return trace_dir() / f"{naming.slug(session_id, fallback='unnamed')}.jsonl"
 
 
-#: The turn kinds a transcript is made of. Named here, in the CORE, because puts the vocabulary
+#: The turn kinds a transcript is made of. Named here, in the CORE, because the vocabulary belongs
 #: on our side of the adapter boundary: a terminal supplies turns however it can, and the core never
 #: learns which terminal it was talking to.
 USER = "user"
@@ -145,8 +145,8 @@ class Recorded(NamedTuple):
 
     #: `tool_use_id`s that already carry a vendor verdict — the dedupe for `outcome` records.
     outcomes: frozenset
-    #: `tool_use_id`s of calls already recorded as `TOOL` events, so an recovery of a
-    #: failed call never writes one twice.
+    #: `tool_use_id`s of calls already recorded as `TOOL` events, so recovering a failed call from the
+    #: transcript never writes one twice.
     tools: frozenset
     #: the SOURCE of every captured turn (`<record uuid>#<block>`), so a capture pass re-run after a
     #: kill appends no turn twice. Identity is the record, never the text: a sentence said twice is two turns.
@@ -222,8 +222,8 @@ def _each_from(p: Path, offset: int, fn) -> "int | None":
 
 
 def each_from(session_id: str, offset: int, fn) -> "int | None":
-    """`_each_from` for a session: feed `fn` each row from byte `offset`, return the end byte —. A trace
-    that does not exist holds nothing, at offset 0; `None` = the offset cannot be trusted, read from 0.
+    """`_each_from` for a session: feed `fn` each row from byte `offset`, return the end byte. A trace that
+    does not exist holds nothing, at offset 0; `None` = the offset cannot be trusted, read from 0.
     """
     if not (session_id or "").strip():
         return 0
@@ -261,7 +261,7 @@ def _fold(rows, outcomes: set, tools: set, turns: set) -> None:
 
 
 def recorded(session_id: str) -> Recorded:
-    """The facts the `Stop` hook's harvest needs about the trace — reading only what is NEW.,."""
+    """The facts the `Stop` hook's harvest needs about the trace — reading only what is NEW."""
     outcomes: set = set()
     tools: set = set()
     if not (session_id or "").strip():
@@ -333,7 +333,7 @@ def set_position(transcript, n: int) -> None:
 
 @contextmanager
 def holding(transcript) -> Iterator[bool]:
-    """Take this transcript's capture lock WITHOUT waiting ( clause 4). Yields whether we hold it."""
+    """Take this transcript's capture lock WITHOUT waiting. Yields whether we hold it."""
     from engram.chain import _try_lock, _unlock
     p = _position_path(transcript).with_suffix(".lock")
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -393,8 +393,8 @@ TRACE_ORPHAN_GRACE_H = 48
 
 
 def _has_turns(path) -> bool:
-    """Does this trace hold ANY turn the page writer renders (`TURNS`)? —. Read line by line, stopping at
-    the first: a trace with one turn is a session that said something.
+    """Does this trace hold ANY turn the page writer renders (`TURNS`)? Read line by line, stopping at the
+    first: a trace with one turn is a session that said something.
     """
     try:
         with open(path, "rb") as fh:
@@ -432,7 +432,7 @@ def maintain(root: "Path", *, orphan_grace_h: float = TRACE_ORPHAN_GRACE_H) -> d
         _logs.swallowed("trace", "reading the session chain for the trace sweep", exc,
                         advisory=False)
         return out
-    _cont_chain = Chain(store.chain_path("session"))   # clause D, read once for the sweep
+    _cont_chain = Chain(store.chain_path("session"))   # the session chain, read once for the sweep
     by_key: dict[str, list] = {}
     for s in records:
         for key in {s.id, getattr(s, "alias", "")} - {""}:
@@ -442,7 +442,7 @@ def maintain(root: "Path", *, orphan_grace_h: float = TRACE_ORPHAN_GRACE_H) -> d
     cutoff = time.time() - orphan_grace_h * 3600.0
 
     def _is_captured(s) -> bool:
-        """a page names THIS session only by its OWN id. 🚨 The host alias is shared by every engram session of
+        """A page names THIS session only by its OWN id. 🚨 The host alias is shared by every engram session of
         one resumed Claude conversation, so a page stamped with it licensed deleting its siblings' traces —
         sessions that were then never paged at all.
         """

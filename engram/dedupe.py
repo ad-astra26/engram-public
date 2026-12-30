@@ -134,7 +134,7 @@ def _faithful(root: Path, text: str) -> bool:
 
 
 def merge(root: Path, duplicate: str, survivor: str, *, apply: bool = False) -> dict:
-    """merge `duplicate` INTO `survivor`, LOSSLESSLY, or refuse. `{verdict, missing, advice}`; `verdict` is
+    """Merge `duplicate` INTO `survivor`, LOSSLESSLY, or refuse. `{verdict, missing, advice}`; `verdict` is
     `merged` · `would-merge` (dry run) · `lossy` (the duplicate holds a unit the survivor lacks: nothing
     moves).
     """
@@ -152,7 +152,7 @@ def merge(root: Path, duplicate: str, survivor: str, *, apply: bool = False) -> 
         raise ValueError(f"{duplicate!r} is a {kind or 'kindless'} page and {survivor!r} is not: kind is identity")
     dtext, stext = dpath.read_text(encoding="utf-8"), spath.read_text(encoding="utf-8")
     have = set(_units(kind, stext))
-    # B′ — a transcript page's ASSISTANT half is re-derivable from its transcript: it counts as kept when the
+    # a transcript page's ASSISTANT half is re-derivable from its transcript: it counts as kept when the
     # survivor reads faithful against one that EXISTS. Its user/tool half was recorded by hooks and is never re-derivable.
     rederivable = kind == "discussion" and _faithful(Path(root), stext)
     whole = _norm(stext.split("\n---\n", 1)[-1])
@@ -174,8 +174,8 @@ def merge(root: Path, duplicate: str, survivor: str, *, apply: bool = False) -> 
 
 
 def _carry_captured(survivor: Path, duplicate_text: str) -> None:
-    """B″ — a lossless merge proves the survivor holds every unit the duplicate did, so when the duplicate
-    was a FINAL capture, the survivor is one too: its `rendered: checkpoint` stamp goes.
+    """A lossless merge proves the survivor holds every unit the duplicate did, so when the duplicate was a
+    FINAL capture, the survivor is one too: its `rendered: checkpoint` stamp goes.
     `digest.captured_sessions` is the reader. A checkpoint merged into a checkpoint proves nothing, and
     the stamp stays.
     """

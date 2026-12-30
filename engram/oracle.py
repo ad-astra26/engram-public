@@ -1,4 +1,4 @@
-"""THE RETRIEVABILITY ORACLE — ·."""
+"""THE RETRIEVABILITY ORACLE."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,7 +30,7 @@ def _index(root: Path) -> str:
 
 
 def _k(root: Path, k: int | None) -> int:
-    """the yardstick asks with the k `ask` itself returns (`config.ask_default_k`), never a constant of its
+    """The yardstick asks with the k `ask` itself returns (`config.ask_default_k`), never a constant of its
     own: a gauge measuring 3 while `ask` returns 5 would be a fact with two homes.
     """
     if k is not None:
@@ -129,8 +129,8 @@ def questions(root: Path, kind: str = "") -> list[tuple[str, str, str]]:
 
 
 def score(root: Path, kind: str = "", limit: int = 0, k: int | None = None, *, seed: str | None = None) -> dict:
-    """**The number R0 exists to produce**: of the questions whose answer we know, what fraction does
-    recall actually answer?
+    """**The recall number**: of the questions whose answer we know, what fraction does recall actually
+    answer?
     """
     k = _k(root, k)
     pairs = questions(root, kind)
@@ -158,14 +158,14 @@ def score(root: Path, kind: str = "", limit: int = 0, k: int | None = None, *, s
 
 
 def paraphrase_score(root: Path, set_path, k: int | None = None) -> dict:
-    """the REALISTIC case: a hand-checked set of `{page, q}` paraphrases through the real `ask`."""
+    """The REALISTIC case: a hand-checked set of `{page, q}` paraphrases through the real `ask`."""
     import json
     k = _k(root, k)
     rows = json.loads(Path(set_path).read_text(encoding="utf-8"))
     pages = Path(root) / "pages"
     # a row names its right page(s) — `page` (the paraphrase set) or `pages` (the real-question set, any of them
-    # cited is a hit); `pages: ` is a question NO page answers — missing knowledge, counted apart, never a recall miss
-    # (amended): a `partial: true` question has no FULL answer — counted apart, never a hit and never a miss
+    # cited is a hit); `pages: []` is a question NO page answers — missing knowledge, counted apart, never a recall miss.
+    # a `partial: true` question has no FULL answer — counted apart, never a hit and never a miss
     partial = sum(1 for r in rows if r.get("partial"))
     want = [(r["q"], [r["page"]] if "page" in r else list(r.get("pages") or [])) for r in rows if not r.get("partial")]
     none = sum(1 for _q, ps in want if not ps)

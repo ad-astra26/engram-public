@@ -36,7 +36,7 @@ def _pages(root):
 
 
 def test_the_format_is_pinned_to_the_page_types():
-    """change a page type's shape without a new format and its migration — this fails."""
+    """Change a page type's shape without a new format and its migration — this fails."""
     assert storefmt.fingerprint() == storefmt.FINGERPRINTS[storefmt.STORE_FORMAT], (
         "the page types changed shape without a format bump: bump STORE_FORMAT, register the migration, pin the new "
         "fingerprint")
@@ -164,7 +164,7 @@ def test_doctor_says_the_format_and_the_last_migration(format_1_store, monkeypat
 
 
 def test_doctor_names_a_build_whose_page_types_do_not_match_its_format(store, monkeypatch):
-    """at run time: an engram whose types changed without a format bump is a build defect."""
+    """At run time: an engram whose types changed without a format bump is a build defect."""
     from engram import doctor
     monkeypatch.setattr(storefmt, "FINGERPRINTS", {storefmt.STORE_FORMAT: "0000000000000000"})
     mark, text = doctor.store_format(store)

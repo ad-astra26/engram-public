@@ -35,7 +35,7 @@ def test_the_daemon_control_api_answers(root):
         assert control.is_listening(root, timeout=2)
     finally:
         server.close()
-        serving.join(10)            # the claim that this ENDS it has its own proof, where the thread is in accept
+        serving.join(10)            # the claim that this ENDS it has its own proof, where the thread is in accept()
 
 
 def test_the_real_advisor_process_answers(root):

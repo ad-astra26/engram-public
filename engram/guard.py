@@ -22,7 +22,7 @@ class Verdict:
 
 
 def _dirty(cwd: Path, paths: list[str]) -> list[str]:
-    """Which of `paths` hold uncommitted changes. when it cannot tell — the fail-open answer."""
+    """Which of `paths` hold uncommitted changes. `[]` when it cannot tell — the fail-open answer."""
     try:
         out = subprocess.run(["git", "-C", str(cwd), "status", "--porcelain", "--", *paths],
                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
@@ -67,8 +67,6 @@ def decide(payload: dict) -> Verdict:
         if dirty:
             return Verdict(True,
                            f"`{part}` would DESTROY uncommitted changes in: {', '.join(dirty)}.\n"
-                           f"    This is the trap recorded in `using-git-checkout-file-or-git-restore-file`, "
-                           f"walked into four times.\n"
                            f"    Do this instead — copy aside BEFORE the change, restore from the copy:\n"
                            f"        cp {dirty[0]} /tmp/f.ok     # before\n"
                            f"        cp /tmp/f.ok {dirty[0]}     # to restore\n"

@@ -18,7 +18,7 @@ LEGACY_NAMES = (
     re.compile(r"^.+\.tmp-(\d+)$"),                                         # `release` / `vault` latest link
     re.compile(r"^.+\.(\d+)\.partial$"),                                    # the old private writer in `paths`
     re.compile(r"^\..+\.tmp$()"),                                           # `endings`, `sync/*` — no pid
-    re.compile(r"^[^.].*\.json\.tmp$()"),                                   # the pre- queue writer — no pid
+    re.compile(r"^[^.].*\.json\.tmp$()"),                                   # the queue's old writer — no pid
     re.compile(r"^.+\.staged$()"),                                          # `digest`'s verified rewrite — no pid
 )
 #: A day: beyond every lane ceiling (the slow lane's is 3 h), so a cycle still running old code after an upgrade has ended.

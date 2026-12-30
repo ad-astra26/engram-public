@@ -79,8 +79,8 @@ NOT_CONSIDERED = {"context-too-short", "no-index"}
 
 
 def record_pull(store: Store, page: str, session_id: str | None) -> None:
-    """Seal that an advisor card led to the page being READ (`pulled`). Observed, not declared: it fires
-    because `engram ask --from-advisor` actually ran.
+    """Seal that an advisor card led to the page being READ (the `pulled` stage of the advisor's funnel).
+    Observed, not declared: it fires because `engram ask --from-advisor` actually ran.
     """
     try:
         _chain(store).append(PULL, page, session_id or "")
@@ -89,7 +89,9 @@ def record_pull(store: Store, page: str, session_id: str | None) -> None:
 
 
 def record_use(store: Store, page: str, session_id: str | None) -> None:
-    """Seal that a card was USED without needing the page (`used`). **Self-reported.**"""
+    """Seal that a card was USED without needing the page (the `used` stage of the advisor's funnel).
+    **Self-reported.**
+    """
     try:
         _chain(store).append(USE, page, session_id or "")
     except (ReadOnlyChain, OSError):
@@ -178,8 +180,8 @@ def project_of_offer(store: Store, page: str, session_id: str | None) -> str:
 
 
 def acted_by_project(store: Store) -> set[tuple[str, str]]:
-    """`{(page, project)}` for outcomes that carry a stamped project — what reads. An outcome without one
-    is simply absent: unscoped is not the same as global.
+    """`{(page, project)}` for outcomes that carry a stamped project: what project scoping reads. An
+    outcome without one is simply absent: unscoped is not the same as global.
     """
     out: set[tuple[str, str]] = set()
     for ev in _acted_events(store):
@@ -199,12 +201,12 @@ def _order_key(ev) -> tuple:
 
 
 def _session_of_offer(ev) -> str:
-    """An offer stores `sessioninterppattern`. Slot 0 is the session."""
+    r"""An offer stores `session\x1finterp\x1fpattern`. Slot 0 is the session."""
     return (ev.content_hash or "").split(EDGE_SEP)[0]
 
 
 def funnel(store: Store, session_id: str | None = None) -> dict[str, int]:
-    """`(offered -> pulled -> used)` for the advisor — loop, THREE numbers by evidence strength."""
+    """`(offered -> pulled -> used)` for the advisor: its funnel, THREE numbers by evidence strength."""
     from engram import cites as _cites
 
     def _n(kind: str) -> int:
@@ -231,7 +233,7 @@ def funnel(store: Store, session_id: str | None = None) -> dict[str, int]:
             continue
         sess = _cites.session_of(ev.content_hash)
         if not sess:
-            continue                    # pre-: unattributable, and not guessed at
+            continue                    # no session on the cite: unattributable, and not guessed at
         key = (ev.page, sess)
         offered_at = first_offer.get(key)
         if offered_at is None:
@@ -330,7 +332,7 @@ def note_offer(store: Store, page: str, session_id: str | None) -> None:
 
 
 def offered(store: Store, session_id: str | None) -> set[str]:
-    """Every page already offered in `session_id` — exclusion set."""
+    """Every page already offered in `session_id`: the set a new offer must not repeat."""
     import json as _json
 
     path = _offered_path(store, session_id or "")
@@ -348,7 +350,9 @@ def offered(store: Store, session_id: str | None) -> set[str]:
 
 
 def offered_edges(store: Store) -> dict[tuple[str, str], int]:
-    """`{(interpretation-hash, engram): times offered}` — Q1 evidence, DERIVED from sealed events."""
+    """`{(interpretation-hash, engram): times offered}`: the evidence for disputing an edge that is offered
+    and never used, DERIVED from sealed events.
+    """
     out: dict[tuple[str, str], int] = {}
     for ev in Chain(store.chain_path(CHAIN)).events():
         if ev.kind != OFFER or EDGE_SEP not in ev.content_hash:
@@ -360,7 +364,9 @@ def offered_edges(store: Store) -> dict[tuple[str, str], int]:
 
 
 def offered_by_pattern(store: Store) -> dict[tuple[str, str], int]:
-    """`{(pattern-id, engram): times offered THROUGH that pattern}` — 's derivation."""
+    """`{(pattern-id, engram): times offered THROUGH that pattern}`: derived from sealed offers, never
+    stored on the pattern.
+    """
     out: dict[tuple[str, str], int] = {}
     for ev in Chain(store.chain_path(CHAIN)).events():
         if ev.kind != OFFER:

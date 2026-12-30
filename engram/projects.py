@@ -34,7 +34,7 @@ REGISTRY_LOCK_WAIT_S = 2.0
 
 
 def canonical_remote(url: str) -> str:
-    """The ONE identity of a git remote: `host/owner/repo` — (d) rule 2 (`P-D2`)."""
+    """The ONE identity of a git remote: `host/owner/repo`."""
     import re
     from urllib.parse import urlsplit
     s = (url or "").strip()
@@ -103,7 +103,7 @@ def _main_checkout(cwd: Path) -> str:
 
 
 def _place(cwd: Path) -> str:
-    """the path identity this directory has WITHOUT a remote: what `identity` answers for it before
+    """The path identity this directory has WITHOUT a remote: what `identity` answers for it before
     `origin` exists and after it is removed. A remote first seen here is compared with the entry
     registered for this place.
     """
@@ -111,7 +111,7 @@ def _place(cwd: Path) -> str:
 
 
 def _preferred_name(kind: str, value: str) -> str:
-    """"""
+    """The readable name a fresh identity would like."""
     if kind == "remote":
         return canonical_remote(value).rsplit("/", 1)[-1] or "project"
     return Path(value).name or "project"
@@ -142,7 +142,7 @@ def declared_map(root: Path) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for k, vals in table.items():
         if not (isinstance(vals, list) and vals and all(isinstance(v, str) and v for v in vals)):
-            # the value itself is NOT echoed: a declared URL may carry a credential (`P-D2`)
+            # the value itself is NOT echoed: a declared URL may carry a credential
             _logs.swallowed("projects", f"refusing the [projects] declaration {k!r} "
                                         f"(a {type(vals).__name__}, not a list of strings)",
                             ValueError("a declaration is a TOML list of remote URLs or paths, "
@@ -217,7 +217,7 @@ def _save_registry(root: Path, reg: dict) -> None:
 
 @contextlib.contextmanager
 def _registry_locked(root: Path, wait_s: "float | None" = None):
-    """The registry's exclusive lock — `recalls._locked`'s shape ( (d) rule 7): a SIBLING lockfile, because
+    """The registry's exclusive lock — `recalls._locked`'s shape: a SIBLING lockfile, because
     `atomic_write` REPLACES `projects.json` by rename and a lock taken on the data file's inode would
     not survive it; `chain`'s own primitives, never a second lock discipline. `TimeoutError` past
     `wait_s`.
@@ -236,7 +236,7 @@ def _registry_locked(root: Path, wait_s: "float | None" = None):
 
 
 def known(root: Path) -> list[str]:
-    """Every project this store is active in — the list asked engram to maintain."""
+    """Every project this store is active in: the list engram was asked to maintain."""
     return sorted(load_registry(root)["names"])
 
 
@@ -303,7 +303,7 @@ def names_of(root: Path, project: str) -> list[str]:
 
 
 def _non_project(kind: str, value: str) -> bool:
-    """(d) rule 5 — is this identity a place where NO project is? Then it is `UNASSIGNED`."""
+    """Is this identity a place where NO project is? Then it is `UNASSIGNED`."""
     if kind == "remote":
         return False
     p = Path(value)
@@ -318,9 +318,10 @@ def _non_project(kind: str, value: str) -> bool:
 
 
 def _not_a_project_place(where: str) -> bool:
-    """`_non_project` judges the IDENTITY, so a dotfiles repo with a remote at `$HOME` made the home folder
-    a project: a session started there is almost never working on its dotfiles. Judged on the LOCATION;
-    only the user's declared map (rule 1) still outranks it.
+    """The home folder and `/` are never a project, WHATEVER git says there. `_non_project` judges the
+    IDENTITY, so a dotfiles repo with a remote at `$HOME` made the home folder a project: a session
+    started there is almost never working on its dotfiles. Judged on the LOCATION; only the user's
+    declared map still outranks it.
     """
     p = Path(where)
     try:
@@ -331,13 +332,13 @@ def _not_a_project_place(where: str) -> bool:
 
 
 #: How far a validation stamp is set BACK from the clock: a filesystem mtime comes from a coarser clock
-#: than `time.time`, so a `.git` change made in the same instant could otherwise stamp BELOW the check
+#: than `time.time()`, so a `.git` change made in the same instant could otherwise stamp BELOW the check
 #: and be missed. The cost of the margin is one extra `git` call; the cost of a miss is a stale name.
 _STAMP_MARGIN_S = 1.0
 
 
 def _stamp(root: Path, cwd: Path) -> float:
-    """The newest change that could alter `cwd`'s answer — (d) rule 7. `0.0` when none exists."""
+    """The newest change that could alter `cwd`'s answer. `0.0` when none exists."""
     newest = 0.0
 
     def _m(f: Path) -> None:
@@ -368,7 +369,7 @@ def _stamp(root: Path, cwd: Path) -> float:
 
 
 def _cached(reg: dict, key: str, stamp: float) -> str:
-    """A `by_cwd` hit that is still TRUE, or `""` — (d) rule 7: the cache is a cache."""
+    """A `by_cwd` hit that is still TRUE, or `""` — the cache is a cache."""
     hit = reg["by_cwd"].get(key)
     if not hit or not (hit == UNASSIGNED or hit in reg["names"]):
         return ""
@@ -433,8 +434,8 @@ def resolve(root: Path, cwd: "str | Path", strategy: "str | None" = None) -> str
             "resolve — leave the project unset, or call resolve_here() to mean this process's "
             "directory ON PURPOSE.")
     # `None` means "whatever this store was installed with" — so the ONE install question actually
-    # governs all 15 write sites. A hardcoded default here would make a setting nobody reads,
-    # which is precisely how the built `arc` kind ended up with an empty `focus:` slot.
+    # governs all 15 write sites. A hardcoded default here would make that question a setting
+    # nobody reads, which is precisely how the built `arc` kind ended up with an empty `focus:` slot.
     strategy = strategy or configured_strategy(root)
     cwd = Path(cwd)
     key = str(cwd)
@@ -481,7 +482,7 @@ def resolve(root: Path, cwd: "str | Path", strategy: "str | None" = None) -> str
         return _decide(load_registry(root))
 
 
-#: (d)'s name for the door a session's project is sealed through. The SAME function — one namer.
+#: The name of the door a session's project is sealed through. The SAME function — one namer.
 session_project = resolve
 
 
@@ -602,7 +603,7 @@ def repair(root: Path, bad_names: "set[str]", dry_run: bool = True) -> dict:
 
 
 def _valid_name(name: str) -> str:
-    """A project name a `projects: [.]` list can carry, or `ValueError`. Names are never invented here —
+    """A project name a `projects: [...]` list can carry, or `ValueError`. Names are never invented here —
     this only refuses what would corrupt the list it is written into.
     """
     name = (name or "").strip()

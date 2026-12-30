@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 
 #: Domain separation. A distinct label per derived artefact, so the display name can never coincide
-#: with a key, an object id or the account id itself ( reasoning, applied here).
+#: with a key, an object id or the account id itself; the account id is derived with one too.
 _PERSON = b"engram-display-identity-v1"
 
 #: 256 adjectives x 256 nouns. Curated to be neutral and pronounceable: this is what a user reads
@@ -81,7 +81,7 @@ assert len(NOUNS) == 256 and len(set(NOUNS)) == 256, "NOUNS must be 256 distinct
 #: name derived from the same seed.
 _ACCOUNT_PERSON = b"engram-account-id-v1"
 
-#: 26 base32 characters ≈ 130 bits — comfortably inside `ACCOUNT_ID_PATTERN`'s 8.64
+#: 26 base32 characters ≈ 130 bits — comfortably inside `ACCOUNT_ID_PATTERN`'s 8..64
 #: and far beyond any collision concern, while staying short enough to read aloud.
 ACCOUNT_ID_CHARS = 26
 

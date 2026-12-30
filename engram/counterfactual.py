@@ -80,7 +80,7 @@ def _ratified(rows: "Iterable[dict]", pages_dir: Path) -> "Iterator[tuple[int, i
 
 
 def recall_saved_bytes(rows: "Iterable[dict]", pages_dir: Path) -> "tuple[int, int]":
-    """`(bytes, rows_counted)` an ask kept out of its caller's context against grep —. The quantity
+    """`(bytes, rows_counted)` an ask kept out of its caller's context against grep. The quantity
     `recall_savings` is the percentage of, over exactly its rows. ⛔ Never `bytes_saved`: that is the
     asking process's disk I/O, kept on the rows with its old meaning and read by nothing that publishes.
     """

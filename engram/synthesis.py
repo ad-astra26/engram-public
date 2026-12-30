@@ -1,4 +1,4 @@
-"""phase 6 — the DERIVED page types: `wiki`, `arc`, `session-brief`."""
+"""The DERIVED page types: `wiki`, `arc`, `session-brief`."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -12,7 +12,7 @@ from engram import pending as _pending
 MIN_CLUSTER = 3
 
 #: Hard bound on how many hub pages a single pass may create. A synthesis that can write unboundedly
-#: is how turned 168 pages into 1,120 in one tick; the bound is the lesson, not the number.
+#: once turned 168 pages into 1,120 in one tick; the bound is the lesson, not the number.
 MAX_WIKI_PAGES = 140
 
 
@@ -191,8 +191,8 @@ def build_wiki(store, apply: bool = False, write_prose=None) -> dict:
         name = naming.page_name("wiki", component.root)
         digest = _component_hash(store, component)
 
-        # THE BOUND. An unchanged component costs nothing: no model call, no rewrite.
-        # is the scar — an unbounded sweep took 168 pages to 1,120 in one tick.
+        # THE BOUND. An unchanged component costs nothing: no model call, no rewrite. The scar:
+        # an unbounded sweep took 168 pages to 1,120 in one tick.
         if f"inputs: {digest}" in existing.get(name, ""):
             unchanged += 1
             kept.add(name)

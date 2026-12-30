@@ -173,7 +173,7 @@ def rerun(store, row: dict, exclude: "frozenset | None" = None) -> tuple[str, st
     else:
         how = "given"
     if row.get("reason") == _core.SILENCE_ALL_EXCLUDED and how == "none":
-        return DEDUP, "the recorded decision was C5 session-dedup and its exclusions cannot be rebuilt"
+        return DEDUP, "the recorded decision was the per-session dedup and its exclusions cannot be rebuilt"
     if row.get("corpus") and row["corpus"] != corpus_stamp(store):
         return MOVED, f"index changed since the row was written ({row.get('corpus')})"
 

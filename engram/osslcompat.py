@@ -27,8 +27,8 @@ def _key_iv(key_bytes: bytes, salt: bytes) -> tuple[bytes, bytes]:
 
 
 class Encryptor:
-    """A write-only stream: plaintext in, openssl-format ciphertext out to `sink(bytes)`. `close` finishes
-    it.
+    """A write-only stream: plaintext in, openssl-format ciphertext out to `sink(bytes)`. `close()`
+    finishes it.
     """
 
     def __init__(self, key_bytes: bytes, sink):
@@ -60,8 +60,8 @@ class DecryptReader:
     """A read-only stream over openssl-format ciphertext held in memory: `read(n)` returns plaintext. A
     wrong key or a damaged stream USUALLY raises `ValueError` (bad padding) — but this format has no
     authentication, and ~1 in 256 times the random last block passes the padding check and garbage is
-    returned. A backup is never trusted to this: `vault` checks its MAC over the ciphertext (Encrypt-
-    then-MAC) before a byte reaches this reader.
+    returned. A backup is never trusted to this: `vault` checks its MAC over the ciphertext
+    (Encrypt-then-MAC) before a byte reaches this reader.
     """
 
     _STEP = 1 << 20

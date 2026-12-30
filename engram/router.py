@@ -88,7 +88,7 @@ def clear_idf_cache(root) -> None:
 
 
 def prune_idf(root, keep: int = 8) -> int:
-    """keep the `keep` newest memos and every memo of the CURRENT index state; remove the rest. Returns how
+    """Keep the `keep` newest memos and every memo of the CURRENT index state; remove the rest. Returns how
     many it removed. Run by `pending.drain`, so the directory is bounded by construction.
     """
     from engram.store import Store
@@ -223,7 +223,7 @@ class AskResult:
 
 
 def ask_frames(root: Path, query: str, k: int = 3) -> AskResult:
-    """TIER 3 — `session-frame`s only. decision 1 /."""
+    """TIER 3 — `session-frame`s only."""
     store = Store(root)
     idx = store.index_path_for("frames")
     if not idx.exists():
@@ -241,7 +241,7 @@ def ask_frames(root: Path, query: str, k: int = 3) -> AskResult:
 
 
 def ask_threads(root: Path, query: str, k: int = 3) -> AskResult:
-    """`thread`s only — 's cross-session unit, reached explicitly."""
+    """`thread`s only: the cross-session unit, reached explicitly."""
     store = Store(root)
     idx = store.index_path_for("threads")
     if not idx.exists():
@@ -303,10 +303,9 @@ _STAMPED_ARC = re.compile(r"^arc-(.+)-(\d{8})-\d{6}-[0-9a-f]{8}$")
 
 
 def _named_pages(query: str, row_names: list[str]) -> list[str]:
-    """the pages a question NAMES, in rule order: (a) a hex id of ≥ 8 chars ⇒ names ending `-<id8>` (the
-    session suffix); (b) a `YYYY-MM-DD` with `arc`/`session` ⇒ the `arc-` rows stamped that day,
-    narrowed to a project the question names; (c) `owed`/`superarc` + a named project ⇒
-    `superarc-<project>`.
+    """The pages a question NAMES, in rule order: (a) a hex id of ≥ 8 chars ⇒ names ending `-<id8>`, the
+    session suffix; (b) a `YYYY-MM-DD` with `arc`/`session` ⇒ the `arc-` rows stamped that day, narrowed
+    to a project the question names; (c) `owed`/`superarc` + a named project ⇒ `superarc-<project>`.
     """
     q = query.lower()
     words = set(re.findall(r"[a-z0-9]+", q))
@@ -339,10 +338,10 @@ def scope_to_kinds(store: "Store", index_text: str, kinds) -> str:
 
 
 def _with_pending_rows(store, index_text: str, kinds=None, *, namespaces) -> str:
-    """5 — the pages SAVED but not yet derived (`pending.pending_pages`) are read directly and given their
-    row through the ONE row renderer (`store._index_row`), replacing any stale row for the same page; so
-    the index lagging a save never reads as "nothing on that". A pending page has no keyword (tier-2)
-    row until the drain runs: until then it is found by its lede — stated, not hidden.
+    """The pages SAVED but not yet derived (`pending.pending_pages`) are read directly and given their row
+    through the ONE row renderer (`store._index_row`), replacing any stale row for the same page; so the
+    index lagging a save never reads as "nothing on that". A pending page has no keyword (tier-2) row
+    until the drain runs: until then it is found by its lede — stated, not hidden.
     """
     from engram import pending as _pending
     from engram.store import _index_row, namespace_of, parse_page
@@ -390,7 +389,7 @@ def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -
         authority = {**authority, **_authority_for_rows(store, keyword_text)}
         names = _merge_tiers(select(keyword_text, query, k, authority, root=root), names, k)
         bytes_read += len(keyword_text.encode("utf-8"))  # the miss pays for its own second read
-    # a page the question NAMES leads: a session id, an arc's date, `owed` + a project. Candidates come from
+    # A page the question NAMES leads: a session id, an arc's date, `owed` + a project. Candidates come from
     # the index rows already read (both tiers), so only pages `ask` may return, at no extra I/O.
     _rows = [m.group(1) for ln in (index_text + "\n" + (keyword_text or "")).split("\n") if (m := _ROW_NAME.match(ln))]
     names = list(dict.fromkeys([*_named_pages(query, _rows)[:k], *names]))[:k]

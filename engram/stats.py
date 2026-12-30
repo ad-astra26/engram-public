@@ -139,14 +139,14 @@ def _collect(root: Path, walked=None) -> dict:
         "sessions_digested_this_week": sum(1 for e in digests if e.ts >= week_ago),
         "queued_digests": len(_queued(store)),
         # a faculty whose oracle cannot run on this terminal SAYS SO here. Collected
-        # in `collect` so the CLI, the MCP tool and the daemon op all see the same answer — a
+        # in `collect()` so the CLI, the MCP tool and the daemon op all see the same answer — a
         # surface deriving this for itself is a second opinion about whether a faculty is alive.
         "oracles": _oracles(root),
-        # ── the lesson nudge ( clause 6) ──────────────────────────────────────────────────
+        # ── the lesson nudge ──────────────────────────────────────────────────
         "lessons_offered": summary.get("lessons_offered"),
         "lessons_linked": summary.get("lessons_linked"),
         "lessons_saved_after_offer": summary.get("lessons_saved_after_offer"),
-        # ── the advisor ('s denominator) ────────────────────────────────────────────────────
+        # ── the advisor: offers AND silences, so a rate has a denominator ────────────────
         "advisor_offers": summary.get("advisor_offers"),
         "advisor_silences": summary.get("advisor_silences"),
         "advisor_invocations": summary.get("advisor_invocations"),
@@ -165,7 +165,7 @@ def _collect(root: Path, walked=None) -> dict:
         "advisor_used_declared": summary.get("advisor_used_declared"),
         "sync_enabled": bool(getattr(config.load(root), "sync_enabled", False)),
         # the server's own words if it is refusing our writes, else "". Collected here so the
-        # CLI, the MCP tool and the daemon op all see it — `collect` is the ONE derivation, and a
+        # CLI, the MCP tool and the daemon op all see it — `collect()` is the ONE derivation, and a
         # surface that computed this for itself is a second opinion about a billing state.
         "service_refusal": _service_refusal(root),
         "chain_ok": status.get("chain_ok"),
@@ -308,7 +308,7 @@ def _reasons(reasons: dict | None, last: dict | None = None) -> str:
 
 
 def _window(s: dict) -> str:
-    """the span the NET is over, on the NET's own line: `over the last 168 h (from → to · N recalls)`."""
+    """The span the NET is over, on the NET's own line: `over the last 168 h (from → to · N recalls)`."""
     frm, to = s.get("tokens_window_from"), s.get("tokens_window_to")
     if not (frm and to):
         return "(window unknown)"
@@ -362,7 +362,7 @@ def render(s: dict) -> str:
 
     # 🚨 the refusal goes ABOVE the health header, for the reason the session line gives: every
     # number below can be accurate while the service refuses every write. Rendered from
-    # `sync.auto.refusal`, the same single decision the SessionStart line renders — never re-derived.
+    # `sync.auto.refusal()`, the same single decision the SessionStart line renders — never re-derived.
     head: list[str] = []
     if (refused := s.get("service_refusal")):
         head = [f"🚨 THE SYNC SERVICE IS REFUSING WRITES — {refused}",
@@ -409,8 +409,8 @@ def render(s: dict) -> str:
         f"    30 days: {_n(s['spend_30d'])} tokens{s['spend_30d_usd']}",
         f"    {s['spend_by_op']}",
         "",
-        # 🧩 The / layer was entirely invisible: frames, the engrams they still owe, and the
-        # open anchors a cross-session thread grows from.
+        # 🧩 The frame and thread layer was entirely invisible: frames, the engrams they still owe,
+        # and the open anchors a cross-session thread grows from.
         "  FRAMES & THREADS",
         f"    {_n(s['frames'])} session-frames · {_n(s['frame_candidates'])} awaiting a typed engram"
         f" · {_n(s['open_anchors'])} open anchors",
@@ -440,11 +440,11 @@ def _lessons(s: dict) -> list:
 
 
 def _quality_pointer(faults: list) -> list:
-    """ONE line about corpus quality, and a POINTER — never the report itself (` §E`)."""
+    """ONE line about corpus quality, and a POINTER — never the report itself."""
     if not faults:
         return []
     n = len(faults)
-    # Reads the SAME shape `collect` publishes — dicts. Attribute access here is what made the
+    # Reads the SAME shape `collect()` publishes — dicts. Attribute access here is what made the
     # dataclass leak survive: the renderer was happy, and only a serialising caller ever found out.
     def _name(f) -> str:
         return f.get("name", "?") if isinstance(f, dict) else getattr(f, "name", "?")

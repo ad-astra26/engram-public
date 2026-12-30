@@ -26,7 +26,7 @@ _WIKILINK = re.compile(r"\[\[([^\]]+)\]\]")
 
 
 def _defang(text: str) -> str:
-    """transcript/LLM output is UNTRUSTED (a digest is sealed `inferred` and autosearched into every future
+    """Transcript/LLM output is UNTRUSTED (a digest is sealed `inferred` and autosearched into every future
     session, cross-project). Defang wikilinks — `[[x]]` → `⟦x⟧` — so a smuggled link can never become a
     LIVE link the store graph and session-start treat as real. Also collapse any run of backticks so
     fenced content below cannot be broken out of.
@@ -186,7 +186,7 @@ def _blocks(summary: str) -> list[dict]:
             kind = line[5:].strip().lower()
             current["kind"] = "" if kind in ("none", "n/a", "") else kind
         elif low.startswith("slots:") and current:
-            # `<slot>=<text>;; <slot>=<text>` — `;;` because a slot's text is prose and will contain
+            # `<slot>=<text> ;; <slot>=<text>` — `;;` because a slot's text is prose and will contain
             # commas and semicolons, but never a doubled one.
             slots: dict[str, str] = {}
             for part in line[6:].split(";;"):
@@ -334,7 +334,7 @@ def _header(title: str, lede: str, project: str, session_id: str, n_events: int)
 
 
 def _redacted_turns(events: list[dict]) -> "tuple[list[str], list]":
-    """Each TURN rendered and redacted ALONE: `(blocks, findings)`.,."""
+    """Each TURN rendered and redacted ALONE: `(blocks, findings)`."""
     from engram import secrets as _secrets
     from engram import trace as _trace          # the ONE home of the turn vocabulary
     blocks: list[str] = []
@@ -363,7 +363,7 @@ def _write_session_page(store: Store, facts: dict, *, project: str, session_id: 
             f"written ({', '.join(kinds)}). A silent redaction is an "
             f"unexplained hole — a later reader could not tell it from a session that never said it."
             f"\n") if n else ""
-    # The same honesty, for the other kind of hole. 's passes read the page BODY, not the
+    # The same honesty, for the other kind of hole. The frame passes read the page BODY, not the
     # frontmatter, so a page missing its tool record must say so where the reader actually looks —
     # otherwise "no tools were used" and "the tools are gone" are the same sentence.
     incomplete = {
@@ -377,7 +377,7 @@ def _write_session_page(store: Store, facts: dict, *, project: str, session_id: 
     }.get(facts["fidelity"], "")
     name = facts["page"]
     page = store.pages_dir / f"{name}.md"
-    # `through:` — the conversation's LAST session, written only when the page joins a chain ( clause 5), so
+    # `through:` — the conversation's LAST session, written only when the page joins a chain, so
     # framing can tell frames built over half of it from frames built over all of it.
     _through = f"through: {through}\n" if through else ""
     # a page rendered at a CHECKPOINT says so. A render at the session's end writes no such line, so every
@@ -399,8 +399,8 @@ _COPY_CHUNK = 1 << 20
 def _append_checkpoint(root: Path, store: Store, session_id: str, project: str,
                        route: str) -> "tuple[Path | None, dict | None, int | None]":
     """A checkpoint that APPENDS: the trace read from where the last render stopped, the new turns
-    redacted, and the page rewritten by streaming its old turns through — closes. `(page, facts, end)`,
-    or `(None, None, None)` when anything does not fit, and the caller renders in full.
+    redacted, and the page rewritten by streaming its old turns through. `(page, facts, end)`, or
+    `(None, None, None)` when anything does not fit, and the caller renders in full.
     """
     import json as _json
     from engram import ids as _ids
@@ -568,7 +568,7 @@ def _turn_blocks(text: str) -> tuple[str, list[tuple[str, str, str]]]:
 
 
 def iter_page(page: Path):
-    """a page STREAMED: first `("head", text)` (the frontmatter and lede, small), then one `(at, role,
+    """A page STREAMED: first `("head", text)` (the frontmatter and lede, small), then one `(at, role,
     block, offset, length)` per turn block, split by the ONE header rule (`frames._TURN`) exactly as
     `_turn_blocks` splits held text. A block's `offset`/`length` are its BYTES in the file, so a writer
     can copy it back without the page ever being held (a 274 MB page read as a str cost 2.6 GB).
@@ -746,7 +746,7 @@ def _assistant_divergence(page: Path, turns) -> dict:
 
 
 def _graftable(page: Path, also_from: Path) -> list[tuple]:
-    """B′ — `(at, offset, length)` of every HOOK-RECORDED block (`user`/`tool`, never `assistant`) that
+    """`(at, offset, length)` of every HOOK-RECORDED block (`user`/`tool`, never `assistant`) that
     `also_from` holds and `page` does not, by exact block text. The union a rebuild grafts; streamed,
     never held.
     """
@@ -767,7 +767,7 @@ def _graftable(page: Path, also_from: Path) -> list[tuple]:
 
 def _rewrite(page: Path, *, turns=None, drop=frozenset(), stamp: tuple[str, str] | None = None,
              graft: "tuple[Path, list] | None" = None) -> Path:
-    """the page REWRITTEN to a staged file beside it, block by block, never held; returns the staged path."""
+    """The page REWRITTEN to a staged file beside it, block by block, never held; returns the staged path."""
     from engram import frames as _frames
     from engram import secrets as _secrets
     from engram.paths import atomic_write_stream
@@ -778,7 +778,7 @@ def _rewrite(page: Path, *, turns=None, drop=frozenset(), stamp: tuple[str, str]
         if turns is not None and role == "assistant" or turns is None and pos in drop:
             continue
         kept.append((_utc(at), 0, pos, offset, length, None, 0))
-    if graft and turns is not None:            # B′: the OTHER page's hook turns, after this page's own at a tie
+    if graft and turns is not None:            # the OTHER page's hook turns, after this page's own at a tie
         kept += [(_utc(at), 0, 10 ** 9 + i, offset, length, None, 1) for i, (at, offset, length) in enumerate(graft[1])]
     if turns is not None:
         new = [(u, 1, i, 0, 0, said, 0) for i, (u, said) in enumerate(sorted(turns, key=lambda x: x[0]))]
@@ -820,7 +820,7 @@ def _rewrite(page: Path, *, turns=None, drop=frozenset(), stamp: tuple[str, str]
 
 
 def rebuild_capture(root, session_id: str, *, apply: bool = False, also_from: "Path | None" = None) -> dict:
-    """rebuild ONE live page's transcript-derived half when it diverges from its source; with `apply`,
+    """Rebuild ONE live page's transcript-derived half when it diverges from its source; with `apply`,
     write it — but only once the rebuilt text reads FAITHFUL (the comparator: no copy, nothing on one
     side only). A page that is already faithful is left; a page stamped `repaired` lost its tool turns
     and its transcript and is skipped; a missing transcript is `unmeasurable`. Returns `{verdict, added,
@@ -843,7 +843,7 @@ def rebuild_capture(root, session_id: str, *, apply: bool = False, also_from: "P
         return {"verdict": "unmeasurable", "missing": missing}
     turns = _span_turns(spans)                  # the transcript is read ONCE for the whole page
     before = _assistant_divergence(page, turns)
-    # B′ — `also_from`: another page of this conversation whose HOOK-recorded turns this one lacks are grafted
+    # `also_from`: another page of this conversation whose HOOK-recorded turns this one lacks are grafted
     graft = (Path(also_from), _graftable(page, Path(also_from))) if also_from else None
     if not (before["copies"] or before["page_only"] or before["source_only"] or (graft and graft[1])):
         return {"verdict": "faithful", "added": 0, "removed": 0}
@@ -857,14 +857,14 @@ def rebuild_capture(root, session_id: str, *, apply: bool = False, also_from: "P
         if after["copies"] or after["page_only"] or after["source_only"]:
             return {"verdict": "refused", "added": 0, "removed": 0, "after": after}
         if apply:
-            _portable_rename.replace(staged, page)   # staged-rename: — proven faithful, THEN swapped; atomic, same dir
+            _portable_rename.replace(staged, page)   # staged-rename: proven faithful, THEN swapped; atomic, same dir
     finally:
         Path(staged).unlink(missing_ok=True)
     return {"verdict": "rebuilt", "added": added, "removed": removed}
 
 
 def dedupe_capture(root, session_id: str, *, apply: bool = False) -> dict:
-    """remove EXACTLY the copied assistant turns on ONE live page; with `apply`, write it."""
+    """Remove EXACTLY the copied assistant turns on ONE live page; with `apply`, write it."""
     from collections import Counter
     from engram import frames as _frames
     from engram.advise import adapters as _adapters

@@ -1,4 +1,4 @@
-"""the recovery phrase: the one thing standing between a lost laptop and a lost decade."""
+"""The recovery phrase: the one thing standing between a lost laptop and a lost decade."""
 from __future__ import annotations
 
 import hashlib

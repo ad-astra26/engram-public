@@ -1,4 +1,4 @@
-"""Semantic candidates for the advisor — built to the mechanic settled in."""
+"""Semantic candidates for the advisor."""
 from __future__ import annotations
 
 import hashlib

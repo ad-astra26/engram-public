@@ -35,7 +35,9 @@ def stamp(when: str) -> str:
 
 
 def page_id(kind: str, project: str, when: str, session: str, content_hash: str = "") -> str:
-    """The page's NAME, which is its id. `content_hash` is kept wherever put it."""
+    """The page's NAME, which is its id. `content_hash` is kept for the kind that already carried one, the
+    frame.
+    """
     out = f"{kind}-{project_slug(project)}-{stamp(when)}-{(session or 'unknown')[:8]}"
     return f"{out}-{content_hash[:8]}" if content_hash else out
 

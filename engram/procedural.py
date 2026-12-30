@@ -24,8 +24,8 @@ COMMAND_KIND = "command"
 
 
 def render_page(frontmatter: list[str], body: str) -> str:
-    """Assemble the page file: frontmatter block, then the body. Kept separate from the write so the page's
-    exact bytes are testable without touching a store.
+    """Assemble the page file: `---` frontmatter block, then the body. Kept separate from the write so the
+    page's exact bytes are testable without touching a store.
     """
     return "---\n" + "\n".join(frontmatter) + "\n---\n" + body
 

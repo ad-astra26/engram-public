@@ -1,4 +1,4 @@
-"""Is the embedding model WARM enough to be worth asking? — (6c)."""
+"""Is the embedding model WARM enough to be worth asking?"""
 from __future__ import annotations
 
 import json

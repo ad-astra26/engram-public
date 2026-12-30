@@ -21,8 +21,8 @@ ROOTS = ("CLAUDE.md", "MEMORY.md", "memory/MEMORY.md")
 _MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+\.md)\)")
 _BARE_PATH = re.compile(r"(?<![\(\w/])([\w./-]+\.md)\b")
 
-#: A `## Heading` starts a new importable section. One section = one page = one durable thing
-#: importing a whole file as a single page would recreate the coarse,
+#: A `## Heading` starts a new importable section. One section = one page = one
+#: durable thing: importing a whole file as a single page would recreate the coarse,
 #: over-returning pages that atomization exists to split.
 _SECTION = re.compile(r"^##+\s+(.+?)\s*$", re.MULTILINE)
 
@@ -150,9 +150,9 @@ def _split_oversized(heading: str, body: str) -> list[tuple[str, str]]:
         out.append(buf)
     if len(out) < 2:
         return [(heading, body)]
-    # The ordinal is part of the HEADING so `page_name` keeps giving each part a stable, distinct
+    # The ordinal is part of the HEADING so `page_name()` keeps giving each part a stable, distinct
     # name across runs — identity stays a function of (file, section), which is what makes re-running
-    # safe (this module's property 2).
+    # safe.
     return [(f"{heading} ({i} of {len(out)})", chunk) for i, chunk in enumerate(out, 1)]
 
 

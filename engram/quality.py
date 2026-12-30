@@ -1,4 +1,4 @@
-"""CORPUS QUALITY — the failures that exit 0 (` §E`)."""
+"""CORPUS QUALITY — the failures that exit 0."""
 from __future__ import annotations
 
 import re
@@ -20,7 +20,7 @@ UNFRAMED_GRACE_S = 3600
 STUCK_QUEUE_S = 6 * 3600
 
 
-#: 5 ( rule 6) — the most characters a fault's short line may be, numbers and names included.
+#: the most characters a fault's short line may be, numbers and names included.
 BRIEF_MAX = 140
 
 
@@ -86,7 +86,7 @@ def _head(page) -> str:
 
 
 def _unframed_todo() -> str:
-    """the worker queues these itself, so the row says what happens and how to look; every number is the
+    """The worker queues these itself, so the row says what happens and how to look; every number is the
     scheduler's own (`frames_gate`, `frames`), never retyped.
     """
     from engram import frames as _frames, frames_gate as _frames_gate
@@ -298,7 +298,7 @@ def hook_failures_recent() -> "list[dict]":
     — which need not be a failure line itself (a real entry ends `SystemExit: 0`), so the last FAILURE
     line would show `Traceback (most recent call last):` and say nothing. The ONE reading: the fault
     counts its lines, and the by-hand note (`byhand.hook_failures`) groups its entries, so the two
-    cannot disagree. No log, or none in the window:.
+    cannot disagree. No log, or none in the window: `[]`.
     """
     import datetime
     try:
@@ -330,7 +330,7 @@ def hook_failures_recent() -> "list[dict]":
 
 
 def _hook_failures(root: Path) -> "Fault | None":
-    """"""
+    """Hook crashes, READ BACK."""
     path = hooks_log_file()
     lines = [line for entry in hook_failures_recent() for line in entry["lines"]]
     if not lines:
@@ -480,7 +480,7 @@ def _measure_todo() -> str:
 
 
 def _capped_todo(root: Path, ops: "list[str]") -> str:
-    """the ONE setting that caps each of these ops, what it is now, and the command that raises it
+    """The ONE setting that caps each of these ops, what it is now, and the command that raises it
     (`config-set` reaches a section's setting; this row used to name the file, because no command could
     write it). A lookup's cap is a constant (`llm.LOOKUP_MAX_OUTPUT_TOKENS`), so a row may not send a
     reader to a setting for it.
@@ -503,7 +503,17 @@ def _capped_todo(root: Path, ops: "list[str]") -> str:
             f"not, the model is running away and the cap is doing its job. {clears}")
 
 
-def _op_output_capped(root: Path) -> "Fault | None":
+#: how many replies of ONE op must hit the cap within 24 h before sessions are warned. A cap that is too
+#: small shows as a reply capped again and again; a single one is a model that ran on once, with the cap doing its work.
+CAPPED_WARNS_AT = 2
+
+
+def _replies(n: int) -> str:
+    """`1 model reply`, `3 model replies`."""
+    return f"{n} model {'reply' if n == 1 else 'replies'}"
+
+
+def _op_output_capped(root: Path, noted: "list[Fault] | None" = None) -> "Fault | None":
     """How often did each op hit its OUTPUT CAP in the last 24h?"""
     from datetime import datetime, timedelta
     from engram import telemetry as _telemetry
@@ -519,18 +529,28 @@ def _op_output_capped(root: Path) -> "Fault | None":
         calls[op] = calls.get(op, 0) + 1
         if r.get("finish") == "length":
             capped[op] = capped.get(op, 0) + 1
+    once = {op: n for op, n in capped.items() if n < CAPPED_WARNS_AT}
+    if noted is not None and once:
+        noted.append(Fault(
+            name="op-output-capped", count=sum(once.values()),
+            detail=" · ".join(f"`{op}` hit its output cap on {n} of {calls[op]} call(s)" for op, n in sorted(once.items()))
+                   + f" in 24h — said here, and no session is warned of it unless it happens {CAPPED_WARNS_AT} times in 24h",
+            brief=f"{_replies(sum(once.values()))} hit the output cap in 24h",
+            todo="Nothing to run: an operation capped once is a model that wrote on once, and the cap stopped it. "
+                 "A capped reply leaves this row after 24 hours."))
+    capped = {op: n for op, n in capped.items() if op not in once}          # one capped reply warns nobody
     if not capped:
         return None
     detail = " · ".join(f"`{op}` hit its output cap on {n} of {calls[op]} call(s)" for op, n in sorted(capped.items()))
     return Fault(
         name="op-output-capped", count=sum(capped.values()),
         detail=f"{detail} in 24h — a capped reply is discarded, so each is an answer paid for and not used",
-        brief=f"{sum(capped.values())} model repl(ies) hit the output cap in 24h and were discarded",
+        brief=f"{_replies(sum(capped.values()))} hit the output cap in 24h and {'was' if sum(capped.values()) == 1 else 'were'} discarded",
         todo=_capped_todo(root, sorted(capped)))
 
 
 def _row_pass_expensive(root: Path) -> "Fault | None":
-    """Has a full row pass stopped being cheap? ( part 4)"""
+    """Has a full row pass stopped being cheap?"""
     from datetime import datetime
     from engram import telemetry as _telemetry
     from engram.store import Store, REBUILD_EVENT
@@ -544,9 +564,9 @@ def _row_pass_expensive(root: Path) -> "Fault | None":
         if budget is None:
             continue                     # declared un-budgeted, with its reason in ROW_PASS_UNBUDGETED
         # 🔑 The sample is drawn from ONE population. Filtering after taking the last N would let
-        # the other kind decide how much evidence this one gets ('s flap, one layer in).
+        # the other kind decide how much evidence this one gets (the mixed-sample flap again).
         mine = [r for r in rows if bool(r.get("deep")) is kind]
-        costs = [float(r["row_ms"]) for r in mine if isinstance(r.get("row_ms"), (int, float))]
+        costs = [float(r["row_ms"]) for r in mine if isinstance(r.get("row_ms"), (int, float))]   # the week's passes
         if len(costs) < ROW_PASS_SAMPLE:
             continue                     # not enough evidence to claim anything — and it says so
         costs.sort()
@@ -620,7 +640,7 @@ def _now() -> float:
 
 
 def waiting_limit_s(root: Path, queued: int) -> float:
-    """how long a recoverable session may wait for its page before that is a fault: one hourly period for
+    """How long a recoverable session may wait for its page before that is a fault: one hourly period for
     each `daemon.CATCHUP_PER_TICK` sessions the cycle has to page, and one more of slack.
     """
     import math
@@ -800,9 +820,9 @@ def _verdicts_not_harvested(root: Path) -> "Fault | None":
 
 
 def _saves_not_derived(root: Path) -> "Fault | None":
-    """6 — what saves OWE (the index row, links, context) has waited longer than `pending.STALE_S`: the
-    fast lane or the detached drain is not running. A queue nobody drains is a failure, never silence —
-    the pages stay findable (recall reads them directly) but the derived views go stale.
+    """What saves OWE (the index row, links, context) has waited longer than `pending.STALE_S`: the fast
+    lane or the detached drain is not running. A queue nobody drains is a failure, never silence — the
+    pages stay findable (recall reads them directly) but the derived views go stale.
     """
     from engram import pending as _pending
     age = _pending.oldest_age_s(root)
@@ -817,7 +837,7 @@ def _saves_not_derived(root: Path) -> "Fault | None":
 
 
 def _duplicate_missed(root: Path) -> "Fault | None":
-    """4 — a duplicate a save's indexed check let through, named by the drain's full comparison. Open while
+    """A duplicate a save's indexed check let through, named by the drain's full comparison. Open while
     BOTH pages still exist: merging them (`engram dedupe PAGE --into SURVIVOR`, lossless or refused) is
     what handles it. How often the check agreed with the full comparison rides on the message, so the
     misses are read beside how many saves were audited.
@@ -854,8 +874,41 @@ def _duplicate_missed(root: Path) -> "Fault | None":
                       f"add `--apply` to do it. A refusal lists what the kept page lacks and how to add it first.")
 
 
+def _given_up(root: Path, noted: "list[Fault] | None") -> None:
+    """What used all its attempts and is no longer tried, said by CAUSE. Information, never a fault: the
+    cap is the loop's bound doing its work. What a reader needs is whether the model ever looked: a
+    record the model answered *nothing was settled* three times is finished; one charged before causes
+    were kept is unknown.
+    """
+    if noted is None:
+        return None
+    from engram import frames as _frames
+    found = _frames.given_up(root)
+    said = []
+    for group, word in (("sessions", "session"), ("frames", "frame")):
+        tried = [a for attempts in found[group].values() for a in attempts]
+        if not tried:
+            continue
+        by: dict[str, int] = {}
+        for a in tried:
+            by[a.get("why", _frames.NOT_KEPT)] = by.get(a.get("why", _frames.NOT_KEPT), 0) + 1
+        last = max((a.get("at") or "" for a in tried), default="")
+        causes = ", ".join(f"{n} × {_frames.ATTEMPT_CAUSES.get(c, c)}" for c, n in sorted(by.items(), key=lambda x: -x[1]))
+        said.append(f"{len(found[group])} {word}(s): {causes}" + (f"; last tried {last}" if last else ""))
+    if said:
+        total = len(found["sessions"]) + len(found["frames"])
+        noted.append(Fault(
+            name="given-up", count=total,
+            detail=f"used all {_frames.FRAMING_MAX_ATTEMPTS} attempts and are no longer tried, by the cause of each "
+                   f"attempt — " + " · ".join(said),
+            brief=f"{total} record(s) used all their attempts and are no longer tried",
+            todo="Nothing to run where the model looked and found nothing. To give all of them another round: "
+                 "`engram reframe --given-up --reason \"<why>\"`."))
+    return None
+
+
 def faults(root: Path, pages=None, *, past: "list[Fault] | None" = None,
-           waiting: "list[Fault] | None" = None) -> list[Fault]:
+           waiting: "list[Fault] | None" = None, noted: "list[Fault] | None" = None) -> list[Fault]:
     """Every corpus-quality fault, cheapest first. Empty list = nothing to report."""
     pages = _pages(root) if pages is None else pages
     out = []
@@ -872,7 +925,8 @@ def faults(root: Path, pages=None, *, past: "list[Fault] | None" = None,
               ("queue-stuck", lambda: _queue_stuck(root)),
               ("row-pass-expensive", lambda: _row_pass_expensive(root)),
               ("op-budget-too-small", lambda: _op_budget_too_small(root)),
-              ("op-output-capped", lambda: _op_output_capped(root)),
+              ("op-output-capped", lambda: _op_output_capped(root, noted)),
+              ("given-up", lambda: _given_up(root, noted)),
               ("verdicts-not-harvested", lambda: _verdicts_not_harvested(root)),
               ("saves-not-derived", lambda: _saves_not_derived(root)),
               ("duplicate-missed", lambda: _duplicate_missed(root)),

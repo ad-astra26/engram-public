@@ -58,7 +58,7 @@ _PRODUCT_RUN = False
 
 
 def declare_product_run() -> None:
-    """Mark this process as the product. Called by `cli.main` and nowhere else."""
+    """Mark this process as the product. Called by `cli.main()` and nowhere else."""
     global _PRODUCT_RUN
     _PRODUCT_RUN = True
 
@@ -87,7 +87,7 @@ def guard_live_write(root, *, spend: bool = False) -> None:
 
 
 LEGACY_NAMESPACES: dict[str, str] = {
-    # retired it (the context graph replaced it); deleted the Type outright.
+    # Retired, the context graph replaced it; then the Type was deleted outright.
     "frame": "knowledge",
 }
 
@@ -164,7 +164,10 @@ _CITE_PAIRS_FOLD = "1"
 
 
 def _cite_pairs_step(state: dict, ev) -> dict:
-    '`{page\\x1fquery-half: 0}` — every raw cite pair, first-seen order. Neither half holds `SEP`: a page\nname never holds a control character (`rename._SEP` relies on it) and the query half is the field\nbefore the first `SEP` — so `partition` splits the key back exactly.'
+    r"""`{page\x1fquery-half: 0}` — every raw cite pair, first-seen order. Neither half holds `SEP`: a page
+    name never holds a control character (`rename._SEP` relies on it) and the query half is the field
+    before the first `SEP` — so `partition` splits the key back exactly.
+    """
     if ev.kind == "cite":
         from engram import cites as _cites
         state.setdefault(f"{ev.page}{_cites.SEP}{_cites.query_of(ev.content_hash)}", 0)
@@ -215,7 +218,7 @@ _HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def is_scope(value: str) -> bool:
-    """Is `value` in the scope vocabulary ? `project`, `box`, or `host:<name>` with a plain host name."""
+    """Is `value` in the scope vocabulary? `project`, `box`, or `host:<name>` with a plain host name."""
     if value in (SCOPE_PROJECT, SCOPE_BOX):
         return True
     return value.startswith(SCOPE_HOST_PREFIX) and bool(_HOST_NAME.fullmatch(value[len(SCOPE_HOST_PREFIX):]))
@@ -229,7 +232,7 @@ class Page:
     kind: str
     projects: list[str]
     #: the DERIVED verification state: `unattested` · `attested` · `stale` — filled by
-    #: `Store.pages` from the `attest` chain, NOT the frontmatter (which is retired as truth).
+    #: `Store.pages()` from the `attest` chain, NOT the frontmatter (which is retired as truth).
     verified: str
     #: the raw frontmatter `verified:` date — a LEGACY claim / provenance date, no longer trusted as
     #: truth; kept only for the migration confab check + OKF timestamp.
@@ -267,10 +270,10 @@ class Page:
 
     @property
     def lede(self) -> str:
-        """`body[:LEDE_CHARS]`, read from the HEAD of the file —. 🚨: the full walk took every lede as
-        `body[:…]`, which reads the page WHOLE (6,391 reads, 2.1 GB, transcripts and 26 MB frames) to keep
-        1,000 characters; the rebuild's own `row_ms` went 66–74 s → 109–118 s. A page held in memory answers
-        from it.
+        """`body[:LEDE_CHARS]`, read from the HEAD of the file. 🚨 The full walk took every lede as `body[:…]`,
+        which reads the page WHOLE (6,391 reads, 2.1 GB, transcripts and 26 MB frames) to keep 1,000
+        characters; the rebuild's own `row_ms` went 66–74 s → 109–118 s. A page held in memory answers from
+        it.
         """
         if self._raw is not None or self.path is None:
             return self.body[:LEDE_CHARS]
@@ -288,7 +291,7 @@ class Page:
 
     @property
     def namespace(self) -> str:
-        """DERIVED from `kind` — never a second stored copy, which would drift ('s lesson)."""
+        """DERIVED from `kind` — never a second stored copy, which would drift."""
         return namespace_of(self.kind)
 
     path: Path | None = None
@@ -297,7 +300,7 @@ class Page:
     _raw: str | None = None
 
 
-#: how much of a page's body `authoring.find_duplicate` compares against: `body[:LEDE_CHARS]`.: one home.
+#: how much of a page's body `authoring.find_duplicate` compares against: `body[:LEDE_CHARS]`. One home.
 LEDE_CHARS = 1000
 
 
@@ -306,7 +309,7 @@ _LEDE_CHUNK = 64 * 1024
 
 
 def _body_head(path: Path) -> str:
-    """`_split_frontmatter(path.read_text)[1][:LEDE_CHARS]` WITHOUT reading the file whole."""
+    """`_split_frontmatter(path.read_text())[1][:LEDE_CHARS]` WITHOUT reading the file whole."""
     head = ""
     with path.open(encoding="utf-8") as fh:
         while True:
@@ -434,7 +437,7 @@ def _lede_of(head: str, short: bool, first_plain, limit: int = 140, kind: str = 
             if len(t) >= 25:
                 return _complete(t, limit)
 
-    # Bounded for the same reason, and it is not only the scan: `body.splitlines` MATERIALISES every
+    # Bounded for the same reason, and it is not only the scan: `body.splitlines()` MATERIALISES every
     # line of a 35 MB transcript to read the first one. The full body stays as a fallback for the rare
     # page whose head is entirely blank or headings, so nothing that had a lede loses it.
     for line in head.splitlines():
@@ -448,7 +451,7 @@ def _lede_of(head: str, short: bool, first_plain, limit: int = 140, kind: str = 
 
 
 def _complete(text: str, limit: int = 0) -> str:
-    """The COMPLETE first sentence of `text` —. Never cut to a length."""
+    """The COMPLETE first sentence of `text`. Never cut to a length."""
     from engram import naming as _naming
     return _naming.first_sentence(text)
 
@@ -465,7 +468,7 @@ _MIN_KEYWORD_LEN = 5
 
 #: A term appearing in more than this FRACTION of pages is not distinctive — it cannot separate one
 #: page from another, so spending a row slot on it is pure cost. This is the cheap, honest stand-in
-#: for idf that asks for, applied where it matters most: what we choose to index.
+#: for idf, applied where it matters most: what we choose to index.
 _MAX_DOC_FRACTION = 0.20
 
 _WORD = re.compile(r"[a-z][a-z0-9-]{2,}")
@@ -480,7 +483,8 @@ WORD_RULE = 2
 
 def _words(text: str) -> list[str]:
     """Every word-shaped piece of `text`, lowercased: THE ONE tokenisation (`_terms`, `_term_counts` and
-    `_term_counts_of` all count these). A run of encoded data holds none (`DATA_RUN_MIN`).
+    `_term_counts_of` all count these). A run of encoded data, `DATA_RUN_MIN` characters or longer,
+    holds none.
     """
     if len(text) >= DATA_RUN_MIN:
         text = _DATA_RUN.sub(" ", text)
@@ -569,7 +573,7 @@ def _row_keywords_ranked(page: "Page", doc_freq: dict[str, int], total: int,
                          counts: dict[str, int] | None = None) -> "tuple[list[str], list | None]":
     """`(terms, twelfth)` — the distinctive body terms worth adding to `page`'s index row, and the sort key
     `[-score, term]` of the LAST one when all `MAX_ROW_KEYWORDS` slots are filled (`None` when fewer
-    candidates exist). 🔑: the ONE definition; the key is what lets a later build prove a moved term
+    candidates exist). 🔑 The ONE definition; the key is what lets a later build prove a moved term
     cannot enter the row.
     """
     summary_terms = _terms(page.summary) | _terms(page.name.replace("-", " "))
@@ -586,11 +590,11 @@ def _row_keywords_ranked(page: "Page", doc_freq: dict[str, int], total: int,
 
 
 def _own_counts(table: "TermTable", page: "Page", counts: dict) -> dict:
-    """how many unsearched pages hold each term the ranking of `page`'s row LOOKS UP, fetched from the on-
-    disk table in one go: the page's own terms (`_row_keywords_ranked`) and the terms of the questions
-    asked of it (`_row_ask_keywords_ranked`). The answer refuses any other term (`termtable.OwnCounts`),
-    so a lookup added to either ranking without its terms here fails the build instead of reading as *in
-    no page*.
+    """How many unsearched pages hold each term the ranking of `page`'s row LOOKS UP, fetched from the
+    on-disk table in one go: the page's own terms (`_row_keywords_ranked`) and the terms of the
+    questions asked of it (`_row_ask_keywords_ranked`). The answer refuses any other term
+    (`termtable.OwnCounts`), so a lookup added to either ranking without its terms here fails the build
+    instead of reading as *in no page*.
     """
     asked = set(counts)
     for ask in page.contexts or ():
@@ -599,7 +603,7 @@ def _own_counts(table: "TermTable", page: "Page", counts: dict) -> dict:
 
 
 def _row_ask_keywords(page: "Page", doc_freq: dict[str, int], total: int, taken: set[str]) -> list[str]:
-    """the terms of the questions asked of `page` worth adding to its tier-2 row:
+    """The terms of the questions asked of `page` worth adding to its tier-2 row:
     `_row_ask_keywords_ranked`'s.
     """
     return _row_ask_keywords_ranked(page, doc_freq, total, taken)[0]
@@ -607,7 +611,7 @@ def _row_ask_keywords(page: "Page", doc_freq: dict[str, int], total: int, taken:
 
 def _row_ask_keywords_ranked(page: "Page", doc_freq: dict[str, int], total: int,
                              taken: set[str]) -> "tuple[list[str], list[str] | None]":
-    """the terms of the QUESTIONS asked of `page` (its contexts' prose, `Page.contexts`) worth adding to
+    """The terms of the QUESTIONS asked of `page` (its contexts' prose, `Page.contexts`) worth adding to
     its tier-2 row: not already in the row (`taken`), not above the distinctiveness cutoff, ranked by
     how many of the page's contexts use the term (askers agreeing) and then by idf; at most
     `MAX_ASK_KEYWORDS`.
@@ -652,8 +656,9 @@ def _forget_parses(root: Path) -> None:
 
 
 def _drop_ledger(root: Path) -> None:
-    """Delete the index ledger (a directory of shards) — the next build walks everything. Also the single-
-    file ledger of version 8, so a store indexed before is never read through it.
+    """Delete the index ledger (a directory of shards) — the next build walks everything. Also the
+    single-file ledger of version 8, so a store indexed before the ledger was sharded is never read
+    through it.
     """
     import shutil
     shutil.rmtree(Path(root) / Store._LEDGER, ignore_errors=True)
@@ -735,7 +740,7 @@ def _write_parse_sidecar(path: Path, st, page: "Page") -> None:
 
 def _stream_page(path: Path, on_body) -> tuple[dict[str, str], str]:
     """Read a page as a TEXT-MODE line stream: `(frontmatter, content hash)`, each BODY piece handed to
-    `on_body` —. Never holds the page as one string.
+    `on_body`. Never holds the page as one string.
     """
     import hashlib
     h = hashlib.sha256()
@@ -821,18 +826,18 @@ def parse_page(path: Path) -> Page:
         name=fm.get("name") or path.stem,
         kind=fm.get("kind", ""),
         projects=projects_of(fm),
-        # `verified` (the derived STATE) is filled by Store.pages from the attest chain — never here.
+        # `verified` (the derived STATE) is filled by Store.pages() from the attest chain — never here.
         verified="",
         verified_claim=fm.get("verified", ""),
         source_authority=fm.get("source_authority", ""),
-        # `used` is NEVER read from the file — it is a live-derived axis (CORE),
-        # filled by Store.pages from the log's `cite` events. A stored count is the 0.333-zombie.
+        # `used` is NEVER read from the file — it is a live-derived axis,
+        # filled by Store.pages() from the log's `cite` events. A stored count is the 0.333-zombie.
         used=0,
         summary=_lede_of(_head, _short, lambda: _first, kind=fm.get('kind', '')),
-        # stage 2: the session that WROTE this page, straight off the frontmatter — the one home for the
+        # the session that WROTE this page, straight off the frontmatter — the one home for the
         # fact (`arc._pages_of_session` reads it there too). Absent on most kinds, and `""` says exactly that.
         session=fm.get("session", ""),
-        # deletion: frontmatter is no longer a source of contexts. `pages` fills this from the
+        # Frontmatter is no longer a source of contexts: that reader was deleted. `pages()` fills this from the
         # context store — the one home — so a page parsed on its own honestly reports none.
         contexts=[],
         links=sorted((_links | set(_parse_list(fm.get("links", "")))) - {fm.get("name") or path.stem}),
@@ -859,7 +864,7 @@ def _sidecar_verdicts(fast: dict, hash_of) -> dict[str, tuple[str, str]]:
 
 
 def page_hash(page: Page) -> str:
-    """The whole-file seal identity of a page (CORE): frontmatter + body together."""
+    """The whole-file seal identity of a page: frontmatter + body together."""
     return page.content or content_hash(page.raw)
 
 
@@ -875,7 +880,7 @@ class Store:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.pages_dir = self.root / "pages"
-        #: `(name, why)` for every page file the last walk could NOT classify and therefore EXCLUDED
+        #: `(name, why)` for every page file the last walk could NOT classify and therefore EXCLUDED.
         #: Filled by `_admit`; read by `quality._unreadable_pages` so a skip is
         #: never silent. Reset at the start of every walk, so it describes THIS walk, not history.
         self.unreadable: list[tuple[str, str]] = []
@@ -901,7 +906,7 @@ class Store:
             if line.startswith("- [[") and "]] — " in line:
                 name, _, lab = line[4:].partition("]] — ")
                 out[name] = lab
-        # a WRITTEN title is authoritative in its own chain (`titles`) — laid over the derived file so a title
+        # a WRITTEN title is authoritative in its own chain (`titles()`) — laid over the derived file so a title
         # set a second ago is the label at once, before the drain rebuilds `index-labels.md`.
         out.update(self.titles())
         return out
@@ -911,7 +916,9 @@ class Store:
         return self.root / "index-open-threads.md"
 
     def open_threads(self) -> list[tuple[str, list[str], int, str, str]]:
-        """`(name, projects, mtime_ns, problem, why)` per unresolved session-frame — when the index is absent."""
+        """`(name, projects, mtime_ns, problem, why)` per unresolved session-frame — `[]` when the index is
+        absent.
+        """
         import json as _json
         try:
             text = self.open_threads_index_path().read_text(encoding="utf-8")
@@ -933,7 +940,7 @@ class Store:
         return out
 
     def kinds(self) -> dict[str, str]:
-        """"""
+        """`{page: kind}` for every page, from the META indexes alone. An arc's settled links are chosen by it."""
         out: dict[str, str] = {}
         for ns in NAMESPACES:
             try:
@@ -971,12 +978,12 @@ class Store:
         return self._latest_per_page("scope", "scope-set", is_scope)
 
     def titles(self) -> dict[str, str]:
-        """`{page: written title}` —; a cleared title (`""`) is absent."""
+        """`{page: written title}`; a cleared title (`""`) is absent."""
         return {k: v for k, v in self._latest_per_page("title", "title-set", lambda v: True).items() if v}
 
     def scopes(self) -> dict[str, str]:
         """`{page: scope}` for every page that applies beyond its projects — read from the SCOPE CHAIN, its
-        authoritative record, as `titles` reads its own: a scope set a second ago applies at once, with no
+        authoritative record, as `titles()` reads its own: a scope set a second ago applies at once, with no
         derived file between the write and the advisor. Same rule as the scope index: the latest per page,
         `project` clears it, only pages that exist. The scope chain is a few dozen events and renames come
         from the cached map.
@@ -985,7 +992,7 @@ class Store:
                 if sc != SCOPE_PROJECT and (self.pages_dir / f"{n}.md").exists()}
 
     def sessions_index_path(self) -> Path:
-        """`session → its pages` ( stage 2). A DIFFERENT AXIS from the namespace indexes, hence its own file."""
+        """`session → its pages`. A DIFFERENT AXIS from the namespace indexes, hence its own file."""
         return self.root / "index-by-session.md"
 
     def keyword_index_path_for(self, namespace: str) -> Path:
@@ -1020,7 +1027,7 @@ class Store:
         return names
 
     def chain_for(self, name: str):
-        """The `Chain` for one of `chain_names` — `log` is the main chain, anything else a sidechain."""
+        """The `Chain` for one of `chain_names()` — `log` is the main chain, anything else a sidechain."""
         from engram.chain import Chain
         return Chain(self.log_path if name == "log" else self.chain_path(name))
 
@@ -1038,9 +1045,9 @@ class Store:
 
     def harden(self) -> None:
         """Own the store's on-disk permissions: root + every subdir `0700`, every file `0600` — owner-only.
-        This is the ON-BOX half of: on a shared box the store must not be world/group readable (it was
-        `0775`/`0664`). Idempotent; the daemon runs it every tick so files created under a loose umask
-        converge to tight perms.
+        This is the ON-BOX half of keeping the store private: on a shared box the store must not be
+        world/group readable (it was `0775`/`0664`). Idempotent; the daemon runs it every tick so files
+        created under a loose umask converge to tight perms.
         """
         import os
         if os.name == "nt" or not self.root.exists():
@@ -1184,7 +1191,7 @@ class Store:
         return out
 
     def authority_for(self, names: "set[str] | frozenset[str]") -> dict[str, str]:
-        """`{name: source_authority}` for JUST these pages — the tie-break `ask` needs, without `pages`."""
+        """`{name: source_authority}` for JUST these pages — the tie-break `ask` needs, without `pages()`."""
         return {n: a for n, (_verified, a) in self.axes_for(names).items()}
 
     def axes_for(self, names: "set[str] | frozenset[str]") -> dict[str, tuple[str, str]]:
@@ -1208,8 +1215,8 @@ class Store:
         return {n: _schema.lifecycle(v) for n, (v, _authority) in self.axes_for(names).items()}
 
     def _cite_counts(self, mapping: dict[str, str] | None = None) -> dict[str, int]:
-        """The `used` axis, LIVE-DERIVED (CORE): the number of DISTINCT QUESTIONS each page has answered — not
-        the number of times `ask` was invoked (****).
+        """The `used` axis, LIVE-DERIVED: the number of DISTINCT QUESTIONS each page has answered — not the
+        number of times `ask` was invoked.
         """
         from engram.chain import Chain
         from engram import cites as _cites
@@ -1243,7 +1250,7 @@ class Store:
         for name in self._INDEX_INPUT_DIRS:
             base = self.root / name
             if base.is_dir():
-                out[name] = _files_under(base, self.root)                   # 3: relative to the store
+                out[name] = _files_under(base, self.root)                   # relative to the store
         for name in self._INDEX_INPUT_FILES:
             f = self.root / name
             try:
@@ -1275,7 +1282,7 @@ class Store:
     def _ledger_stamps(self, walk: "dict[str, list[str]] | None" = None) -> dict[str, str]:
         """`{group: stamp}` for each `_LEDGER_GROUPS` entry, plus `whole` — taken BEFORE anything is derived,
         so a change landing mid-build leaves a stamp older than the data and the next rebuild re-derives
-        (the safe direction).: from the build's one `_input_walk` — every group input is an index input.
+        (the safe direction). From the build's one `_input_walk` — every group input is an index input.
         """
         walk = self._input_walk() if walk is None else walk
         out: dict[str, str] = {}
@@ -1286,9 +1293,9 @@ class Store:
         return out
 
     def _used_inputs_stamp(self) -> str:
-        """the `used` group's stamp: the cite and rename events of `log`, folded from a checkpoint (only the
-        bytes appended since are read). Taken before derivation like every stamp, so an event landing mid-
-        build leaves the stamp older than the data and the next build re-derives.
+        """The `used` group's stamp: the cite and rename events of `log`, folded from a checkpoint (only the
+        bytes appended since are read). Taken before derivation like every stamp, so an event landing
+        mid-build leaves the stamp older than the data and the next build re-derives.
         """
         import json as _json
         from engram.chain import Chain
@@ -1311,12 +1318,12 @@ class Store:
         return content_hash("\n".join(whole))
 
     #: what `authoring.find_duplicate` compares a new page against: `body[:LEDE_CHARS]`, the exact slice it
-    #: passes `covers`. Kept on the ledger row so the check opens no unchanged page.
+    #: passes `covers()`. Kept on the ledger row so the check opens no unchanged page.
     LEDE_CHARS = LEDE_CHARS                 # the ONE home is the module constant
 
     def page_named(self, name: str) -> "Page | None":
         """The page called `name`, reading ONE file when its file is `<name>.md` — else the walk, exactly as
-        `next(x for x in self.pages if x.name == name)` found it. `None` when no page is called that.
+        `next(x for x in self.pages() if x.name == name)` found it. `None` when no page is called that.
         """
         path = self.pages_dir / f"{name}.md"
         if path.is_file():
@@ -1326,10 +1333,10 @@ class Store:
         return next((x for x in self.pages() if x.name == name), None)
 
     def dedupe_rows(self) -> "list[tuple[str, str, str, str]]":
-        """`(name, kind, summary, lede)` for every page `pages` would admit, in its order — the duplicate
+        """`(name, kind, summary, lede)` for every page `pages()` would admit, in its order — the duplicate
         check's ONE reader. A page whose `(mtime_ns, size)` matches its ledger row is served from the row
         and its file is never opened; a page that moved, or that the ledger lacks, is admitted and read as
-        `pages` would. With no ledger at all (a fresh store), it IS `pages`.
+        `pages()` would. With no ledger at all (a fresh store), it IS `pages()`.
         """
         led = self._load_ledger(self._ledger_whole_stamp())
         if led is None:
@@ -1337,7 +1344,7 @@ class Store:
         rows = led.get("pages") or {}
         out: list[tuple[str, str, str, str]] = []
         for fn in sorted(e.name for e in os.scandir(self.pages_dir)
-                         if e.name.endswith(".md") and not e.name.startswith(".")):   # `pages`'s set and order
+                         if e.name.endswith(".md") and not e.name.startswith(".")):   # `pages()`'s set and order
             path = self.pages_dir / fn
             try:
                 st = path.stat()
@@ -1370,7 +1377,7 @@ class Store:
 
     def _load_ledger(self, whole: str) -> dict | None:
         """The ledger, when its version and its WHOLE-ledger inputs are unchanged — else `None` (walk
-        everything).: no other input voids it any more; each is a group `_pages_from_ledger` re-derives on
+        everything). No other input voids it any more; each is a group `_pages_from_ledger` re-derives on
         its own stamp.
         """
         import json as _json
@@ -1400,7 +1407,7 @@ class Store:
                 "groups": {g: disk[f"group-{g}.json"] for g in self._LEDGER_GROUPS if f"group-{g}.json" in disk}}
 
     def _pages_from_ledger(self, led: dict, stamps: dict[str, str], page_stamps: "dict[str, tuple[int, int]]") -> "tuple[list[Page], dict[str, dict], dict[str, list[set[str]]], dict, list[str]]":
-        """`(entries, counts, context_keys, threads, rederived)` as `pages` + the term sidecars + the context
+        """`(entries, counts, context_keys, threads, rederived)` as `pages()` + the term sidecars + the context
         walk + each frame's open thread would give them. Re-reads only the page files whose `(mtime_ns,
         size)` moved, and re-derives only the GROUPS whose stamp moved; `rederived` names them. `threads`
         holds `{name: [problem, why] | None}` for every frame the ledger served.
@@ -1424,7 +1431,7 @@ class Store:
         from engram import commands as _commands_mod
         self._signatures = signatures
         self._ledger_rows_loaded = rows                         # the save reuses an unchanged page's row as loaded
-        # the GROUPS first: `used` and `ctx` need no page, and a held `axes` holds every name but a re-read
+        # The GROUPS first: `used` and `ctx` need no page, and a held `axes` holds every name but a re-read
         # page's — so a served page is constructed ONCE, with its final fields, instead of built and then `replace`d.
         rederived: list[str] = []
 
@@ -1473,7 +1480,7 @@ class Store:
                 if ent["page"]["kind"] == "command":
                     signatures[fn] = ent.get("g") or ""     # carried under the file's own stamp
                 if ent.get("c") is None and namespace_of(ent["page"]["kind"]) not in UNSEARCHED:
-                    settle.add(fn)                  # 3: `_accumulate_doc_freq` computes its counts this build
+                    settle.add(fn)                  # `_accumulate_doc_freq` computes its counts this build
                 # the page FILE decides these; the groups decide the rest — final now when the held axes cover the name
                 _ax = held_axes.get(_nm) if held_axes is not None else None
                 if _ax is not None:
@@ -1500,7 +1507,7 @@ class Store:
                 fresh_pages[path.name] = entries[i]
                 if entries[i].kind == "command":
                     signatures[path.name] = _commands_mod.page_signature(entries[i])
-                ledes[entries[i].name] = entries[i].lede   # only a page this build (re)read: its head
+                ledes[entries[i].name] = entries[i].lede   # of a page this build (re)read: its head
         self._ledes = ledes
         held_axes = _held("axes")
         live = [(pg, fin) for pg, fin in zip(entries, final) if pg is not None]
@@ -1529,7 +1536,7 @@ class Store:
 
     def _page_stamps(self, walk: "dict[str, list[str]] | None" = None) -> dict[str, tuple[int, int]]:
         """`{file name: (mtime_ns, size)}` for the top-level `pages/*.md` — taken at the START of a build, so a
-        page row is never stamped after the content it vouches for was parsed.: read off the build's one
+        page row is never stamped after the content it vouches for was parsed. Read off the build's one
         `_input_walk`, not a second listing; a file that vanished mid-walk gets no row, and is parsed next
         time.
         """
@@ -1583,8 +1590,8 @@ class Store:
                     shard[fn] = row
         else:
             files.update(self._ledger_rows_full(entries, counts, threads, page_stamps, file_of, ledes, shard_of))
-        # 3 — a group this build HELD is written as loaded: its data came from that file, under the same stamp
-        # (`ctx`'s `ck` re-sorted from its own sets was 13,835 `sorted` calls a build, for the same lists).
+        # a group this build HELD is written as loaded: its data came from that file, under the same stamp
+        # (`ctx`'s `ck` re-sorted from its own sets was 13,835 `sorted()` calls a build, for the same lists).
         for g in ("used", "ctx"):
             if g in held and f"group-{g}.json" in disk:
                 files[f"group-{g}.json"] = disk[f"group-{g}.json"]
@@ -1604,8 +1611,9 @@ class Store:
         try:
             base.mkdir(exist_ok=True)
             for name, content in files.items():
-                # compared as dicts, never serialised to compare — dumping all 64 shards IS the cost removed. A
-                # field read back as a list where it was built as a tuple can only look CHANGED: a write, never a wrong row.
+                # compared as dicts, never serialised to compare — dumping all 64 shards IS the cost that writing only
+                # the changed ones removed. A field read back as a list where it was built as a tuple can only
+                # look CHANGED: a write, never a wrong row.
                 if name in disk and content == disk[name]:
                     continue
                 atomic_write(base / name, _json.dumps(content, sort_keys=True))
@@ -1616,16 +1624,16 @@ class Store:
             _ = exc
 
     def _ctx_group(self, stamp: str, ck: dict) -> dict:
-        """The ledger's `ctx` group as derived THIS build — each context key set sorted into a list.: built
-        only when the group was re-derived; a held one is written as loaded.
+        """The ledger's `ctx` group as derived THIS build — each context key set sorted into a list. Built only
+        when the group was re-derived; a held one is written as loaded.
         """
         return {"stamp": stamp, "data": {"ctx": getattr(self, "_walk_ctx", {}) or {},
                                          "ck": {name: [sorted(k) for k in sets] for name, sets in ck.items()}}}
 
     def _row_cache_context(self, df: dict, total: int) -> "dict | None":
         """`{moved, cutoff, ctx_moved, fresh, loaded}` when served rows' cached parts may stand, else `None`
-        (no recorded df, or the searched TOTAL moved: every idf shifts by `tf × Δ`, so every row is re-
-        ranked).
+        (no recorded df, or the searched TOTAL moved: every idf shifts by `tf × Δ`, so every row is
+        re-ranked).
         """
         disk = getattr(self, "_ledger_disk", None) or {}
         rec = disk.get("group-df.json")
@@ -1645,12 +1653,12 @@ class Store:
 
     def _row_parts(self, page: "Page", counts: dict, df: dict, total: int, rc: "dict | None", *,
                    searched: bool) -> tuple[list, list]:
-        """`(keywords, asks)` for `page`'s tier-2 row. 🔑: a served row's cached parts stand unless they CAN
-        have changed — its page was re-read, its contexts moved, or a term whose df moved is in its top 12
-        or now sorts ahead of its 12th under `_row_keywords_ranked`'s own `(-score, term)` key. Anything
-        else is re-ranked through the ONE definition. Every SEARCHED row's parts are kept in
-        `self._row_cache` for the ledger save — whatever path this build took, so a full walk's ledger
-        equals a delta's; an unsearched row's never are.
+        """`(keywords, asks)` for `page`'s tier-2 row. 🔑 A served row's cached parts stand unless they CAN have
+        changed — its page was re-read, its contexts moved, or a term whose df moved is in its top 12 or now
+        sorts ahead of its 12th under `_row_keywords_ranked`'s own `(-score, term)` key. Anything else is
+        re-ranked through the ONE definition. Every SEARCHED row's parts are kept in `self._row_cache` for
+        the ledger save — whatever path this build took, so a full walk's ledger equals a delta's; an
+        unsearched row's never are.
         """
         fn = (getattr(self, "_ledger_file_of", None) or {}).get(page.name) or page.path.name
         ent = rc["loaded"].get(fn) if rc is not None else None
@@ -1703,7 +1711,7 @@ class Store:
 
     def _ledger_row(self, pg: "Page", stamp: tuple[int, int], counts: dict, threads: dict, ledes: dict,
                     signature: "str | None" = None, parts: "dict | None" = None) -> dict:
-        """ONE page's ledger row — the one definition both saves use. 🚨: `stamp` is the one taken BEFORE this
+        """ONE page's ledger row — the one definition both saves use. 🚨 `stamp` is the one taken BEFORE this
         page was parsed, never a stat now — a save-time stat pairs an edit's NEW stamp with the content
         parsed BEFORE it, and the next build would trust stale content.
         """
@@ -1718,9 +1726,9 @@ class Store:
                           shard_of) -> "dict[str, dict]":
         sigs = getattr(self, "_signatures", None) or {}
         cache = getattr(self, "_row_cache", None) or {}
-        """`{shard file: {file name: row}}` for EVERY entry — the definition of the ledger's rows, and what 's
-        delta must equal. All 64 shards, empty ones included, so a full save leaves none stale. A page the
-        start-of-build listing did not see gets no row, and is parsed next time.
+        """`{shard file: {file name: row}}` for EVERY entry — the definition of the ledger's rows, and what the
+        delta save must equal. All 64 shards, empty ones included, so a full save leaves none stale. A page
+        the start-of-build listing did not see gets no row, and is parsed next time.
         """
         out: dict[str, dict] = {f"pages-{i:02d}.json": {} for i in range(self._LEDGER_SHARDS)}
         for pg in entries:
@@ -1750,7 +1758,7 @@ class Store:
         if not all(self.index_path_for(ns).exists() for ns in NAMESPACES):
             return None
         if not self.sessions_index_path().exists():
-            return None                 # stage 2: a stamp may not certify an index that is not there
+            return None                 # a stamp may not certify an index that is not there
         if not self.open_threads_index_path().exists():
             return None                 # nor a store indexed before the open threads had a file
         try:
@@ -1801,7 +1809,7 @@ class Store:
                                 links=meta.get(m.group(1), []),
                                 commits=[], content="",
                                 path=(self.pages_dir / f"{m.group(1)}.md") if f"{m.group(1)}.md" in on_disk else None))
-        # 5 — a page SAVED but not yet derived is read directly, so EVERY index reader (session start, the
+        # a page SAVED but not yet derived is read directly, so EVERY index reader (session start, the
         # advisor, recall) sees it: the index lagging a save must never read as "no such page". Same lightweight
         # fields as a row, the evidence axes left empty exactly as above, any stale row replaced.
         from engram import pending as _pending
@@ -1824,7 +1832,7 @@ class Store:
         return out
 
     def pages_of_session(self, session_id: str) -> list[tuple[str, str, list[str]]]:
-        """`(name, kind, projects)` for every page of the CONVERSATION `session_id` belongs to ( stage 2)."""
+        """`(name, kind, projects)` for every page of the CONVERSATION `session_id` belongs to."""
         import re as _re
         idx = self.sessions_index_path()
         if not session_id or not idx.exists():
@@ -2050,8 +2058,8 @@ class Store:
         _step("rows")
         _opened = _PARSE_COUNTS["disk"] - _opened_before
         if stats is not None:
-            # 📏 `pages_parsed` is what this rebuild had to OPEN — the number
-            # measures, not wall time. `incremental` says the corpus was not re-read wholesale.
+            # 📏 `pages_parsed` is what this rebuild had to OPEN: the index's cost is counted in pages opened,
+            # not wall time. `incremental` says the corpus was not re-read wholesale.
             stats.update({"pages_parsed": _opened, "early_out": False,
                           "incremental": _opened < len(entries)})
 
@@ -2175,7 +2183,7 @@ class Store:
                 sess_lines.append(f"- [[{page.name}]] · {page.kind or ''} · {','.join(page.projects)}")
             sess_lines.append("")
         atomic_write(self.sessions_index_path(), "\n".join(sess_lines) + "\n")
-        # scope is read from its OWN chain by `scopes`; no derived scope file is written any more.
+        # scope is read from its OWN chain by `scopes()`; no derived scope file is written any more.
         # every page's LABEL (complete, never cut), one small read for every surface that shows a page.
         from engram import naming as _naming
         label_lines = ["# Page labels — what every surface shows, never cut", ""]

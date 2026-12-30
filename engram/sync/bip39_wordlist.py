@@ -261,6 +261,6 @@ WORDS: tuple[str, ...] = (
     "yellow", "you", "young", "youth", "zebra", "zero", "zone", "zoo",
 )
 
-#: `word -> index`, built once. A dict lookup rather than `.index`, which is O(n) per word and
+#: `word -> index`, built once. A dict lookup rather than `.index()`, which is O(n) per word and
 #: turns a 24-word decode into 24 linear scans.
 INDEX: dict[str, int] = {w: i for i, w in enumerate(WORDS)}

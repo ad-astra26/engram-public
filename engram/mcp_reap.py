@@ -1,4 +1,4 @@
-"""Reap MCP servers whose host is gone — and NOTHING else (rung 3)."""
+"""Reap MCP servers whose host is gone — and NOTHING else."""
 from __future__ import annotations
 
 import os
@@ -17,8 +17,8 @@ ProcessRow = tuple[int, int, str]
 
 
 def _default_processes() -> list[ProcessRow]:
-    """(pid, ppid, cmdline) for every process, via `ps`. Returns rather than raising: a diagnostic that can
-    take the caller down is worse than one that reports nothing.
+    """(pid, ppid, cmdline) for every process, via `ps`. Returns [] rather than raising: a diagnostic that
+    can take the caller down is worse than one that reports nothing.
     """
     try:
         out = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True, text=True, encoding="utf-8", errors="replace",

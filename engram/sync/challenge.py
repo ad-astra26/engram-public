@@ -1,4 +1,4 @@
-"""login is a challenge signed by the DEVICE key. The phrase signs nothing."""
+"""Login is a challenge signed by the DEVICE key. The phrase signs nothing."""
 from __future__ import annotations
 
 import os

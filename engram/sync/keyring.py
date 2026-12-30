@@ -92,8 +92,8 @@ def device_key_path() -> Path:
 def device_secret_key() -> bytes:
     """This device's X25519 secret, minted once. Same discipline as every other secret we hold: the mode
     rides the creating syscall, and the name is published atomically by `os.link` from a fully-written
-    temp file — `O_EXCL` alone publishes an EMPTY path and fills it after, which is the bug 's race test
-    caught.
+    temp file — `O_EXCL` alone publishes an EMPTY path and fills it after, which is the bug a race test
+    on the device identity caught.
     """
     path = device_key_path()
     if path.exists():
@@ -137,7 +137,7 @@ def device_signing_keys() -> tuple[bytes, bytes]:
     from engram.sync import crypto
 
     seed = crypto.subkey(device_secret_key(), _ED25519_PURPOSE)
-    return b.crypto_sign_seed_keypair(seed)          # > (public 32B, secret 64B)
+    return b.crypto_sign_seed_keypair(seed)          # -> (public 32B, secret 64B)
 
 
 def device_fingerprint() -> str:
@@ -172,10 +172,11 @@ def _parse(raw: bytes) -> Ring:
     return Ring({int(k): bytes.fromhex(v) for k, v in d["epochs"].items()},
                 int(d["current"]), [bytes.fromhex(x) for x in d["devices"]],
                 bytes.fromhex(d.get("name_key", "")),
-                # `.get` with a default: a ring written before still parses (no flag day, the
-                # stance took for chains). Such a ring simply has no backstop to protect.
+                # `.get` with a default: a ring written before its recovery member was labelled
+                # still parses, with no flag day, as for chains. Such a ring simply has no
+                # backstop to protect.
                 bytes.fromhex(d.get("recovery_pub", "")),
-                # Same `.get` stance for: a ring written before the password member parses
+                # Same `.get` stance for the password member: a ring written before it parses
                 # unchanged and simply has none.
                 bytes.fromhex(d.get("password_pub", "")),
                 bytes.fromhex(d.get("password_salt", "")),
@@ -270,7 +271,7 @@ def password_member(password: str, salt: bytes, *,
         material = pwhash.argon2id.kdf(32, password.encode("utf-8"), salt,
                                        opslimit=opslimit, memlimit=memlimit)
     except Exception as exc:            # noqa: BLE001 — libsodium reports "unexpected failure"
-        # 🚨. On a 512 MB droplet this was a raw `nacl RuntimeError: Unexpected failure in
+        # 🚨 On a machine with 512 MB of memory this was a raw `nacl RuntimeError: Unexpected failure in
         # key derivation` — a user cannot act on that. Argon2id allocates `memlimit` in ONE block, so
         # the overwhelmingly likely cause is that it did not fit, and the refusal must say the number.
         need = memlimit // (1024 * 1024)

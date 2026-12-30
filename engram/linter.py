@@ -1,4 +1,4 @@
-"""The linter — the anti-rot pass ("lint is not optional")."""
+"""The linter — the anti-rot pass; lint is not optional."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ from engram.store import Store
 
 
 #: Kinds whose inbound links are DERIVED rather than stored, so "nothing links to it" is their
-#: normal state and not a defect ( decision 2).
+#: normal state and not a defect.
 _DERIVED_LINK_KINDS = frozenset({"session-frame", "thread"})
 
 

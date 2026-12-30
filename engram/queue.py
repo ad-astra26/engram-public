@@ -1,4 +1,4 @@
-"""THE WORK QUEUE — persisted, machine-local, ephemeral. ·."""
+"""THE WORK QUEUE — persisted, machine-local, ephemeral."""
 from __future__ import annotations
 
 import json
@@ -14,20 +14,21 @@ FAILED_ASK, DELETION, DISPUTE, COMMAND_CANDIDATE, FRAME_CANDIDATE, \
 TYPES = (FAILED_ASK, DELETION, DISPUTE, COMMAND_CANDIDATE,
          FRAME_CANDIDATE, SESSION_TO_FRAME, FRAME_DISTIL, SESSION_CHECKPOINT)
 
+#: Types with a WIRED producer today.
 PRODUCERS = (FAILED_ASK, DISPUTE, COMMAND_CANDIDATE, FRAME_CANDIDATE, SESSION_TO_FRAME, FRAME_DISTIL,
              SESSION_CHECKPOINT)
 
 UNBUILT: dict[str, str] = {
-    DELETION: "the FIRST of the three daemon queues: *\"a dangling"
+    DELETION: "the FIRST of the three daemon queues: a dangling "
               "`answers` edge is a "
-              "CORRECTNESS defect, not an improvement. The store must not lie before it is made "
-              "better.\"* No producer exists yet, so a dangling edge is neither detected nor "
+              "CORRECTNESS defect, not an improvement: the store must not lie before it is made "
+              "better. No producer exists yet, so a dangling edge is neither detected nor "
               "reconciled. It stays declared because the design asked for it and the gap is real; "
               "it is not a defect to be silenced (design conversation Q3).",
 }
 
 #: The three states, which are DIRECTORIES — the state of a record is where it is, so it is visible
-#: on disk with `ls` and survives any crash.: *"claiming is by rename into `working/`."*
+#: on disk with `ls` and survives any crash. Claiming is by rename into `working/`.
 RAW, READY, WORKING = "raw", "ready", "working"
 STATES = (RAW, READY, WORKING)
 
@@ -311,7 +312,7 @@ def _at_epoch(rec: dict) -> "float | None":
 
 def awaits_session_end(rec: dict, *, seen: set[str], now: "float | None" = None,
                        grace_h: float = UNENRICHABLE_GRACE_H) -> bool:
-    """Is this record's ONLY legitimate mover a SESSION END — so no lane cadence may call it stuck?."""
+    """Is this record's ONLY legitimate mover a SESSION END — so no lane cadence may call it stuck?"""
     if not needs_enrichment(rec.get("type", "")):
         return False                       # swept every tick — the lane's cadence IS its clock
     if int(rec.get("enrich_misses", 0) or 0) >= ENRICH_MAX_MISSES:
@@ -437,8 +438,8 @@ def maintain(root: Path) -> dict:
 def claim_timeout_minutes(cfg) -> float:
     """DERIVED from the lane that owns the drain — `work_interval x lane_stall_periods`."""
     # and NEVER SHORTER THAN THE CYCLE THAT HOLDS THE CLAIM. The derived value was 10 minutes against a
-    # 15-minute ceiling, so a claim was handed back to `ready/` while its worker could still be alive. With that
-    # would also charge a live worker an attempt.
+    # 15-minute ceiling, so a claim was handed back to `ready/` while its worker could still be alive. An abandoned
+    # claim counts as an attempt, so that would also charge a live worker an attempt.
     from engram import lanes as _lanes
     derived = (getattr(cfg, "daemon_work_interval_s", 300) / 60.0) * getattr(cfg, "lane_stall_periods", 2)
     return max(derived, (_lanes.ceiling_s(_lanes.WORK) + 60.0) / 60.0)

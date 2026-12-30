@@ -87,7 +87,7 @@ def fetch(store_root: Path, cfg, *, now: float | None = None) -> dict | None:
 
 
 def unseen(store_root: Path, feed: dict | None = None) -> list[dict]:
-    """The notices this machine has not yet shown. when there is nothing, or nothing recorded."""
+    """The notices this machine has not yet shown. `[]` when there is nothing, or nothing recorded."""
     rec = _read(store_root)
     doc = feed if feed is not None else rec.get("last")
     if not isinstance(doc, dict):

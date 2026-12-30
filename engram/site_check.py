@@ -1,4 +1,4 @@
-"""The PUBLIC site against the commit, byte for byte — closes."""
+"""The PUBLIC site against the commit, byte for byte."""
 from __future__ import annotations
 
 import hashlib
@@ -14,8 +14,11 @@ import urllib.request
 from fnmatch import fnmatch
 from pathlib import Path
 
-#: The installers `deploy_site.sh` publishes at the docroot's top level, from the repo root (the product prints these URLs).
+#: The installers the site publishes at its top level, from the repo root (the product prints these URLs).
 INSTALLERS = ("install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1")
+#: every path of a commit this check reads. The daemon runs a release copy, never the repository, so a release
+#: carries these beside the package (`release.make`). Every path this check reads is named here.
+READS = ("site", "deploy/site_content_policy.txt", "deploy/site_not_published.txt", *INSTALLERS)
 #: How long one fetch may take.
 FETCH_TIMEOUT_S = 15.0
 #: `ssh -G` only prints ssh's configuration for a host; it connects to nothing.
@@ -75,8 +78,8 @@ def declared_policy(repo: Path) -> "dict[str, tuple[str, ...]]":
 
 
 def _policy_differences(declared: dict, sent: "list[str]") -> "list[str]":
-    """How the `Content-Security-Policy` header(s) one page came with differ from the declaration — when
-    equal.
+    """How the `Content-Security-Policy` header(s) one page came with differ from the declaration — `[]`
+    when equal.
     """
     if not sent:
         return ["no content policy is sent"]
@@ -121,7 +124,7 @@ def addresses_of(host: str) -> "list[str]":
     """Every address `host` names — the ONE resolver for a deploy target, which may be written three ways:
     an address (itself), an ssh alias (what ssh's own configuration says it reaches: `ssh -G`), or a
     name (what the name service says). An ssh alias is known to ssh alone, so ssh is asked first; it
-    answers a name it has no entry for with that name. when the host names nothing.
+    answers a name it has no entry for with that name. `[]` when the host names nothing.
     """
     if _is_address(host):
         return [host]

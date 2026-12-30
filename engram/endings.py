@@ -1,4 +1,4 @@
-""""""
+"""THE DAEMON CLOSES A SESSION."""
 from __future__ import annotations
 
 
@@ -8,11 +8,11 @@ from pathlib import Path
 
 #: Where the requests wait, under the private home (`paths.private_home_path`).
 ENDING_DIRNAME = "run/ending"
-#: A request still waiting this long is reported, never acted on ( 6).
+#: A request still waiting this long is reported, never acted on.
 ENDING_STALE_S = 600.0
 #: How many backstop sessions one drain closes — each is a full teardown, and the fast lane is bounded by wall time.
 BACKSTOP_PER_DRAIN = 3
-#: A teardown that did not close (its digest failed: seals the close only after a good page) is not retried by
+#: A teardown that did not close (its digest failed; a close is sealed only after a good page) is not retried by
 #: the drain within this — the slow lane's hourly catch-up retries at that pace, and a per-minute retry is a treadmill.
 RETRY_AFTER_S = 3600.0
 
@@ -94,9 +94,9 @@ def _over(root, chain, rec) -> bool:
 
 def resolve_ending(chain, host: str) -> str:
     """The session THIS host id opened — open or already closed — or `""`. Never the door, never the
-    caller's ancestry. 🔑: the ONE resolver for every close — the drain's and `session-end`'s (legacy
-    hook or by hand) — because the starting door's resume rule finds a successor by the CALLER's
-    ancestry, and closed the live session it ran from.
+    caller's ancestry. 🔑 The ONE resolver for every close — the drain's and `session-end`'s (legacy hook
+    or by hand) — because the starting door's resume rule finds a successor by the CALLER's ancestry,
+    and closed the live session it ran from.
     """
     from engram import device, session
     dev = device.device_id()
@@ -163,7 +163,7 @@ def drain(root: Path) -> dict:
 
 
 def faults(root: Path) -> list[str]:
-    """6 — a request waiting past `ENDING_STALE_S`. One line, oldest first; empty when none."""
+    """A request waiting past `ENDING_STALE_S`. One line, oldest first; empty when none."""
     now = time.time()
     stale = [p for p in _requests() if now - p.stat().st_mtime > ENDING_STALE_S]
     if not stale:

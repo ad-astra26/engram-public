@@ -1,4 +1,4 @@
-"""THE COMMAND SIGNATURE and the derived COMMAND TREE.,."""
+"""THE COMMAND SIGNATURE and the derived COMMAND TREE."""
 from __future__ import annotations
 
 import re
@@ -9,13 +9,13 @@ _NAVIGATION = frozenset({"cd", "pushd", "popd", "export", "source", ".", "set", 
 
 _ANNOUNCEMENT = frozenset({"echo", "printf", "true", "false", ":", "date"})
 
-#: Interpreters: the operation is the SCRIPT they run, not the interpreter. `bash scripts/t1.sh
-#: restart` is an operation on `t1.sh`, and Q4 names its signature as `(t1_manage.sh, restart)`.
+#: Interpreters: the operation is the SCRIPT they run, not the interpreter. `bash scripts/manage.sh
+#: restart` is an operation on `manage.sh`: its signature is `(manage.sh, restart)`.
 _INTERPRETERS = frozenset({"bash", "sh", "zsh", "dash", "python", "python3", "node", "ruby", "perl",
                            "env", "sudo", "time", "nohup", "xargs"})
 
 WRAPPERS = frozenset({"sudo", "timeout", "nice", "env", "setsid", "nohup", "ionice", "stdbuf",
-                      "time", "command", "xargs", "doas"})   # the advisor's search parser's (`advise/core.py`)
+                      "time", "command", "xargs", "doas"})   # the advisor's search parser reads this set too (`advise/core.py`)
 WRAPPER_VALUE = re.compile(r"\d+(\.\d+)?[smhd]?")
 
 #: A redirection or a bare shell operator. Never an argument.
@@ -29,7 +29,7 @@ _URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
 _NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?[a-z%]{0,3}$", re.I)
 #: A FILENAME — a dot followed by a short alphanumeric extension. Checked before `_IDENTIFIER`,
 #: because `a.png` is a path with no slash in it and misreading it as a bare word made `convert
-#: a.png a.jpg` and `convert b.png b.jpg` two different operations (they are one, Q4b).
+#: a.png a.jpg` and `convert b.png b.jpg` two different operations (they are one).
 _FILENAME = re.compile(r"^[^/\s]+\.[A-Za-z0-9]{1,5}$")
 #: A BARE WORD — what a subcommand looks like. No dot, no slash: `add`, `restart`, `my-branch`.
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -62,7 +62,7 @@ _HEREDOC = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
 def without_heredoc_bodies(command: str) -> str:
-    """`command` with every heredoc BODY and its closing delimiter removed —. A body is data on stdin, not
+    """`command` with every heredoc BODY and its closing delimiter removed. A body is data on stdin, not
     commands: split as commands it yielded parts like `hi` and `EOF`, named operations an unrelated
     later heredoc also "performs". The opening line stays (it is the command). `<<-` allows the
     delimiter to be tab-indented.
@@ -128,7 +128,7 @@ def simple_commands(command: str, *, bodies: bool = True) -> list[tuple[str, str
 
 
 def _from_binary(segment: str) -> list[str]:
-    """`segment`'s tokens FROM ITS BINARY ON — when it runs nothing (a bare `S=/x`, a lone wrapper)."""
+    """`segment`'s tokens FROM ITS BINARY ON — `[]` when it runs nothing (a bare `S=/x`, a lone wrapper)."""
     try:
         tokens = shlex.split(segment)
     except ValueError:                     # unbalanced quotes — a real thing people type
@@ -160,8 +160,8 @@ def _operative_segment(command: str) -> str:
 
 def _first_work(text: str) -> str:
     """The first simple command of `text` that runs something — navigation, labels, plumbing and bare
-    assignments skipped. No heredoc rule: that is the MINER's (`_operative_segment`), and must still see
-    an ssh command whose REMOTE side is a heredoc script.
+    assignments skipped. No heredoc rule: that is the MINER's (`_operative_segment`), and the turn-end
+    failure check must still see an ssh command whose REMOTE side is a heredoc script.
     """
     for op, part in simple_commands(text):
         if op == "|" or part.startswith("#"):
@@ -176,9 +176,10 @@ def _first_work(text: str) -> str:
 
 def operation_words(command: str) -> list[str]:
     """Where a command's work STARTS, as tokens from its binary on — the walk `signature` names, and the
-    one reads an ssh command's host and remote command from (`failure._operation`), so the two cannot
-    disagree on it. Unlike `signature` it does not veto a heredoc: an ad-hoc script is never MINED, yet
-    `ssh h '… <<EOF …'` is still an ssh command whose remote operation must compare.
+    one the turn-end failure check reads an ssh command's host and remote command from
+    (`failure._operation`), so the two cannot disagree on it. Unlike `signature` it does not veto a
+    heredoc: an ad-hoc script is never MINED, yet `ssh h '… <<EOF …'` is still an ssh command whose
+    remote operation that check must compare.
     """
     return _from_binary(_first_work((command or "").strip()))
 
@@ -210,7 +211,7 @@ def signature_key(command: str) -> str:
 
 def page_signature(page) -> str:
     """A page's command-tree key: its `run` slot's `signature_key`, or `""` for a page that is not a
-    `command` or routes nothing. 🔑 — THE ONE DEFINITION: the index build captures it where the page is
+    `command` or routes nothing. 🔑 THE ONE DEFINITION: the index build captures it where the page is
     PARSED and its ledger row carries it, so a build re-reads no unchanged command page (328 bodies read
     twice per build, 0.8 s, before).
     """
@@ -221,7 +222,7 @@ def page_signature(page) -> str:
     return signature_key(run)
 
 
-# ── THE DERIVED TREE (Q4b –) ──────────────────────────────────────────────────────────────────
+# ── THE DERIVED TREE ──────────────────────────────────────────────────────────────────
 
 INDEX_NAME = "index-commands.md"
 
@@ -236,7 +237,7 @@ def index_path(root) -> "Path":
 
 
 def build_tree(store, pages=None, signatures: "dict[str, str] | None" = None) -> dict:
-    """`{signature_key: {"engram": name, "projects": [.], "generalised": bool}}`, written to disk."""
+    """`{signature_key: {"engram": name, "projects": [...], "generalised": bool}}`, written to disk."""
     tree: dict[str, dict] = {}
     # `pages` is the rebuild's own walk; walking again here cost a second full pass (5.25 s on 5,413 pages).
     for page in (store.pages() if pages is None else pages):
@@ -261,7 +262,6 @@ def _write_index(root, tree: dict) -> None:
     lines = ["# Engram index — commands (DERIVED, disposable; operation signature -> leaf engram)",
              "#",
              "# binary/subcommand/<operand shapes>  ->  the command engram that knows it.",
-             "# A literal operand node appears only where Q4's outcome oracle promoted one.",
              "# `*` marks a node GENERALISED across >=2 projects.", ""]
     for key in sorted(tree):
         n = tree[key]
@@ -293,7 +293,7 @@ REFUSED_KIND = "command-retired"
 
 
 def record_refusal(root, sig: str, reason: str) -> None:
-    """Seal *this signature was retired without producing a page* — the fact `mine` must consult."""
+    """Seal *this signature was retired without producing a page* — the fact `mine()` must consult."""
     from engram import secrets as _secrets
     from engram.chain import Chain, content_hash
     from engram.store import Store
@@ -320,7 +320,7 @@ def read_tree(root) -> dict:
         if not line.strip() or line.startswith("#"):
             continue
         mark, _, rest = line.partition(" ")
-        # ⚠️ `.strip` matters: a non-generalised row is written with a SPACE marker, so the split
+        # ⚠️ `.strip()` matters: a non-generalised row is written with a SPACE marker, so the split
         # leaves a leading space on the key and every lookup misses. Caught by the first live lookup
         # returning "" against a tree that plainly contained the node.
         parts = [x.strip() for x in rest.split("\t")]
@@ -350,7 +350,7 @@ def lookup(root, command: str, project: str = "") -> str:
 
 
 def trajectories(events: list[dict]) -> dict:
-    """`{signature: {failures, wordings, canonical}}` — OUTCOME ORACLE over a session's trace."""
+    """`{signature: {failures, wordings, canonical}}` — the OUTCOME ORACLE over a session's trace."""
     return fold({}, events)
 
 
@@ -444,7 +444,7 @@ def fold_outcomes(root, session_id: str, terminal: str | None = None) -> dict | 
 
 
 def priority(node: dict) -> int:
-    """`distinct wordings x recorded failures` — Q4 's ordering."""
+    """`distinct wordings x recorded failures` — what candidates are ranked by."""
     return len(node["wordings"]) * node["failures"]
 
 

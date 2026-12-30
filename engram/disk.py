@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def is_out_of_space(err) -> bool:
-    """Is this failure a FULL DISK — given the exception, or the `repr` of one ( a2)?"""
+    """Is this failure a FULL DISK — given the exception, or the `repr()` of one?"""
     if isinstance(err, OSError) and err.errno == errno.ENOSPC:
         return True
     text = err if isinstance(err, str) else repr(err)

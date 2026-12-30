@@ -1,4 +1,4 @@
-"""the optional parts of an install: added by one engram command, and kept across an update."""
+"""The optional parts of an install: added by one engram command, and kept across an update."""
 from __future__ import annotations
 
 import importlib

@@ -1,4 +1,4 @@
-"""an `infra` engram CONFIRMS ITSELF by a probe that RAN."""
+"""An `infra` engram CONFIRMS ITSELF by a probe that RAN."""
 from __future__ import annotations
 
 import socket
@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 #: How long a single probe may block. Short on purpose: the daemon runs these on a cadence under a
-#: CPU quota, and a hung probe is indistinguishable from a hung tick (the outage shape).
+#: CPU quota, and a hung probe is indistinguishable from a hung tick (a tick once did not
+#: complete for 11 hours).
 PROBE_TIMEOUT_S = 2.0
 
 

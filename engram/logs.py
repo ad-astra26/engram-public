@@ -1,4 +1,4 @@
-""""""
+"""ONE logging home — nothing fails silently."""
 from __future__ import annotations
 
 from engram import portable as _portable
@@ -14,7 +14,7 @@ from pathlib import Path
 #: itself is what is failing, and it is the first thing an operator reaches for.
 LEVEL_ENV = "ENGRAM_LOG_LEVEL"
 
-#: Set once the handlers are attached, so repeated `get` calls do not stack duplicates — the
+#: Set once the handlers are attached, so repeated `get()` calls do not stack duplicates — the
 #: classic double-logging bug, which makes a log unreadable exactly when it matters most.
 _CONFIGURED = False
 
@@ -95,7 +95,7 @@ def swallowed(name: str, what: str, exc: BaseException, *, advisory: bool = True
         pass            # a logger that raises while reporting a failure makes the bug unattributable
 
 
-#: The shape `swallowed` writes, so the reader below is derived from the writer rather than being a
+#: The shape `swallowed()` writes, so the reader below is derived from the writer rather than being a
 #: second guess at the format. `%(asctime)s %(levelname)-8s %(name)s: swallowed while <what>: <T>: <m>`
 _SWALLOW_LINE = re.compile(
     r"^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]?\d*\s+"
@@ -104,7 +104,7 @@ _SWALLOW_LINE = re.compile(
 
 
 def log_file() -> Path:
-    """The machine-local log `swallowed` writes to — the ONE definition, shared with the handler."""
+    """The machine-local log `swallowed()` writes to — the ONE definition, shared with the handler."""
     return _log_path()
 
 
@@ -145,7 +145,7 @@ _KILL_LINE = re.compile(r"^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]?\d*\s+ERRO
 
 
 def recent_kills(hours: float = 24.0, path: "Path | None" = None) -> list[dict]:
-    """Lane cycles KILLED at the ceiling in the last `hours`, across rotations —. A kill is lost work."""
+    """Lane cycles KILLED at the ceiling in the last `hours`, across rotations. A kill is lost work."""
     from datetime import datetime, timedelta
     path = path or log_file()
     cutoff = datetime.now() - timedelta(hours=hours)

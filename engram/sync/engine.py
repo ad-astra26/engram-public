@@ -38,11 +38,11 @@ _SYNCED_FILES = ("log.jsonl", "config.toml",
 _NEVER = (
     "index",              # DERIVED — rebuilt locally, never shipped
     "telemetry.jsonl",    # local measurement
-    "recall.jsonl",       # local measurement too (`recalls.FILE`) — the default-deny floor already refuses it
+    "recall.jsonl",       # local measurement too, `recalls.FILE` — the default-deny floor already refuses it
     "daemon.log",
     "digest-claims",
 )
-_NEVER_SUFFIXES = (".lock", ".pid", ".tmp", ".torn", ".partial")   # `.torn`: LOCAL evidence; `.partial`: a write in flight ( 7)
+_NEVER_SUFFIXES = (".lock", ".pid", ".tmp", ".torn", ".partial")   # `.torn`: LOCAL evidence; `.partial`: a write in flight
 _NEVER_NAMES = ("daemon.pid", "daemon_status.json", "daily_status.json",
                 "last_daily.json", "last_daily.txt")
 
@@ -165,7 +165,7 @@ class SyncRefused(RuntimeError):
 
 
 def _refuse_secrets_in_config(store_root: Path) -> None:
-    """Fail closed if `<store>/config.toml` still holds anything secret-shaped ((b))."""
+    """Fail closed if `<store>/config.toml` still holds anything secret-shaped."""
     from engram import secrets as secrets_mod
 
     path = Path(store_root) / "config.toml"
@@ -184,7 +184,7 @@ def _refuse_secrets_in_config(store_root: Path) -> None:
 
 
 def behind(store_root: Path, tp, vault: str | None = None) -> list[str]:
-    """Which devices have published work THIS machine has not pulled. means current."""
+    """Which devices have published work THIS machine has not pulled. `[]` means current."""
     from engram.sync import keyring
 
     ring = keyring.load(tp, vault or keyring.DEFAULT_VAULT)
@@ -226,7 +226,7 @@ def push(store_root: Path, tp, key: bytes | None = None, full: bool = False,
     key = ring.name_key
     root = Path(store_root)
 
-    # (b) — the store config is about to be sealed and shipped, so this is the moment its
+    # the store config is about to be sealed and shipped, so this is the moment its
     # machine-local half must already be gone. Migrate, then VERIFY: a migration is a best effort, a
     # refusal is a guarantee, and only the second one is a security property.
     config.migrate_machine_local(root)
@@ -304,8 +304,9 @@ def _unpack(raw: bytes):
 
 
 def _manifest_doc(raw) -> dict:
-    """Accept both manifest shapes. A bare list is the pre-S2-4 format, and a store written by the previous
-    version must still be readable — the same no-flag-day stance took for chains.
+    """Accept both manifest shapes. A bare list is the format from before the manifest carried counters,
+    and a store written by the previous version must still be readable: no flag day, as when chains
+    became per-device.
     """
     if isinstance(raw, list):
         return {"paths": raw, "counters": {}, "segments": {}}
@@ -404,8 +405,9 @@ def pull(store_root: Path, tp, key: bytes | None = None, vault: str | None = Non
     if raw is None:
         return out
     doc = _manifest_doc(_unpack(crypto.open_for(tp, raw, vault)))
-    # FIRST, before a single byte is written: a refusal must leave the store untouched, or the
-    # attack partially succeeded — which is worse than failing, because it looks like it worked.
+    # The freshness check FIRST, before a single byte is written: a refusal must leave the
+    # store untouched, or the attack partially succeeded — which is worse than failing, because it
+    # looks like it worked.
     merged_heads = _check_freshness(root, doc["counters"])
     paths = doc["paths"]
     seg = doc["segments"]                      # rel -> segment count, absent = whole object

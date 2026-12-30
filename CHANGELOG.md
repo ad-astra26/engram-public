@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.3.12 — a spent model limit no longer makes engram give up on a session; what it gave up on says why and can be tried again
+
+Nothing to do after this update.
+
+**Model work** (it concerns you only with the model on, `profile = full`)
+
+With the model on, engram splits a session into frames, and turns a frame worth keeping into a typed page. Each
+session gets three attempts at the first, each frame three at the second. After a third attempt that produced
+nothing, engram no longer tries that session or that frame.
+
+- **A model call that was not sent is not an attempt.** When the day's token limit is spent, or a function you set
+  in `llm_before_call` refuses a call, no attempt is counted and no error is logged. Before, three such passes made
+  engram give up on a session for good. And a frame that waited for the model wrote an ERROR line each time it was
+  asked again: on our machine 8 waiting frames wrote 248 such lines in one day. The log now says, as a warning, that
+  the model could not be asked, and the work waits.
+- **A frame that could not be worked on is charged no attempt either**: no model was there to ask, or the frame
+  already had its page. Sessions already had this rule; frames did not.
+- **An attempt that produced nothing keeps when it ran and why.** Until now only a number was kept. `engram doctor`
+  has a row `given-up`: how many sessions and frames are no longer tried, by the cause of each attempt. The causes:
+  there was no conversation text to read; no stretch of the session qualified for a frame; the model answered that
+  nothing was settled; the model's reply was empty; the model's reply could not be read; every frame the model
+  drafted was refused as incomplete or too general; the model named no kind that can be saved; the engram the model
+  drafted could not be saved. An attempt from before this release reads *charged before causes were kept*. The row
+  is shown only while something is given up.
+- **`engram reframe --given-up --reason "<why>"` gives all of them another round.** Use it after an outage or a spent
+  quota that counted attempts nobody made. It is run by hand; nothing runs it on a schedule.
+  `engram reframe --session <id> --reason "<why>"` re-opens one session, as before.
+
+**The health report**
+
+- **One capped model reply is information.** A single reply that hit its output cap raised the fault
+  `op-output-capped` and warned every session for 24 hours. It is a row in `engram doctor` now; sessions are warned
+  when one operation is capped twice within 24 hours, which is what a cap that is too small looks like.
+- **The guard's refusal names only what you have.** The text that stops `git checkout <file>` and
+  `git restore <file>` over uncommitted work named a page that exists only in our own store.
+
+**The source**
+
+- **Comments in the published source were read and corrected.** The published code is a copy of ours with the
+  references to our internal records taken out of its comments. A program did that and then tidied the sentence, and
+  it left some sentences broken or saying something else; a comment in `pyproject.toml` printed `pip install -e.`,
+  without the space. The program now removes such a reference only where it stood as a label and refuses the rest,
+  more than 300 comment lines were reworded by hand, and independent readers read the whole difference before this
+  release. A long comment, or one that tells our own history, is still left out whole, and a docstring is published
+  as its first paragraph, or empty when that paragraph is our own history. Apart from the wording of a few texts
+  engram prints, no code changed with it.
+- **The installers show all their steps.** The published `install.sh` showed the headings of steps 1, 3 and
+  4 only, and `install.ps1` lacked the heading of its last step: a heading was left out with the comment under it.
+  Each numbered heading is published now.
+- **`engram release` keeps the install scripts of its commit.** On a machine that runs engram from a git checkout,
+  each release folder now holds the four install scripts beside the package. Only the check of a site published
+  from that checkout (the setting `site_origin`) reads them.
+
 ## 0.3.11 — a first install says what it has and what it lacks; the model is set up by commands and survives an update; a hook can no longer stop your agent
 
 **If you turned the model on (`profile = full`), do two things once after this update:**

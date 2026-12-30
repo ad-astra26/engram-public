@@ -27,10 +27,10 @@ dependencies = []
 Homepage = "https://github.com/ad-astra26/engram-public"
 Repository = "https://github.com/ad-astra26/engram-public"
 
-# the `engram` console script — `pip install -e.` puts `engram` on PATH, so a user runs
-# `engram ask "."` instead of the 90-char `PYTHONPATH=… python -m engram.cli --store …`.
+# the `engram` console script — `pip install -e .` puts `engram` on PATH, so a user runs
+# `engram ask "..."` instead of the 90-char `PYTHONPATH=… python -m engram.cli --store …`.
 [project.scripts]
-# a THIN front door. It answers from the advisor socket without
+# the console entrypoint
 engram = "engram.fastpath:main"
 
 [project.optional-dependencies]

@@ -21,10 +21,10 @@ NOT_OPENED_LEAD = "not opened [["
 REST_LEAD = "… the rest"
 
 #: A value QUOTED in the line that stands for an item is text on ONE line of at most this many characters. A longer
-#: one, or one of several lines, is named with its size — a quoted value is whole or it is not quoted ( item 14).
+#: one, or one of several lines, is named with its size — a quoted value is whole or it is not quoted.
 QUOTED_UP_TO = 200
 DESCRIBED_UP_TO = 4_000_000
-#: rule 6 — the most characters each of these lines spends in engram's OWN words, tested on the real output.
+#: the most characters each of these lines spends in engram's OWN words, tested on the real output.
 #: What a line quotes — a value, a heading, an address — is outside it: a line stays short by NAMING what is long,
 #: never by cutting it.
 NAMED_OWN_WORDS = 240       # the line that stands for an item not printed
@@ -54,7 +54,7 @@ class Address:
     #: `None` — the page itself · `""` — its head · otherwise a heading, or the start of one.
     section: "str | None" = None
     #: `0` — from the start · `N` — the LISTING from item N on, in which an item over the budget is named in one line
-    #: ( item 17: `@N` never gives a part of an item).
+    #: (`@N` never gives a part of an item).
     item: int = 0
     #: `0` — a listing · `C` — item N ITSELF, from its character C on: one part of it. `@N:1` is an item's own address.
     char: int = 0
@@ -97,7 +97,7 @@ def parse(query: str) -> "Address | None":
 @dataclass(frozen=True)
 class Span:
     """One part of a page, as a stretch of its file."""
-    title: str                 # "" the head: the frontmatter and the text before the first section
+    title: str                 # "" — the head: the frontmatter and the text before the first section
     start: int                 # byte offsets
     end: int
     chars: int                 # the characters it holds · -1 for a raw section, which is not read to find this out
@@ -171,7 +171,7 @@ def _lines(path: Path, span: Span, read: "list[int]") -> "Iterator[str]":
 
 
 class _Cuts:
-    """Where the PARTS of a large item end ( item 13) — fed the item's line ends, in order."""
+    """Where the PARTS of a large item end — fed the item's line ends, in order."""
 
     def __init__(self, start: int, budget: int):
         self.start, self.budget = start, budget
@@ -274,7 +274,7 @@ def _reading(number: int, budget: int, asked: "tuple[int, int, int]") -> _Readin
 
 
 def _turns(lines: "Iterator[str]", begins, *, budget: int, asked: "tuple[int, int, int]" = (0, 0, 1)) -> "Iterator[_Item]":
-    """The TURNS of a raw section, in order — the item of a raw section ( item 10)."""
+    """The TURNS of a raw section, in order — the item of a raw section."""
     number, begun = 1, False
     r = _reading(number, budget, asked)
     for physical in lines:
@@ -344,7 +344,7 @@ class _Part:
 
 
 def _part(items: "Iterator[_Item]", start: int, piece: bool, budget: int, named_line) -> _Part:
-    """Items from `start` on, each whole, while they fit `budget` ( items 10, 11, 13, 17)."""
+    """Items from `start` on, each whole, while they fit `budget`."""
     p = _Part(pieces=[])
     total = running = 0
     for i, item in enumerate(items, 1):
@@ -388,8 +388,8 @@ def _quoted(value: str) -> str:
 
 def _begins(lines: "list[str] | tuple[str, ...]") -> str:
     """How an item begins — its first line with text in it, when that is short enough to quote whole. Where
-    it is not, the item's SHAPE: how many of its lines hold text ( item 20) — engram's own words,
-    nothing quoted, so a line never says nothing of an item it could have counted.
+    it is not, the item's SHAPE: how many of its lines hold text — engram's own words, nothing quoted,
+    so a line never says nothing of an item it could have counted.
     """
     first = next((ln.strip() for ln in lines[:40] if ln.strip()), "")
     if first and len(first) <= QUOTED_UP_TO:
@@ -431,12 +431,12 @@ def _tool_said(text: str) -> "list[str]":
 
 
 def _what(item: _Item, span: Span, kind: str) -> str:
-    """What an item too large to print IS, for the line that stands for it ( items 14, 20) — `""` only for
-    an item too large to hold. A TURN: who spoke; a tool's turn by its tool, where the page records it,
-    and `_tool_said`; any other by how it begins. A frontmatter FIELD: its name, and how many entries
-    when it holds a list. Anything else: how it begins — and where its first line is too long to quote,
-    how many lines it holds (`_begins`). Nothing quoted is cut: a value is whole, or it is named with
-    its size.
+    """What an item too large to print IS, for the line that stands for it — `""` only for an item too
+    large to hold. A TURN: who spoke; a tool's turn by its tool, where the page records it, and
+    `_tool_said`; any other by how it begins. A frontmatter FIELD: its name, and how many entries when
+    it holds a list. Anything else: how it begins — and where its first line is too long to quote, how
+    many lines it holds (`_begins`). Nothing quoted is cut: a value is whole, or it is named with its
+    size.
     """
     held = item.held
     if span.raw:
@@ -469,7 +469,7 @@ def _what(item: _Item, span: Span, kind: str) -> str:
 
 def _spelled(title: str) -> str:
     """A heading as an address spells it — by `naming.slug`, the ONE slugifier: lower case, its words
-    joined by, its marks dropped. So an address needs no quoting in any shell, and `#What is owed`,
+    joined by `-`, its marks dropped. So an address needs no quoting in any shell, and `#What is owed`,
     `#what-is-owed` and `#WHAT IS` all name the same section.
     """
     return naming.slug(title, max_len=200)
@@ -486,9 +486,9 @@ def _find(sections: "list[Span]", wanted: str) -> "list[Span]":
 
 
 def _about(size: int, budget: int) -> str:
-    """`size` as a number of answers OF TEXT — what a reader pays in ( items 15, 18). It counts what is
-    behind the line, not the walk: a walk ends its answers where items end, and names an item too large
-    to print in one line — so it is shorter, and the line says what its number is a number of.
+    """`size` as a number of answers OF TEXT — what a reader pays in. It counts what is behind the line,
+    not the walk: a walk ends its answers where items end, and names an item too large to print in one
+    line — so it is shorter, and the line says what its number is a number of.
     """
     return f"about {-(-size // budget):,} answer" + ("" if size <= budget else "s") + " of text"
 
@@ -581,8 +581,8 @@ def _section(path: Path, name: str, span: Span, addr: Address, budget: int, kind
 
 
 def _page(path: Path, name: str, parts: "list[Span]", budget: int, kind: str) -> "tuple[str, bool, int]":
-    """A page over the budget, asked for by its name ( items 2, 8): its HEAD, then ONE line a section — and
-    a transcript's raw part is one section, so a page of 287 MB opens as its head and one line.
+    """A page over the budget, asked for by its name: its HEAD, then ONE line a section — and a
+    transcript's raw part is one section, so a page of 287 MB opens as its head and one line.
     """
     head, sections = parts[0], parts[1:]
     p, body, read = _walked(path, name, head, Address(name, ""), budget, kind)

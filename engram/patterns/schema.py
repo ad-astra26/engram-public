@@ -42,8 +42,8 @@ _TYPES: tuple[PatternType, ...] = (
 
 TYPES: dict[str, PatternType] = {t.name: t for t in _TYPES}
 
-#: `sequence` ADVISES; it can never answer.: *"no — it advises, it cannot answer."* Declared
-#: here rather than checked at the call site, so the restriction cannot be forgotten by a new caller.
+#: `sequence` ADVISES; it can never answer. Declared here rather than checked at the call site,
+#: so the restriction cannot be forgotten by a new caller.
 assert TYPES["sequence"].may_shortcut is False, "a `sequence` may never shortcut — it suggests"
 
 

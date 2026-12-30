@@ -11,8 +11,8 @@ def _service_refusal(root: Path) -> str:
     try:
         from engram.sync import auto as _auto, notice_feed as _nf
         err = _auto.refusal(root)
-        # showing a notice HERE is what marks it shown here — the seen-set is per machine
-        # so a repeat poll stays quiet on this box and the
+        # showing a notice HERE is what marks it shown here:
+        # the seen-set is per machine, so a repeat poll stays quiet on this box and the
         # same news still reaches the user's other machines.
         _nf.take(root)
     except Exception as exc:                    # noqa: BLE001 — never break the line we are decorating
@@ -46,7 +46,7 @@ def session_start_line(root: Path, *, started: int | None = None) -> str:
 
 
 def _worker_is_absent(root: Path) -> bool:
-    """does `doctor.daemon_row` say that no worker process holds the store? The readiness line prints that
+    """Does `doctor.daemon_row` say that no worker process holds the store? The readiness line prints that
     row with what to do, so the banner about the lanes' timing stays silent for it.
     """
     try:
@@ -115,12 +115,15 @@ def _health_line(root: Path, *, started: int | None = None) -> str:
 
 def session_end_line(root: Path, *, digest: str, events: int = 0, contexts_learned: int = 0,
                      failure: str = "") -> str:
-    """One line at SessionEnd. `failure` makes it loud — and is why that matters."""
+    """One line at SessionEnd. `failure` makes it loud, because a crashed hook otherwise looks the same as
+    a correctly silent one.
+    """
     if failure:
         return (f"⚠️ engram: {failure} (see ~/.engram/hooks.log) · session trace KEPT for retry")
     parts = [f"session captured ({events} events)", f"digest {digest}"]
     if contexts_learned:
-        # 's K9 accretion number, printed every session so the answer accumulates on its own.
+        # The number of contexts this session added, printed every session so the answer
+        # accumulates on its own.
         parts.append(f"{contexts_learned} contexts learned")
     return "🧠 engram: " + " · ".join(parts)
 

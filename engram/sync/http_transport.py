@@ -5,7 +5,7 @@ import urllib.error
 import urllib.request
 
 #: How long any single object operation may take. A sync that hangs forever inside the daemon's wait
-#: loop is 's shape again — the process looks alive while the work is dead — so every call is
+#: loop leaves the process looking alive while the work is dead, so every call is
 #: bounded and a failure is returned rather than waited on.
 TIMEOUT_SECONDS = 30.0
 
@@ -54,7 +54,7 @@ class HttpTransport:
                 if r.status not in (200, 201, 204):
                     raise WriteRefused(r.status, "")
         except urllib.error.HTTPError as exc:
-            # ⚠️ `.read` is guarded: an error response with an unreadable body must still surface
+            # ⚠️ `.read()` is guarded: an error response with an unreadable body must still surface
             # its status, never vanish into a second exception raised while reporting the first.
             try:
                 reason = exc.read().decode("utf-8", "replace").strip()

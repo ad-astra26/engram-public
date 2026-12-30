@@ -1,4 +1,4 @@
-"""The CLIENT's view of the account service — the half found missing."""
+"""The CLIENT's view of the account service: the half that was missing."""
 from __future__ import annotations
 
 import json
@@ -9,9 +9,6 @@ import urllib.request
 #: short enough that a black-holed origin does not hang the command forever.
 TIMEOUT_SECONDS = 30.0
 
-#: The routes this client calls.
-#: IS_A_REAL_ROUTE` asserts each one against `web/app.py`'s route table, so renaming a route on the
-#: server breaks the build rather than breaking a customer's signup.
 SIGNUP_START = "/signup/start"
 SIGNUP_COMPLETE = "/signup/complete"
 

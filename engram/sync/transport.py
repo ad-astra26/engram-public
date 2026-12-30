@@ -16,8 +16,8 @@ class Transport(Protocol):
     def ids(self) -> list[str]: ...
 
 
-#: scheme -> factory taking the raw config string. A registry rather than an `if/elif` chain because
-#: 's point is that a transport can be ADDED WITHOUT EDITING THIS FILE — that is the difference
+#: scheme -> factory taking the raw config string. A registry rather than an `if/elif` chain because the
+#: point is that a transport can be ADDED WITHOUT EDITING THIS FILE — that is the difference
 #: between "the later OSS server is a packaging job" and "the later OSS server is a fork".
 _SCHEMES: dict[str, object] = {}
 
@@ -48,9 +48,9 @@ def _http(spec: str):
     return HttpTransport(spec)
 
 
-# Shipped schemes. `http`/`https` point at our own object server (`server/app.py`) — but nothing in
+# Shipped schemes. `http`/`https` point at our own object server — but nothing in
 # the client privileges it: it is selected by the same `sync_transport` string as any other, which is
-# the whole content of 's "a server that is not ours".
+# the whole meaning of a server that is not ours.
 register("http", _http)
 register("https", _http)
 

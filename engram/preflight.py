@@ -1,4 +1,4 @@
-"""one place that turns a MISSING external prerequisite into a CLEAR, actionable message."""
+"""One place that turns a MISSING external prerequisite into a CLEAR, actionable message."""
 from __future__ import annotations
 
 import importlib.util

@@ -1,4 +1,4 @@
-"""THE RECALL HOME — one row per `ask`, kept where it is read and never rotated away (mechanic.)."""
+"""THE RECALL HOME — one row per `ask`, kept where it is read and never rotated away."""
 from __future__ import annotations
 
 import contextlib
@@ -6,8 +6,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-#: The file, under the store root. `Store._INDEX_INPUT_FILES` and the sync `_NEVER` list name it too; the
-#: proof holds them to this one spelling.
+#: The file, under the store root. `Store._INDEX_INPUT_FILES` and
+#: the sync `_NEVER` list name it too.
 FILE = "recall.jsonl"
 
 #: The `event` every row carries — the same row `telemetry.record` wrote, so a backfilled row and a new one are

@@ -88,7 +88,7 @@ Run `engram <command> -h` for the options on any of them.
 | `transcript` | read a session transcript, or --search to find one (episodic memory) |
 | `signature` | stage 0+1 of the frame producer: segment a session and cost its signature |
 | `queue-framing` | queue migrated sessions for framing on the work lane |
-| `reframe` | re-open ONE session for framing, with the reason logged |
+| `reframe` | re-open one session for framing, or everything that used all its attempts, with the reason logged |
 | `backfill-prompts` | page every session no page holds from your own prompts in the terminal's log |
 | `retract-continuation` | seal that a session continuation is FALSE (the link stays as history) |
 

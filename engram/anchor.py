@@ -1,4 +1,4 @@
-"""the daily genesis block + Bitcoin anchor."""
+"""The daily genesis block + Bitcoin anchor."""
 from __future__ import annotations
 
 
@@ -19,7 +19,7 @@ def _sha(text: str) -> str:
 
 
 def chain_heads(store: Store) -> dict[str, str]:
-    """Every chain's head, **one entry per DEVICE** (closes)."""
+    """Every chain's head, **one entry per DEVICE**."""
     heads: dict[str, str] = {}
     log_heads = Chain(store.log_path).device_heads()
     for dev, h in log_heads.items():
@@ -39,7 +39,7 @@ def genesis_root(heads: dict[str, str]) -> str:
 
 
 def ots_stamp(store: Store, root_hex: str) -> str | None:
-    """Timestamp the genesis root to Bitcoin via OpenTimestamps; return the.ots path (None if absent)."""
+    """Timestamp the genesis root to Bitcoin via OpenTimestamps; return the .ots path (None if absent)."""
     try:
         from opentimestamps.calendar import RemoteCalendar
         from opentimestamps.core.serialize import BytesSerializationContext
@@ -68,8 +68,8 @@ def _record_sealed_root(store: Store, root: str, heads: dict[str, str]) -> None:
     """
     adir = store.root / "anchors"
     adir.mkdir(parents=True, exist_ok=True)
-    # `\x1f` (unit separator), NOT `\x1e` — `str.splitlines` treats `\x1e` as a line boundary and
-    # would split one record into several ( bug caught in test).
+    # `\x1f` (unit separator), NOT `\x1e` — `str.splitlines()` treats `\x1e` as a line boundary and
+    # would split one record into several: a test caught it.
     line = "\x1f".join([root] + [f"{k}:{v}" for k, v in sorted(heads.items())])
     with (adir / "roots.log").open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -93,10 +93,11 @@ def sealed_roots(store: Store) -> list[tuple[str, dict[str, str]]]:
 def verify_against_anchor(store: Store) -> bool:
     """Full-rewrite resistance: every anchored (sealed) root must (a) still commit to its recorded heads
     and (b) have every one of those heads present in the CURRENT chains. A full malicious rewrite
-    recomputes the log's hashes consistently — so `Chain.verify` passes — but relinking changes every
+    recomputes the log's hashes consistently — so `Chain.verify()` passes — but relinking changes every
     `this_hash`, so an anchored head VANISHES here and the rewrite is caught. The sealed-roots record
     lives outside the log and each root is Bitcoin-timestamped, so the rewriter can neither alter
-    history nor reproduce the external commitment. (Bitcoin-confirmation of the `.ots` is depth.)
+    history nor reproduce the external commitment. (Whether Bitcoin has confirmed the `.ots` is a
+    separate question, which `attestation_verdict` answers.)
     """
     sealed = sealed_roots(store)
     if not sealed:
@@ -126,8 +127,8 @@ def anchor(store: Store, stamp: bool = True) -> dict:
 
 PENDING_WINDOW_SECONDS = 48 * 3600
 
-#: Network calls to third parties we do not control, on a capped daemon ('s "timeouts on every
-#: net call"). A hung calendar must not become a hung daemon.
+#: Network calls to third parties we do not control, on a capped daemon: every net call has a timeout.
+#: A hung calendar must not become a hung daemon.
 CALENDAR_TIMEOUT_SECONDS = 10
 
 
@@ -274,9 +275,9 @@ def summary(store: Store) -> dict:
 
 
 def last_anchor(store: Store) -> dict:
-    """The newest sealed root as `anchor` reports one: `{root, chains, ots}` — `ots` its proof's path when
-    the file is on disk. What the once-a-day pass records when its anchor step already ran today: the
-    step that ran, never the skipped step's empty answer.
+    """The newest sealed root as `anchor()` reports one: `{root, chains, ots}` — `ots` its proof's path
+    when the file is on disk. What the once-a-day pass records when its anchor step already ran today:
+    the step that ran, never the skipped step's empty answer.
     """
     sealed = sealed_roots(store)
     if not sealed:

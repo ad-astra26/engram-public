@@ -318,7 +318,7 @@ def set_machine_value(key: str, value: object) -> Path:
 
 
 def set_machine_section_value(section: str, key: str, value: object) -> Path:
-    """Set ONE key in `[section]` of this machine's own config file (`edit_key`)."""
+    """Set ONE key in `[section]` of this machine's own config file, through `edit_key`."""
     return edit_key(machine_config_path(), key, value, table=section,
                     header=f"# engram machine config — WHERE the store is, and how THIS BOX is wired. {SEE}\n")
 
@@ -346,7 +346,7 @@ def configured_store(path: Path | None = None) -> Path | None:
     except Exception:      # noqa: BLE001 — this is read on every hook; the promise above
                            # is what every caller relies on, so it may not depend on the exception
                            # type a future config format raises. `ValueError` covers today's
-                           # `TOMLDecodeError`; it does not cover tomorrow's. # missing, unreadable, or malformed TOML
+                           # `TOMLDecodeError`; it does not cover tomorrow's.
         return None
     value = data.get("store")
     if not isinstance(value, str) or not value.strip():
@@ -384,7 +384,7 @@ class Config:
     project_strategy: str = "repo"
     context_dispute_threshold: int = 5
     queue_record_ttl_h: int = 504
-    #: work-lane period. Declared here because the queue's claim timeout DERIVES from it
+    #: The work lane's period. Declared here because the queue's claim timeout DERIVES from it
     #: (`queue.claim_timeout_minutes`).
     daemon_work_interval_s: int = 300
     #: the FAST lane's period. Its cycle: for each session with pending `raw/` records, read
@@ -404,10 +404,10 @@ class Config:
 
     max_contexts_per_page: int = 0
     #: distinct projects that must independently link a page before it earns an auto `cross-ref`
-    #: attestation (claim 7). Higher = stronger independent corroboration required, fewer
+    #: attestation. Higher = stronger independent corroboration required, fewer
     #: auto-cross-refs. Links from within ONE project never count — corroboration must be independent.
     cross_ref_min_projects: int = 2
-    #: how many live sessions on one (overlapping) subsystem count as CONTENTION in the work ledger
+    #: how many live sessions on one (overlapping) subsystem count as CONTENTION in the work ledger.
     #: Higher = only busier collisions are flagged; 2 flags any two sessions on one subsystem.
     work_contention_min_sessions: int = 2
     session_presumed_dead_after_hours: int = 48
@@ -450,7 +450,7 @@ class Config:
     account_id: str = ""
 
     def enables(self, feature: str) -> bool:
-        """Is a heavy, opt-in feature active under this profile ? Core recall/lint/daemon are always on; the
+        """Is a heavy, opt-in feature active under this profile? Core recall/lint/daemon are always on; the
         heavy pieces (`llm` / `embeddings` / `anchor`) run only under the `full` profile, so nothing costly
         turns on by accident just because a dependency or an API key happens to exist.
         """
@@ -524,7 +524,7 @@ class ConfigKeyError(ValueError):
 
 
 def _unknown_setting(key: str, known) -> ConfigKeyError:
-    """What an unknown top-level name is told: its dotted name when a section declares it ( — the bare
+    """What an unknown top-level name is told: its dotted name when a section declares it (the bare
     `heavy_max_output_tokens` is what its own description invites a person to type), else every known
     setting.
     """
@@ -612,7 +612,7 @@ def _owned_values(root: Path, name: str) -> dict:
 
 
 def describe_sections() -> list[tuple[str, object, str]]:
-    """`(section.key, default, meaning)` for every setting a section declares — beside `describe`, which
+    """`(section.key, default, meaning)` for every setting a section declares — beside `describe()`, which
     lists the top-level ones. Derived from each owner's `SETTINGS`, so a setting added there is
     settable, readable and listed.
     """
@@ -683,7 +683,7 @@ def section_values(root, name: str, settings) -> dict[str, int]:
 
 def section_block(name: str, header: list[str], settings, values: dict | None = None) -> str:
     """The COMMENTED `[name]` section: a key the user did not set is written at its default, commented out
-    ( — a pinned default cannot be told from a choice); only `values` are written live.
+    (a pinned default cannot be told from a choice); only `values` are written live.
     """
     values = values or {}
     lines = [f"[{name}]", *[f"# {h}" for h in header],

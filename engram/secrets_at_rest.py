@@ -1,4 +1,4 @@
-"""a `secret`'s value is encrypted AT THE WRITE POINT, so plaintext never reaches disk."""
+"""A `secret`'s value is encrypted AT THE WRITE POINT, so plaintext never reaches disk."""
 from __future__ import annotations
 
 import base64

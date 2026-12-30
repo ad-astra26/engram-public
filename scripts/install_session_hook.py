@@ -26,7 +26,7 @@ RECALL_SUBCOMMANDS = {"session-start"}
 
 
 def _cmd(subcommand: str, log: str = LOG) -> str:
-    """The hook command: never blocks a session, and never fails SILENTLY ( residual)."""
+    """The hook command: never blocks a session, and never fails SILENTLY."""
     if subcommand in RECALL_SUBCOMMANDS:
         message = (f'⚠ engram: {subcommand} did not complete, so this session started without '
                    f'recall. See {log} for the error.')
@@ -141,7 +141,7 @@ def worktree_gitdir(repo: Path) -> Path | None:
 
 
 def main() -> int:
-    global STORE                      # `--store` reaims `_cmd`, which reads this at call time
+    global STORE                      # `--store` reaims `_cmd()`, which reads this at call time
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--settings", type=Path, default=Path.home() / ".claude" / "settings.json")
     ap.add_argument("--dry-run", action="store_true")

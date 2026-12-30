@@ -35,7 +35,7 @@ def _torn_tail_offset(raw: bytes, first_torn_line: int) -> int:
 
 
 def _retried(raw: bytes, torn: list[int]) -> "tuple[bytes, bytes] | None":
-    """if EVERY torn line in `raw` is a retried append, `(the file without them, the fragments)`; else
+    """If EVERY torn line in `raw` is a retried append, `(the file without them, the fragments)`; else
     `None`.
     """
     from engram.chain import GENESIS, _event_hash, _event_of_line

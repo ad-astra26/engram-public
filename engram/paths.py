@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 def temp_roots(*, platform: "str | None" = None, environ=None) -> "set[Path]":
-    """Every temp folder this machine has, RESOLVED —."""
+    """Every temp folder this machine has, RESOLVED."""
     platform = sys.platform if platform is None else platform
     env = os.environ if environ is None else environ
     found = [tempfile.gettempdir()] if environ is None else []
@@ -67,12 +67,12 @@ def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
 
 def atomic_write_stream(path: Path, chunks, *, private: bool = False) -> None:
     """`atomic_write`, from an iterable of `str`/`bytes` chunks — so a page is written without ever being
-    held whole (a checkpoint copies the old page's turns in chunks). The ONE home of the write-aside-
-    then-rename shape; `atomic_write` is this with one chunk. 🔑: EVERY write-aside-then-rename comes
-    here — a writer that names its own fixed temp file races a concurrent writer of the same file (one
-    renames it away, the other's `os.replace` raises `FileNotFoundError`). `private=True` creates the
-    temp file owner-only (0600) from its first byte, through `paths.open_private_write`, so the file
-    renamed into place was never readable by anyone else.
+    held whole (a checkpoint copies the old page's turns in chunks). The ONE home of the
+    write-aside-then-rename shape; `atomic_write` is this with one chunk. 🔑 EVERY
+    write-aside-then-rename comes here — a writer that names its own fixed temp file races a concurrent
+    writer of the same file (one renames it away, the other's `os.replace` raises `FileNotFoundError`).
+    `private=True` creates the temp file owner-only (0600) from its first byte, through
+    `paths.open_private_write`, so the file renamed into place was never readable by anyone else.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +104,7 @@ def open_private_write(path: Path, *, binary: bool = False):
     """Open `path` for a truncating write, owner-only, **refusing to follow a symlink**."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _portable.O_NOFOLLOW, 0o600)
     _portable.fchmod(fd, 0o600)
-    return os.fdopen(fd, "wb") if binary else os.fdopen(fd, "w", encoding="utf-8")
+    return os.fdopen(fd, "wb") if binary else os.fdopen(fd, "w", encoding="utf-8")   # `binary`: the streamed write
 
 
 #: How much of a page file a FRONTMATTER read may touch. Frontmatter is the head of the file by
@@ -133,7 +133,7 @@ _TRANSCRIPT_MARKER = "## Transcript"
 
 
 def _read_until(path: "Path", stop_after_frontmatter: bool) -> str:
-    """Stream a page from its start: the frontmatter through its closing, then (unless
+    """Stream a page from its start: the frontmatter through its closing `---`, then (unless
     `stop_after_frontmatter`) the body up to — not including — the `## Turns` line. Never more than
     `FRAME_HEAD_MAX` bytes, and `""` for an unreadable file, as `read_head` answers.
     """
@@ -169,7 +169,9 @@ def _read_until(path: "Path", stop_after_frontmatter: bool) -> str:
 
 
 def read_frontmatter(path: "Path") -> str:
-    """A page's WHOLE frontmatter block, delimiters included — read to its closing, never to a byte count."""
+    """A page's WHOLE frontmatter block, delimiters included — read to its closing `---`, never to a byte
+    count.
+    """
     return _read_until(path, stop_after_frontmatter=True)
 
 

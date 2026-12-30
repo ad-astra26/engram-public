@@ -89,8 +89,8 @@ def enqueue(root, page: str, ops: list[str], **extra) -> None:
 
 
 def owe_index(root, page: str) -> None:
-    """The one call for a writer whose page owes only its index row ( 7): queue it, and with no daemon,
-    start the drain. Every write path that used to call `build_index` itself goes through here.
+    """The one call for a writer whose page owes only its index row: queue it, and with no daemon, start
+    the drain. Every write path that used to call `build_index()` itself goes through here.
     """
     enqueue(root, page, ["index"])
     kick(root)
@@ -119,7 +119,7 @@ def oldest_age_s(root) -> float | None:
 
 
 def drain(root) -> dict:
-    """Run every owed op ONCE per batch, then remove exactly the lines processed ( 4). Idempotent."""
+    """Run every owed op ONCE per batch, then remove exactly the lines processed. Idempotent."""
     p = path(root)
     with _locked(root):
         raw = p.read_bytes() if p.exists() else b""
@@ -157,7 +157,7 @@ def drain(root) -> dict:
         from engram.store import Store
         _run("index", lambda: Store(root).build_index())
     audits = [e for e in todo if "dedup-audit" in e.get("ops", [])]
-    if audits:                                         # 4 — the save's indexed check, audited by the full one
+    if audits:                                         # the save's indexed check, audited by the full one
         from engram import authoring as _authoring
         _run("dedup-audit", lambda: _authoring.audit_duplicates(root, audits))
     # the idf memos of index states that have moved on are never read again; keep what is current.
@@ -184,8 +184,8 @@ def _daemon_running(root) -> bool:
 
 
 def kick(root) -> bool:
-    """With no daemon to drain the queue, start a detached `engram derive-pending` ( 4). Returns whether it
-    did. `ENGRAM_DERIVE_KICK=off` (the test suite's default) leaves the queue for an explicit drain.
+    """With no daemon to drain the queue, start a detached `engram derive-pending`. Returns whether it did.
+    `ENGRAM_DERIVE_KICK=off` (the test suite's default) leaves the queue for an explicit drain.
     """
     if os.environ.get("ENGRAM_DERIVE_KICK", "").lower() == "off" or _daemon_running(root):
         return False

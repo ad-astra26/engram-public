@@ -26,6 +26,10 @@ fi
 [ -n "$PY" ] || die "Python 3.11.4+ not found. Install it (macOS: brew install python@3.12; Debian/Ubuntu: sudo apt install python3 python3-venv) and re-run."
 ok "python: $(command -v "$PY") ($("$PY" -V 2>&1))"
 
+# ── 2 · the engine, ON PATH ──────────────────────────────────────────────────────────────────────
+# The engine gets a venv of its own and a link on PATH. The PATH is the whole point: the session hooks
+# spawn the BARE command `engram` by name (they must — a path without an extension cannot execute on
+# Windows, so exec-form + PATH is the only cross-platform shape).
 say "Installing the engram engine…"
 
 if [ -n "${ENGRAM_REPO_URL:-}" ]; then
@@ -74,7 +78,8 @@ if [ -n "$_store" ] && [ -d "$_store" ]; then
   if "$VENV/bin/engram" migrate --help >/dev/null 2>&1; then
     "$VENV/bin/engram" migrate --pre-upgrade || { rm -rf "$VENV"; die "the store could not be backed up or migrated (above) — nothing was changed; your engram is as it was."; }
   else
-    # An engram from before has no `migrate` and no format check: install it only over a format-1 store.
+    # An engram from before stores had a format version has no `migrate` and no format check:
+    # install it only over a format-1 store.
     _fmt="$(cat "$_store/FORMAT" 2>/dev/null || echo 1)"
     [ "$_fmt" = "1" ] || { rm -rf "$VENV"; die "this engram is older than your store's format ($_fmt) — it would misread it. Nothing was changed. Restore the pre-upgrade backup first to go back."; }
   fi
@@ -99,6 +104,7 @@ case ":$PATH_AT_START:" in
   *":$BIN_DIR:"*) ON_PATH=yes ;;
 esac
 
+# ── the command on the PATH of the person's NEXT terminal ────────────────────────────────────
 PROFILE_MARK='# engram-installer'
 PROFILE_SAID=''
 PROFILE_NEW=no                                     # did this run WRITE the line anywhere? A second install does not.
@@ -155,6 +161,7 @@ else
 fi
 ok "store: $(engram store-path)"
 
+# ── 5 · the MCP server — user scope, so it is `engram` in EVERY project ─────────────────────────
 if command -v claude >/dev/null 2>&1; then
   say "Registering the MCP server…"
   claude mcp remove engram -s user >/dev/null 2>&1 || true
@@ -169,6 +176,10 @@ else
   printf '  %s!%s Claude Code (the `claude` command) was not found: engram is not connected to it yet.\n      After installing Claude Code, run this installer again.\n' "$RED" "$OFF"
 fi
 
+# ── 6 · the plugin (hooks + slash commands) ──────────────────────────────────────────────────────
+# The two halves compose deliberately: THIS script owns the engine, PATH and the MCP registration;
+# the PLUGIN owns hooks and commands. They are separate because a plugin cannot install an engine (no
+# post-install hook) and this script should not write hooks into the settings.json that Claude Code manages.
 if command -v claude >/dev/null 2>&1; then
   if claude plugin list 2>/dev/null | grep -q "engram@engram"; then
     ok "plugin: engram@engram (session hooks + /engram command)"
@@ -183,6 +194,7 @@ if command -v claude >/dev/null 2>&1; then
   fi
 fi
 
+# ── 6b · ONE hook layer ──────────────────────────────────────────────────────────────────────────
 if command -v engram >/dev/null 2>&1; then
   # Report only what actually happened. The first version printed "de-duplicated" whenever the
   # command merely SUCCEEDED — including on a clean install with nothing to remove, which is a small
@@ -194,6 +206,7 @@ if command -v engram >/dev/null 2>&1; then
   esac
 fi
 
+# ── 7 · what is installed, read back ─────────────────────────────────────────────────────────────
 printf '\n'
 engram doctor || true
 # "Installed." is said only when it is connected: over a report that reads "broken: hooks" it told the person to

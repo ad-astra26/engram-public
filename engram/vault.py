@@ -30,7 +30,7 @@ def key_path() -> Path:
     kd = paths.private_home()           # ONE definition of the 0700 dir, not a copy per caller
     kf = kd / "backup.key"
 
-    if kf.is_symlink():                 # checked BEFORE exists, which would follow it
+    if kf.is_symlink():                 # checked BEFORE exists(), which would follow it
         raise RuntimeError(
             f"{kf} is a symlink; refusing to use it as the master key. Engram will not write key "
             f"material through a link, nor adopt a file it does not own. Remove it and retry.")
@@ -110,7 +110,7 @@ def backup_dir(store_root: Path) -> Path:
 
 
 def _private_dir(directory: Path) -> Path:
-    """Create/keep `directory` owner-only (`0700`), and return it — 's perimeter, made real."""
+    """Create/keep `directory` owner-only (`0700`), and return it — the perimeter, made real."""
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory.chmod(0o700)
     return directory
@@ -182,8 +182,10 @@ def _chains_quiesced(store_root: Path):
 
 
 def _no_lock_files(info: "tarfile.TarInfo") -> "tarfile.TarInfo | None":
-    """Leave lock files out of a snapshot. On Linux and macOS `flock` is advisory, which is why only
-    Windows showed it.
+    """Leave lock files out of a snapshot. They hold no data — one placeholder byte, recreated on demand —
+    and on Windows a lock is MANDATORY: the backup holds every chain's lock while it reads the store, so
+    reading the lock files themselves failed with `PermissionError: [Errno 13]` and no backup was ever
+    made. On Linux and macOS `flock` is advisory, which is why only Windows showed it.
     """
     return None if info.name.endswith(".lock") else info
 
@@ -222,8 +224,8 @@ def backup(store_root: Path, out_path: Path | None = None, key: Path | None = No
         staged.unlink(missing_ok=True)
 
     # Only maintain `latest`/rotation for OUR managed directory. An explicit `out_path` means the
-    # caller chose the destination, and writing anywhere else as a side effect is the same class of
-    # surprise as itself — a backup that touches a path nobody asked for.
+    # caller chose the destination, and writing anywhere else as a side effect would be a backup
+    # that touches a path nobody asked for.
     if out_path.parent.resolve() == backup_dir(store_root).resolve():
         latest = latest_path(store_root)
         if out_path.resolve() != latest.resolve():

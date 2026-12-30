@@ -14,7 +14,7 @@ PROTOCOL_VERSION = "2024-11-05"
 ENGRAM_ASK_TOOL = {
     "name": "engram_ask",
     "description": (
-        # item 21 — what the reader DOES, in the words a session meets first. `@N` and `@N:C` are left to
+        # what the reader DOES, in the words a session meets first. `@N` and `@N:C` are left to
         # `engram ask --help`: every line of an answer carries the exact address, so nobody composes one, and this
         # text rides on every request.
         "Recall from Engram — Claude's private, cross-project memory of linked pages (decisions, gotchas, "
@@ -365,7 +365,7 @@ def _slow_s() -> float:
     return min(20.0, _call_budget_s() * 0.5)
 
 
-#: WHERE a failed or refused call was answered. The tool server turned it away before any command ran
+#: WHERE a failed or refused call was answered. The tool server turned it away before any command ran ·
 #: a command ran and exited · the server itself raised · a newer build's server answered for a tool this one lacks.
 ANSWERED_BY_SERVER, ANSWERED_BY_COMMAND, RAISED_IN_SERVER, ANSWERED_BY_DELEGATE = "server", "command", "raised", "delegate"
 _WHERES = frozenset({ANSWERED_BY_SERVER, ANSWERED_BY_COMMAND, RAISED_IN_SERVER, ANSWERED_BY_DELEGATE})
@@ -377,8 +377,8 @@ _MASK_MIN = 3
 
 def _argument_strings(tool: str, args) -> "list[tuple[str, str]]":
     """`(label, text)` for every string the caller sent, at any depth: values, list items, and the KEYS of
-    a nested object (a slot's name is the caller's text as much as its content). The label is the top-
-    level argument's name when the tool declares one by that name, and `argument` otherwise: an
+    a nested object (a slot's name is the caller's text as much as its content). The label is the
+    top-level argument's name when the tool declares one by that name, and `argument` otherwise: an
     undeclared key is the caller's text too.
     """
     from engram import schema as _schema
@@ -516,7 +516,7 @@ def _installed_skill_files() -> list[Path]:
 
 
 def _build_identity() -> str:
-    """A fingerprint of the engram code ON DISK right now (rung 2)."""
+    """A fingerprint of the engram code ON DISK right now."""
     import hashlib
     h = hashlib.sha256()
     try:
@@ -673,11 +673,11 @@ def _ask_text(root: Path, query: str, k: int | None, from_advisor: bool = False,
     """
     argv = ["ask", query] + (["-k", str(k)] if k is not None else [])
     if session:
-        argv += ["--session", session]    # stage 2: the handle, through the SAME door as the CLI
+        argv += ["--session", session]    # the handle, through the SAME door as the CLI
     if text:
         argv.append("--text")             # the pull, under the same explicit verb
     if from_advisor:
-        argv.append("--from-advisor")     # `pulled` — the CLI seals it; this path only says so
+        argv.append("--from-advisor")     # the funnel's `pulled` stage: the CLI seals it; this path only says so
     out, failed = _run_installed(root, *argv)
     if failed:
         return out, failed
@@ -760,7 +760,8 @@ def _delegate_call(root: Path, name: str, args: dict) -> tuple[str, bool]:
         content = result.get("content") or [{}]
         if result.get("isError"):
             # the child's verdict travels. This read the text and dropped `isError`, so the same refused
-            # save was an error when sent directly and a SUCCESS when delegated (on the one path it missed).
+            # save was an error when sent directly and a SUCCESS when delegated, a path where a refusal
+            # still arrived as a success.
             refused = (result.get("_meta") or {}).get(_REFUSED_META) is True
             marker = (RAN_AND_REFUSED if refused else RAN_AND_FAILED)
             _text = content[0].get("text", "")
@@ -1000,7 +1001,7 @@ def handle(root: Path, msg: dict) -> dict | None:
         name = params.get("name")
         if name not in {t["name"] for t in TOOLS}:
             # Only a name we do not remember costs a subprocess — which is exactly the tool that
-            # shipped after we started. The common path stays at 's one child per call.
+            # shipped after we started. The common path stays at one child per call.
             if name not in {t["name"] for t in _installed_roster(root)}:
                 return _error(mid, -32602, f"unknown tool {name!r}")
         import time as _time
@@ -1054,7 +1055,7 @@ def serve(root: Path, stdin: IO[str], stdout: IO[str]) -> None:
             stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}) + "\n")
             notified_for = current
         # An unsolicited push is worthless sitting in a buffer: the host is not waiting on a reply to
-        # it, so nothing else will force the flush. Guarded — a StringIO in a test has no flush.
+        # it, so nothing else will force the flush. Guarded — a StringIO in a test has no flush().
         if hasattr(stdout, "flush"):
             stdout.flush()
             stdout.flush()

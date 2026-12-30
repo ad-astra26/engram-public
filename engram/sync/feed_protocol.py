@@ -13,7 +13,7 @@ FEED_SIGNATURE_SKEW_SECONDS = 300
 
 
 #: the device-grant routes. Both sides import these, so a rename on the server
-#: breaks the build rather than a customer's signup ('s root).
+#: breaks the build rather than a customer's signup.
 DEVICE_CODE_PATH = "/device/code"
 DEVICE_TOKEN_PATH = "/device/token"
 

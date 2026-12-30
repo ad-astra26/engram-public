@@ -22,7 +22,7 @@ _CHECKPOINT_KEY = "framing_checkpoint_bytes"
 
 
 def record_checkpoint(session_id: str, root: "Path | None" = None) -> None:
-    """remember the trace size this session was checkpointed at, so the growth fallback measures from the
+    """Remember the trace size this session was checkpointed at, so the growth fallback measures from the
     LAST checkpoint, whoever made it (the terminal's compaction or the fallback itself).
     """
     from engram import config as _config, trace as _trace
@@ -43,7 +43,7 @@ def enqueue_checkpoint(session_id: str, project: str, *, problem: str):
 
 
 def checkpoint_due(root: Path) -> list[str]:
-    """the terminal-agnostic fallback, on the slow lane: enqueue a `session-checkpoint` for every OPEN
+    """The terminal-agnostic fallback, on the slow lane: enqueue a `session-checkpoint` for every OPEN
     session whose trace FILE has grown by `[frames] checkpoint_trace_bytes` since its last checkpoint
     (no record ⇒ since 0, so a long session never framed is checkpointed at once). Costs a `stat` per
     open session and no model call.
@@ -145,7 +145,7 @@ def framable(root: Path, days: int = DEFAULT_DAYS, project: str | None = None) -
         # framed only after `ARC_GRACE_HOURS`, so the arc-less (4 of 47 arc-era sessions) never starve.
         if _arc.page_of(root, proj, sid) is None and _session_age_hours(root, sid, page) < ARC_GRACE_HOURS:
             continue
-        # clause 5: a JOINED page is framed only by frames built up to its head (`through:` on the page).
+        # a JOINED page is framed only by frames built up to its head (`through:` on the page).
         # pass the page in hand — `needs_framing` would otherwise scan every page to find it, per page.
         if not _frames.needs_framing(root, store, sid, through=fields.get("through", "").strip(), page=page):
             continue

@@ -156,7 +156,7 @@ def _server_handshake(sock: socket.socket, token: bytes) -> SecureConn:
 # ── the two doors ─────────────────────────────────────────────────────────────────────────────────────
 
 class Listener:
-    """What `listen` returns: `accept` hands back only a peer that completed the handshake (TCP mode); a
+    """What `listen` returns: `accept()` hands back only a peer that completed the handshake (TCP mode); a
     peer that did not is closed and the next one is awaited, so a stranger costs the loop at most
     `HANDSHAKE_S`.
     """
@@ -194,7 +194,7 @@ class Listener:
         self._sock.settimeout(t)
 
     def close(self) -> None:
-        # A thread blocked in `accept` is NOT woken by `close` on Linux: it sleeps on, and `control.serve_forever`'s
+        # A thread blocked in `accept()` is NOT woken by `close()` on Linux: it sleeps on, and `control.serve_forever`'s
         # own exit (*"socket closed — the daemon is shutting down"*) never ran. `shutdown` wakes it.
         try:
             self._sock.shutdown(socket.SHUT_RDWR)

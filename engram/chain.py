@@ -136,7 +136,7 @@ class Event:
     ts: str
     prev_hash: str
     this_hash: str
-    #: The Hybrid Logical Clock key. `None` on events sealed before — they are read, kept
+    #: The Hybrid Logical Clock key. `None` on events sealed before events carried one — they are read, kept
     #: and verified exactly as written, and sort ahead of every clocked event (see `_sort_key`).
     hlc: str | None = None
 
@@ -206,7 +206,7 @@ class Chain:
     """An append-only hash-linked log — **ONE LINE PER DEVICE**."""
 
     def __init__(self, path: Path):
-        self.path = Path(path)  # the LOGICAL chain; bytes live under `_device_dir`
+        self.path = Path(path)  # the LOGICAL chain; bytes live under `_device_dir()`
 
     # ── layout ───────────────────────────────────────────────────────────────────────────────────
     def _device_dir(self) -> Path:
@@ -240,7 +240,7 @@ class Chain:
         return out
 
     def exists(self) -> bool:
-        """Has ANY device written to this log? Never `path.exists` — that is now a layout detail."""
+        """Has ANY device written to this log? Never `path.exists()` — that is now a layout detail."""
         return bool(self._device_files())
 
     _CACHE: dict[Path, tuple[tuple[int, int], list[Event]]] = {}
@@ -346,8 +346,8 @@ class Chain:
         return self._store_root() / ".folds" / f"{name}.json"
 
     def fold(self, checkpoint: Path, version: str, init, step, positions: bool = False):
-        """`step(state, event)` over every event, from `init` — resumed from `checkpoint` when that is provably
-        safe.
+        """`step(state, event)` over every event, from `init()` — resumed from `checkpoint` when that is
+        provably safe.
         """
         files = self._device_files()
         if len(files) != 1:
@@ -512,7 +512,7 @@ class Chain:
     def each(self):
         """Every record of this chain from ONE pass over each device's file, keeping nothing — for a reader
         that asks one thing of each record and needs no chain afterwards. File order per device, never the
-        merged order `events` gives; a line that is not a record is skipped, as everywhere.
+        merged order `events()` gives; a line that is not a record is skipped, as everywhere.
         """
         for f in self._device_files():
             for _lineno, _raw, ev in _records(f):

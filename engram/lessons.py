@@ -48,7 +48,7 @@ def prose(text: str) -> str:
 
 
 def detect(text: str) -> list[tuple[str, str]]:
-    """`(family, sentence)` for each self-assessment the agent voices in its OWN prose. is the common
+    """`(family, sentence)` for each self-assessment the agent voices in its OWN prose. `[]` is the common
     answer.
     """
     out: list[tuple[str, str]] = []
@@ -74,7 +74,7 @@ def detect(text: str) -> list[tuple[str, str]]:
     return out
 
 
-# ── THE NUDGE: remembered at `Stop`, delivered on the next tool call ( clauses 2-6) ─────────
+# ── THE NUDGE: remembered at `Stop`, delivered on the next tool call ─────────
 
 MEMO = "lesson_candidates"
 #: At most this many nudges per session. A fourth would be arguing, not reminding.
@@ -104,7 +104,7 @@ def _saved_near(root, session_id: str, at: str) -> bool:
 
 
 def _readable(sentence: str) -> str:
-    """The sentence as the author will read it back. ⚠️ `prose` removes code and quotes to DECIDE, which
+    """The sentence as the author will read it back. ⚠️ `prose()` removes code and quotes to DECIDE, which
     leaves holes and stray emphasis in the text itself — and the quote is the whole nudge: it is what
     the author recognises.
     """
@@ -178,7 +178,7 @@ def notice(root, session_id: str) -> str:
 
 
 def undelivered(root, session_id: str) -> int:
-    """How many voiced lessons this session never got handed back — clause 5."""
+    """How many voiced lessons this session never got handed back."""
     from engram.sync import internal_store as _internal
 
     try:
@@ -191,7 +191,7 @@ def undelivered(root, session_id: str) -> int:
         return 0
 
 
-# ── THE COUNT: did the nudge lead to a page? ('s reversal condition) ────────────────────────
+# ── THE COUNT: did the nudge lead to a page? (under 1 in 10 and the channel is re-examined) ──
 
 
 def note_saved(root, path, session_id: str = "") -> str:

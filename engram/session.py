@@ -27,13 +27,14 @@ class Session:
     project: str
     start: str
     end: str | None
-    #: The host's own id for this session. Its ONE job is finding that host's transcript file
-    #: Empty for a host that exports nothing.
+    #: The host's own id for this session. Its ONE job is finding that host's transcript
+    #: file. Empty for a host that exports nothing.
     alias: str = ""
-    #: `None` for every session sealed before, and for any whose owner could not be read.
+    #: `None` for every session sealed before opens carried their owner, and for any whose owner
+    #: could not be read.
     #: Those resolve to `""` rather than being retro-attributed.
     binding: Binding | None = None
-    #: The device that sealed the open — slot 2, written even when the OWNER is unreadable. (b): an
+    #: The device that sealed the open — slot 2, written even when the OWNER is unreadable. An
     #: UNBOUND open is still found by `(device, alias)`, and `binding` alone cannot say whose device it was.
     device: str = ""
 
@@ -146,14 +147,14 @@ def sessions_from(chain: Chain) -> list[Session]:
 
 def _sessions_of(events, names: "dict[str, str] | None" = None) -> list[Session]:
     """`sessions_from` over events already in hand — the door's `present` check runs it UNDER the chain's
-    lock, on the events `append` read there, so the check and the append see the same chain ( b).
+    lock, on the events `append` read there, so the check and the append see the same chain.
     """
     events = list(events)
     names = names or {}
     moved = {e.page: e.content_hash for e in events if e.kind == ASSIGNED}   # chain order: the latest wins
 
     def _project(sid: str, content: str) -> str:
-        """`names` (`projects.merged_into`): applied HERE for the same reason the assignment is."""
+        """`names` (from `projects.merged_into`): applied HERE for the same reason the assignment is."""
         was = moved.get(sid) or project_of(content)
         return names.get(was, was)
 
@@ -173,7 +174,7 @@ def _sessions_of(events, names: "dict[str, str] | None" = None) -> list[Session]
     return sorted(done, key=lambda s: s.start)
 
 
-#: (g) — a session's project, MOVED after its open (`engram project assign`): page = the session id,
+#: a session's project, MOVED after its open (`engram project assign`): page = the session id,
 #: content = the project. Sealed, never rewritten: the open's slot 0 stays what it was, and the latest of these wins.
 ASSIGNED = "session-project"
 
@@ -298,7 +299,9 @@ def binding_of_device(s: "Session") -> str:
 
 
 def legacy_open(chain: Chain, host_id: str) -> bool:
-    """True iff an OPEN session was sealed under `host_id` itself, before existed."""
+    """True iff an OPEN session was sealed under `host_id` itself, with no binding: a session from before
+    opens carried their owner.
+    """
     return any(s.end is None and s.binding is None and s.id == host_id
                for s in sessions_from(chain))
 
@@ -365,7 +368,7 @@ def retract_continuation(chain: Chain, predecessor: str, successor: str, reason:
 
 
 def predecessor_of(chain: Chain, session_id: str) -> str:
-    """The session this one CONTINUES, or `""` — the inverse of `successors` ( clause F)."""
+    """The session this one CONTINUES, or `""` — the inverse of `successors`."""
     return next((p for p, s in successors(chain).items() if s == session_id), "")
 
 
@@ -379,7 +382,7 @@ def continuation_head(chain: Chain, session_id: str) -> str:
 
 
 def heads_of(chain: Chain) -> dict[str, str]:
-    """`{member: head}` for every session that continues into another ( clause 8). A head is not a key."""
+    """`{member: head}` for every session that continues into another. A head is not a key."""
     succ = successors(chain)
     out: dict[str, str] = {}
     for p in succ:
@@ -392,9 +395,7 @@ def heads_of(chain: Chain) -> dict[str, str]:
 
 
 def chain_of(chain: Chain, session_id: str) -> list[str]:
-    """The conversation `session_id` belongs to: every session of it, EARLIEST first, the head LAST (
-    clause 5).
-    """
+    """The conversation `session_id` belongs to: every session of it, EARLIEST first, the head LAST."""
     heads = heads_of(chain)
     head = heads.get(session_id, session_id)
     others = [m for m, h in heads.items() if h == head and m != head]
@@ -406,7 +407,7 @@ def chain_of(chain: Chain, session_id: str) -> list[str]:
 
 def conversation_open(chain: Chain, session_id: str) -> str:
     """When the CONVERSATION `session_id` belongs to opened: the earliest `start` among `chain_of` — `""`
-    when unknown.: a turn said before it belongs to another conversation, so a continuation keeps its
+    when unknown. A turn said before it belongs to another conversation, so a continuation keeps its
     dead predecessor's tail (it is this conversation's) while a session resumed after a close takes none
     of its predecessor's.
     """
@@ -421,7 +422,7 @@ def record_of(chain: Chain, session_id: str) -> "Session | None":
 
 
 def continues_on(root, chain: Chain, rec: "Session") -> bool:
-    """Does this session's conversation go on in a successor that is NOT over? ( clauses C and D)"""
+    """Does this session's conversation go on in a successor that is NOT over?"""
     head = continuation_head(chain, rec.id)
     if head == rec.id:
         return False
@@ -460,7 +461,7 @@ def _store_of(root):
 
 
 def _continued(root, chain: Chain, device_id: str, x: str) -> str:
-    """clause A — the session a hook for `x` belongs to NOW. Never raises: it rides every hook."""
+    """The session a hook for `x` belongs to NOW. Never raises: it rides every hook."""
     try:
         head = continuation_head(chain, x)
         if head != x:
@@ -495,12 +496,12 @@ def _continued(root, chain: Chain, device_id: str, x: str) -> str:
         return x
 
 
-# ── Band I · THE DOOR — the one place a session comes into existence ──────────────────────────────────────
+# ── THE DOOR — the one place a session comes into existence ──────────────────────────────────────
 
 ENSURE_WAIT_S = 5.0
 
 #: The door could not answer — no host id in the payload, or the chain's lock was held past `ENSURE_WAIT_S`. The
-#: hook then writes NOTHING session-keyed ( f), and this row is the count: in normal operation it is **0**,
+#: hook then writes NOTHING session-keyed, and this row is the count: in normal operation it is **0**,
 #: which is the build's reversal measurement. One of `telemetry.DEGRADE_EVENTS`.
 IDENTITY_DEGRADED_EVENT = "identity-degraded"
 
@@ -508,7 +509,7 @@ MINTED_EVENT = "session-minted"
 
 
 def _project_for_mint(root, cwd) -> str:
-    """The project a session is SEALED with, at the moment it is minted — (d)'s naming rules, through
+    """The project a session is SEALED with, at the moment it is minted: by the naming rules, through
     `projects.session_project` (the one namer; `resolve` is the same function). Never `""`.
     """
     from pathlib import Path as _Path
@@ -517,7 +518,7 @@ def _project_for_mint(root, cwd) -> str:
 
 
 def _cannot_answer(root, host_id: str, why: str) -> None:
-    """(f) — the door did not answer. Counted ONCE, here, so no caller has to remember to."""
+    """The door did not answer. Counted ONCE, here, so no caller has to remember to."""
     from engram import telemetry as _telemetry
     _telemetry.record_degraded(_store_of(root), IDENTITY_DEGRADED_EVENT, session="",
                                host_session=host_id or "", why=why)
@@ -525,7 +526,7 @@ def _cannot_answer(root, host_id: str, why: str) -> None:
 
 def ensure(root, host_id: str, *, cwd: str | None, adapter, source: str = "",
            project: str | None = None, at: str | None = None) -> str:
-    """THE DOOR ( b) — engram's id for the session this host id names, OPENING it if no hook has yet."""
+    """THE DOOR — engram's id for the session this host id names, OPENING it if no hook has yet."""
     from engram import device
     from engram.chain import ChainBusy, ReadOnlyChain
     if not host_id:
@@ -537,7 +538,7 @@ def ensure(root, host_id: str, *, cwd: str | None, adapter, source: str = "",
     if found:
         return _continued(root, chain, device_id, found)
     if legacy_open(chain, host_id):
-        return host_id          # a pre- session still open: its SEALED id is the host's ( g)
+        return host_id          # a legacy session still open, unbound: its SEALED id is the host's
     minted = new_session_id()
     owner = adapter.owner_binding()
     payload = encode_open(project or _project_for_mint(root, cwd), host_id, device_id,
@@ -574,7 +575,7 @@ def current(root, host_id: str | None = None) -> str:
         minted = (canonical_for(chain, device_id, host_id)
                   or minted_for_alias(chain, device_id, host_id))
         if minted:
-            # clause A — a session whose owner is gone follows the conversation into the session this
+            # a session whose owner is gone follows the conversation into the session this
             # process owns. The ANCESTRY return below is untouched: it already answers with that session.
             return _continued(root, chain, device_id, minted)
         return host_id if legacy_open(chain, host_id) else ""

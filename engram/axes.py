@@ -1,4 +1,6 @@
-"""The trust axes, DERIVED INCREMENTALLY — / applied where it never was."""
+"""The trust axes, DERIVED INCREMENTALLY — the rule that a derived view costs what changed, applied
+where it never was.
+"""
 from __future__ import annotations
 
 import json
@@ -18,7 +20,7 @@ def _dir(root: Path) -> Path:
     return Path(root) / DIRNAME
 
 
-STAMP_FORMAT = 3   # 3: — an `observed` attestation without its kind's evidence weighs 0; rebuild every sidecar
+STAMP_FORMAT = 3   # 3: an `observed` attestation without its kind's evidence weighs 0; rebuild every sidecar
 
 
 def _stamp_path(root: Path) -> Path:
@@ -192,7 +194,7 @@ def rebuild(store, events) -> None:
         from engram import rename as _rename
         atomic_write(_renames_path(store.root), json.dumps(_rename.rename_map(store)))
     except Exception:                    # silent-ok: no map written ⇒ the stamp still gets written,
-        pass                             # and `renames` returns {} which the reader treats as a miss
+        pass                             # and `renames()` returns {} which the reader treats as a miss
     rebuild_cocite(store)
     for name, rec in recs.items():
         try:
@@ -234,7 +236,7 @@ def rebuild_cocite(store) -> None:
 
 def axes_of(store, page_names: list[str], canonical) -> dict[str, tuple[dict, bool]]:
     """`{name: ({page_hash: best_live_weight}, ever_attested)}` for these pages, from the sidecars."""
-    # (amended): bounded by the records that EXIST — one live listing per call, never an `open` per candidate
+    # Bounded by the records that EXIST: one live listing per call, never an `open` per candidate
     # (141,295 in one doctor run, for 280 files). A name with no record is `({}, False)`, what a missing file answered.
     try:
         held = {e.name[:-5] for e in os.scandir(_dir(store.root)) if e.name.endswith(".json")}

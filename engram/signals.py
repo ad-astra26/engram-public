@@ -51,7 +51,7 @@ class Signal:
 
 
 #: 🚨 THE DECLARATION, and it carries exactly ONE fact per row: who produces this evidence. Every
-#: event kind a ranking module compares is here or `undeclared` reports it.
+#: event kind a ranking module compares is here or `undeclared()` reports it.
 SIGNALS: tuple[Signal, ...] = (
     Signal("offer", AUTOMATIC,
            "The advisor seals one every time it surfaces a card — the denominator of every rate in `funnel`."),

@@ -41,7 +41,7 @@ def _claims_step(state: dict, e) -> dict:
 
 def active_claims(work_chain: Chain, open_sessions: dict[str, str],
                   owner_of: dict[str, str] | None = None) -> list[WorkClaim]:
-    """Every live claim. open_sessions = {session_id: project} for sessions with no close."""
+    """Every live claim. ``open_sessions`` = ``{session_id: project}`` for sessions with no close."""
     latest = work_chain.fold(work_chain.fold_checkpoint("work-active-claims"), _CLAIMS_FOLD, dict, _claims_step)
     owners = owner_of or {}
     live: dict[tuple[str, str], WorkClaim] = {}
@@ -83,9 +83,9 @@ def _lines_of(work_chain: Chain, sid: str) -> list:
 
 
 def claims_of(work_chain: Chain, sid: str) -> list[WorkClaim]:
-    """Every work-claim THIS session made — raw events, oldest first, not latest-wins."""
+    """Every ``work-claim`` THIS session made — raw events, oldest first, not latest-wins."""
     out: list[WorkClaim] = []
-    # only lines holding this session's id are parsed;: read from the session's first line.
+    # Only lines holding this session's id are parsed, read from the session's first line.
     for e in _lines_of(work_chain, sid):
         if e.kind != "work-claim" or not e.page:
             continue
@@ -106,8 +106,8 @@ class Footprint:
 
 
 #: The claim text each source writes, so the LEDGER itself says which one produced a row. The git
-#: wording is unchanged from on purpose: 1,651 historical claims carry it, and re-wording it
-#: would make old and new rows look like different things when they are not.
+#: wording is unchanged since the first `git status` claim, on purpose: 1,651 historical claims carry it, and
+#: re-wording it would make old and new rows look like different things when they are not.
 SOURCE_LABEL = {"git": "auto (git status)", "tool-calls": "auto (tool call)",
                 "tool-edit": "auto (tool edit)",
                 # what `git status` showed when the session OPENED: held on the ledger, where another session
@@ -117,7 +117,7 @@ SOURCE_LABEL = {"git": "auto (git status)", "tool-calls": "auto (tool call)",
 #: (the shared-checkout rule, the session card) asks THIS set — the label made at open is the same source.
 GIT_LABELS = frozenset({SOURCE_LABEL["git"], SOURCE_LABEL["git-open"]})
 #: The hook event at which a session opens. ⚠️ The host fires it AGAIN after a compaction and on a resume, so the
-#: event alone never says *opening* — `first_footprint_read` does (corrected the day it shipped).
+#: event alone never says *opening* — `first_footprint_read` does, a correction made the day this shipped.
 OPEN_EVENT = "SessionStart"
 
 WRITING_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
@@ -262,7 +262,7 @@ def head_of(work_chain: Chain, sid: str) -> str:
 
 
 def has_repository(work_chain: Chain, sid: str) -> bool:
-    """whether THIS SESSION's own sealed record shows a repository with a commit boundary."""
+    """Whether THIS SESSION's own sealed record shows a repository with a commit boundary."""
     return bool(head_of(work_chain, sid)) or any(d.source == SOURCE_COMMIT for d in done_of(work_chain, sid))
 
 
@@ -314,7 +314,11 @@ def held_by(work_chain: Chain, sid: str) -> list[str]:
 
 
 def normalize_subsystem(s: str) -> str:
-    'Canonical key for a claimed subsystem, so equivalent spellings COLLIDE instead of silently missing\neach other (the `exact-key-grouping-is-fragile` trap — a false-negative is the worst failure for a\ncollision detector): strip, `\\`→`/`, drop leading `./`, collapse `//`, drop a trailing `/`.\n`./engram/store.py/` and `engram/store.py` become one key.'
+    r"""Canonical key for a claimed subsystem, so equivalent spellings COLLIDE instead of silently missing
+    each other (the `exact-key-grouping-is-fragile` trap — a false-negative is the worst failure for a
+    collision detector): strip, `\`→`/`, drop leading `./`, collapse `//`, drop a trailing `/`.
+    `./engram/store.py/` and `engram/store.py` become one key.
+    """
     s = s.strip().replace("\\", "/")
     parts = [p for p in s.split("/") if p not in ("", ".")]
     return "/".join(parts)
@@ -348,10 +352,10 @@ def shared_checkouts(work_chain: Chain, claims: list[WorkClaim]) -> dict[str, st
 def contention(claims: list[WorkClaim], min_sessions: int = 2,
                shared: "dict[str, str] | None" = None) -> list[tuple[str, str, list[str]]]:
     """`(project, subsystem, [session_ids])` for every OVERLAPPING subsystem cluster held by ≥2 sessions in
-    one project. Subsystems are normalized and matched by path-overlap ( refinement #2), so
-    `engram/store.py` contends with `engram/` and with `./engram/store.py/` — the false negatives an
-    exact string match would miss. Project-scoped: one project's `scripts/` and another's `scripts/`
-    never collide. The displayed subsystem is the shallowest (the shared root), raw for readability.
+    one project. Subsystems are normalized and matched by path-overlap, so `engram/store.py` contends
+    with `engram/` and with `./engram/store.py/` — the false negatives an exact string match would miss.
+    Project-scoped: one project's `scripts/` and another's `scripts/` never collide. The displayed
+    subsystem is the shallowest (the shared root), raw for readability.
     """
     out: list[tuple[str, str, list[str]]] = []
     by_project: dict[str, list[tuple[str, str, str, str]]] = {}   # project -> [(normalized, raw, session, party)]
@@ -435,8 +439,8 @@ SOURCE_COMMIT = "commit"          # rung 1 — a commit touching a claimed subsy
 SOURCE_AUTHORED = "authored"      # rung 2 — an authored typed page, the non-dev rung
 
 #: Every rung that can SEAL a completion. Rung 4 (the once-per-session floor) is deliberately absent:
-#: it is source-independent and fires no boundary — it is the reason is a deferral and
-#: not a blocker, because a non-dev is never worse off than *asked once per session*.
+#: it is source-independent and fires no boundary — it is the reason completion evidence for a non-dev corpus
+#: could be deferred and not block, because a non-dev is never worse off than *asked once per session*.
 SOURCES = (SOURCE_DECLARED, SOURCE_COMMIT, SOURCE_AUTHORED)
 
 NOT_COMPLETION_EVIDENCE = ("arc", "superarc")
@@ -465,8 +469,8 @@ class WorkDone:
 
 def encode_done(sid: str, note: str, source: str = SOURCE_DECLARED, *, problem: str = "",
                 ruled_out: str = "") -> str:
-    """⚠️ Appends a THIRD field. Rows written before have two and read back as `SOURCE_DECLARED`, which is
-    what they were — an absent field is not an unknown source here.
+    """⚠️ Appends a THIRD field. Rows written before a completion named its source have two and read back
+    as `SOURCE_DECLARED`, which is what they were — an absent field is not an unknown source here.
     """
     if source not in SOURCES:
         raise ValueError(f"unknown completion source {source!r} — declare it in SOURCES")
@@ -500,8 +504,8 @@ def _call_stamp(call_id: str) -> "_paths.Path | None":
 
 
 def stamp_call(call_id: str) -> bool:
-    """2 — the BEFORE-command hook (`cli.cmd_guard`) records when this Bash call starts. One file per call,
-    so two calls of one session that run side by side never share a slot.
+    """The BEFORE-command hook (`cli.cmd_guard`) records when this Bash call starts. One file per call, so
+    two calls of one session that run side by side never share a slot.
     """
     path = _call_stamp(call_id)
     if path is None:
@@ -512,10 +516,10 @@ def stamp_call(call_id: str) -> bool:
 
 
 def take_call(call_id: str) -> "float | None":
-    """2 — the AFTER-command hook (`cli.cmd_observe`) reads when its call started, and the stamp is gone:
-    it is used once. `None` = no stamp (a host with no before-hook, or one that did not run) ⇒ the
-    caller keeps 's rule. Stamps of calls that never finished are swept here, so the folder holds live
-    calls, not history.
+    """The AFTER-command hook (`cli.cmd_observe`) reads when its call started, and the stamp is gone: it is
+    used once. `None` = no stamp (a host with no before-hook, or one that did not run) ⇒ the caller
+    keeps the older rule: the command names `git commit` and the folder's `HEAD` is fresh. Stamps of
+    calls that never finished are swept here, so the folder holds live calls, not history.
     """
     path = _call_stamp(call_id)
     started = None
@@ -539,7 +543,7 @@ def take_call(call_id: str) -> "float | None":
 
 
 def created_since(base: str, started: float) -> "list[tuple[str, int, str]]":
-    """1 — the commits CREATED at or after `started` that stand at a branch tip or a worktree's head of the
+    """The commits CREATED at or after `started` that stand at a branch tip or a worktree's head of the
     repository at `base`: `[(sha, committer time, subject)]`, newest first. The repository is the
     evidence — not the words of a command, and not one folder's `HEAD`.
     """
@@ -558,7 +562,7 @@ def created_since(base: str, started: float) -> "list[tuple[str, int, str]]":
         if int(parts[1]) < floor:
             break                                   # newest first: everything after this is older still
         found.setdefault(parts[0], (int(parts[1]), parts[2]))
-    # A worktree on a DETACHED head has no branch tip to find: its `HEAD` is read ( 1, "every worktree").
+    # A worktree on a DETACHED head has no branch tip to find: its `HEAD` is read, as every worktree's is.
     w = subprocess.run(["git", "-C", base, "worktree", "list", "--porcelain"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     head = ""
@@ -583,7 +587,7 @@ def ran_commit(command: str) -> bool:
 
 def seal_commit(root, sid: str, project: str, base: str, command: str,
                 started: "float | None" = None) -> "WorkDone | None":
-    """a COMPLETION IS ONE COMMIT THIS SESSION MADE. Called by `cli.cmd_observe` (`PostToolUse[Bash]`)."""
+    """A COMPLETION IS ONE COMMIT THIS SESSION MADE. Called by `cli.cmd_observe` (`PostToolUse[Bash]`)."""
     import subprocess
     from datetime import datetime
     from engram.chain import Chain
@@ -626,7 +630,7 @@ def seal_commit(root, sid: str, project: str, base: str, command: str,
 
 
 def derive_completion(root, sid: str, project: str, since_iso: str | None = None) -> "WorkDone | None":
-    """A completion from the DECLARED SOURCE LADDER, sealed and named ( rungs 1–2)."""
+    """A completion from the DECLARED SOURCE LADDER, sealed and named."""
     from datetime import datetime, timedelta
     from engram.chain import Chain
     from engram.store import Store
@@ -731,7 +735,7 @@ def used_on(work_chain, subsystem: str, exclude_session: str | None = None) -> d
 
 _SEEN_CONTENTION_KEY = "contention_seen"
 
-#: rule 1 — how the shared-work warning OPENS: who speaks, and about what. ONE constant, so a
+#: how the shared-work warning OPENS: who speaks, and about what. ONE constant, so a
 #: proof that the warning is ABSENT keys on the words the product really writes (a reworded text orphans every
 #: `X not in output` assertion keyed on the old one).
 CONTENTION_LEAD = "engram · shared work:"
@@ -766,7 +770,7 @@ def contention_notice(root, session_id: str, conts: "list[tuple[str, str, list[s
     except Exception as exc:               # a memo that cannot be written must not swallow the notice
         from engram import logs as _logs
         _logs.swallowed("work", "remembering an announced contention", exc, advisory=True)
-    # rule 3 — the session's FIRST warning says what to do; a later one says only what is new. "First" is the
+    # the session's FIRST warning says what to do; a later one says only what is new. "First" is the
     # memo this function already keeps (nothing announced to this session yet), so the two forms need no state of
     # their own.
     full = not seen

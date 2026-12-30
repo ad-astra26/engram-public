@@ -18,7 +18,7 @@ HISTORY_KEEP_S = 24 * 3600.0
 #: The notice's two first lines — constants, because proofs and the hook-record analysis find a notice by them
 #: (a reworded message orphans the proof that looked for the old words).
 NOT_WORKING = "🚨 engram — a subsystem is not working:"
-#: 1 — how a LATER session card names the faults this session was already told. One constant, so a proof that
+#: how a LATER session card names the faults this session was already told. One constant, so a proof that
 #: they are (or are not) named keys on the words the product really writes.
 STILL_STANDING = "still not working"
 DOCTOR_POINTER = "`engram doctor` shows each fault's evidence and what to do."
@@ -55,7 +55,7 @@ def save_corpus(root: Path, faults: "list[Fault]") -> None:
 
 
 def recall_path(root: Path) -> Path:
-    """the slow lane's recall gauge, beside the verdict and the corpus faults, keyed by store identity."""
+    """The slow lane's recall gauge, beside the verdict and the corpus faults, keyed by store identity."""
     return _path(root).with_suffix(".recall.json")
 
 
@@ -68,7 +68,7 @@ def _recall_samples(root: Path) -> list[dict]:
     doc = _load(recall_path(root)) or {}
     if "samples" in doc:
         return [x for x in doc["samples"] if isinstance(x, dict)]
-    return [doc] if doc.get("at") else []                 # a single record reads as one sample
+    return [doc] if doc.get("at") else []                 # a single record, the earlier shape, reads as one sample
 
 
 def save_recall(root: Path, score: dict, *, by: str) -> None:
@@ -102,7 +102,7 @@ def read_recall(root: Path) -> dict | None:
 
 
 def paraphrases_path(root: Path) -> Path:
-    """the daily paraphrase-set figure — the realistic case, stored beside the author-worded gauge."""
+    """The daily paraphrase-set figure — the realistic case, stored beside the author-worded gauge."""
     return _path(root).with_suffix(".paraphrases.json")
 
 
@@ -135,7 +135,7 @@ TODO_VERDICT = ("`engram lane-run fast` computes it now. It stays computed only 
 
 
 def _model_todo(root: Path, kind: str = "") -> str:
-    """where a failing model's cause can be changed: every place the key is looked for, in the order
+    """Where a failing model's cause can be changed: every place the key is looked for, in the order
     `llm.provider_status` looks, and the settings that name the models. A call that was not sent because
     the operator's own function could not be asked has another remedy, chosen by the failure's KIND,
     never by its words.
@@ -151,7 +151,7 @@ def _model_todo(root: Path, kind: str = "") -> str:
 
 
 def _lane_todo(lane: str, state: str, why: str) -> str:
-    """what to do about a lane that is not working, by what the lane itself reports (`lanes.derive_state`)."""
+    """What to do about a lane that is not working, by what the lane itself reports (`lanes.derive_state`)."""
     from engram import lanes as _lanes
     if why == "ENOSPC":
         return "The disk is full: free space first (the `disk` row says how much is left). The lane resumes by itself."
@@ -258,7 +258,7 @@ def verdict(root: Path) -> "list[Fault]":
     except Exception as exc:                            # noqa: BLE001
         _logs.swallowed("health", "reading the handed-over captures", exc, advisory=False)
     try:
-        from engram import endings as _endings                    # 6: a session-end request left waiting
+        from engram import endings as _endings                    # a session-end request left waiting
         for msg in _endings.faults(root):
             out.append(Fault("session-endings", 1, msg, brief=msg,     # one line already
                              todo="`engram lane-run fast` runs the cycle that closes them and prints how many it "
@@ -269,9 +269,8 @@ def verdict(root: Path) -> "list[Fault]":
 
 
 def _history(prev: "dict | None", names: "set[str]", now: float) -> dict:
-    """Each fault's CLOCK, carried from the last publish to this one ( 1): `since` — when its current
-    presence began — and `absent_since` — the first publish that found it gone (`None` while it is
-    present).
+    """Each fault's CLOCK, carried from the last publish to this one: `since` — when its current presence
+    began — and `absent_since` — the first publish that found it gone (`None` while it is present).
     """
     old = (prev or {}).get("history")
     first = not isinstance(old, dict)
@@ -333,7 +332,7 @@ def read(root: Path) -> "list[Fault]":
 
 def card_lines(root: Path, session_id: str = "") -> "list[str]":
     """The session-start card's FIRST lines: one for each current fault that is NEW to this session, then
-    ONE line naming the faults the session was already told ( 1).
+    ONE line naming the faults the session was already told.
     """
     faults = read(root)
     shown, named = list(faults), []
@@ -353,7 +352,7 @@ def card_lines(root: Path, session_id: str = "") -> "list[str]":
                 named.append(f)
         if shown:
             _remember(path, told, cleared)
-    # 2 — a fault is shown by its SHORT line (`Fault.line`: the whole detail when it carries none); the detail
+    # a fault is shown by its SHORT line (`Fault.line`: the whole detail when it carries none); the detail
     # is `engram doctor`'s, and the pointer is owed exactly when a line says less than the detail.
     lines = [f"🚨 **ENGRAM FAULT · `{f.name}`** — {f.line}" for f in shown]
     if named:
@@ -365,7 +364,7 @@ def card_lines(root: Path, session_id: str = "") -> "list[str]":
 
 
 def notice(root: Path, session_id: str) -> str:
-    """What THIS session has not been told — each fault ONCE, by itself (the mechanic of 1)."""
+    """What THIS session has not been told — each fault ONCE, by itself."""
     doc = _load(_path(root)) or {}
     history = doc.get("history") if isinstance(doc.get("history"), dict) else {}
     faults = read(root)
@@ -385,7 +384,7 @@ def notice(root: Path, session_id: str) -> str:
         gone = (history.get(name) or {}).get("absent_since")
         if gone is None:
             # No record of it going: a fault the READER raised (`health-not-computed` — nobody was publishing), or one
-            # the verdict stopped remembering. Forgotten, so the next time it appears it is new ( 6).
+            # the verdict stopped remembering. Forgotten, so the next time it appears it is new.
             del told[name]
             cleared.pop(name, None)
         elif now - float(gone) >= CLEAR_S and cleared.get(name, 0.0) < told[name]:
@@ -397,7 +396,7 @@ def notice(root: Path, session_id: str) -> str:
     if say:
         standing = len(current) - len(say)
         out.append(NOT_WORKING)
-        out += [f"  • `{f.name}` — {f.line}" for f in say]             # 2: the short line; `doctor` has the rest
+        out += [f"  • `{f.name}` — {f.line}" for f in say]             # the short line; `doctor` has the rest
         out.append("  (`engram doctor` for detail; each fault is told once"
                    + (f" — {standing} other(s) still standing, not repeated" if standing else "") + ".)")
     if again:
@@ -412,8 +411,8 @@ def _seen_path(session_id: str) -> Path:
 
 def _told(path: Path) -> "tuple[dict[str, float], dict[str, float], bool]":
     """`(told, cleared, known)` — when this session was told each fault, when it was told each clearing,
-    and whether it has a state file at all. A file of the shape before (`names`, one set) reads as "told
-    all of these, then", so a live session is not told everything again by the upgrade.
+    and whether it has a state file at all. A file of the earlier shape (`names`, one set) reads as
+    "told all of these, then", so a live session is not told everything again by the upgrade.
     """
     prior = _load(path)
     if prior is None:

@@ -1,4 +1,4 @@
-""""""
+"""A CAPTURE THAT RUNS OUT OF TIME HANDS ITS TURN OVER."""
 from __future__ import annotations
 
 import json

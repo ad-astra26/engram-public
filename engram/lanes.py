@@ -1,4 +1,4 @@
-"""THE THREE LANES — one process, three cadences, per-lane liveness. ·."""
+"""THE THREE LANES — one process, three cadences, per-lane liveness."""
 from __future__ import annotations
 
 
@@ -13,7 +13,8 @@ FAST, WORK, SLOW = "fast", "work", "slow"
 LANES = (FAST, WORK, SLOW)
 
 #: A lane's own record of when it last FINISHED. Machine-local: it describes this box's daemon, not
-#: the store's knowledge, so it never syncs ('s distinction — warmth is a fact about this box).
+#: the store's knowledge, so it never syncs: what describes one box stays on that box, and warmth is a fact
+#: about this box.
 STATE_FILE = "lane_state.json"
 
 
@@ -67,7 +68,7 @@ HEALTHY_STATES = WORKING_STATES | {"waiting"}
 
 
 def _record_pid(lane: str, pid: int) -> None:
-    """the running cycle's pid, written AFTER the spawn (the start stamp is written before it). A cycle
+    """The running cycle's pid, written AFTER the spawn (the start stamp is written before it). A cycle
     that already finished has cleared `running_since`, and a pid without it is ignored by
     `reap_overdue`.
     """
@@ -84,7 +85,7 @@ def _record_pid(lane: str, pid: int) -> None:
 
 
 def record_draining(lane: str, what: str) -> None:
-    """stamp the record this cycle is draining NOW (`<type> <id8>`), so a kill names what it interrupted."""
+    """Stamp the record this cycle is draining NOW (`<type> <id8>`), so a kill names what it interrupted."""
     try:
         entry = _read_lane(lane)
         entry["running_record"] = what
@@ -109,9 +110,9 @@ def awake_step(prev: float, now: float) -> float:
 
 
 def _awake_path(lane: str) -> Path:
-    """3 — the running cycle's awake time, in its OWN file, written ONLY by the daemon. It lived in the
-    lane file, which the cycle's own process writes its completion into: two processes, one file — the
-    race had removed.
+    """The running cycle's awake time, in its OWN file, written ONLY by the daemon. It lived in the lane
+    file, which the cycle's own process writes its completion into: two processes, one file — the race
+    that one state file per lane had removed.
     """
     return _state_dir() / f"{lane}.awake.json"
 
@@ -179,15 +180,15 @@ def last_checked(lane: str, entry: dict) -> float:
 
 
 def _stage_path(lane: str) -> Path:
-    """1 — where the cycle in flight says which stage it is in. Written ONLY by the cycle's own process."""
+    """Where the cycle in flight says which stage it is in. Written ONLY by the cycle's own process."""
     return _state_dir() / f"{lane}.stage.json"
 
 
 class Stages:
-    """A cycle's named stages: `enter(name)` closes the stage before it and opens `name`; `close` ends the
-    last and returns every stage's milliseconds. Each boundary rewrites `<lane>.stage.json`, so a cycle
-    KILLED mid-stage still says where it was. Keyed by `(pid, running_since)` — a later reader never
-    quotes an earlier cycle's stage.
+    """A cycle's named stages: `enter(name)` closes the stage before it and opens `name`; `close()` ends
+    the last and returns every stage's milliseconds. Each boundary rewrites `<lane>.stage.json`, so a
+    cycle KILLED mid-stage still says where it was. Keyed by `(pid, running_since)` — a later reader
+    never quotes an earlier cycle's stage.
     """
 
     def __init__(self, lane: str, *, pid: "int | None" = None):
@@ -297,7 +298,7 @@ def _stage_note(lane: str, entry: dict, *, gone: bool = False) -> str:
 
 
 def record_start(lane: str, pid: int | None = None) -> None:
-    """Stamp that a cycle of `lane` STARTED —. `record_completion` clears it, a kill included — or
+    """Stamp that a cycle of `lane` STARTED. `record_completion` clears it, a kill included — or
     `record_process_end`, when the cycle's process has more of the cycle's work to do after its stamp.
     """
     try:
@@ -338,9 +339,9 @@ def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int
         errs.append(now)
         entry["errors"] = errs
         entry["last_error"] = error[:LAST_ERROR_MAX]
-        # (a2): WHEN it failed, so `derive_state` can ask whether the lane is failing
+        # WHEN it failed, so `derive_state` can ask whether the lane is failing
         # NOW rather than whether it ever failed. Without this the alarm is immortal — one
-        # ENOSPC would report a full disk forever, which is 's defect in another hat.
+        # ENOSPC would report a full disk forever, as a session whose end never fired read alive forever.
         entry["last_error_at"] = now
     else:
         entry["last_completed"] = now
@@ -364,7 +365,7 @@ def record_completion(lane: str, duration_ms: int, error: str = "", backlog: int
 
 
 def record_process_end(lane: str, pid: int | None = None) -> None:
-    """The process that ran this lane's cycle has finished ALL of the cycle —. Ends the running mark that
+    """The process that ran this lane's cycle has finished ALL of the cycle. Ends the running mark that
     `record_completion(still_running=True)` left standing, and stamps nothing else: the completion is
     already on record.
     """
@@ -408,7 +409,9 @@ def period_for(lane: str, cfg) -> float:
 
 
 def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
-    """One lane's live health. **Derived**, never stored — applied to the daemon."""
+    """One lane's live health. **Derived**, never stored: a view over what is there now, as a page's axes
+    are.
+    """
     st = load_state() if st is None else st
     entry = st.get(lane) or {}
     period = period_for(lane, cfg)
@@ -463,7 +466,7 @@ def derive_state(lane: str, cfg, st: dict | None = None) -> dict:
 
 
 def per_cycle_budget(cfg) -> int:
-    """`llm_tokens_per_day x (work_interval_s / 86400)` —"""
+    """`llm_tokens_per_day x (work_interval_s / 86400)`."""
     per_day = int(getattr(cfg, "llm_tokens_per_day", 0))
     if per_day <= 0:
         return 0
@@ -594,7 +597,7 @@ def fast_cycle(root: Path) -> dict:
         except Exception as exc:                 # noqa: BLE001 — the rest of the cycle still runs
             from engram import logs as _logs
             _logs.swallowed("lanes", "draining the session-end requests", exc, advisory=False)
-        # 4 — what saves OWE (index, links, context) is done HERE, batched, never on the saver's turn.
+        # what saves OWE (index, links, context) is done HERE, batched, never on the saver's turn.
         try:
             from engram import pending as _pending
             out["derived"] = _pending.drain(root)
@@ -618,8 +621,8 @@ def fast_cycle(root: Path) -> dict:
             if not (_legacy or sid in _needed):
                 events = None                      # nobody waits on this session: do not open it
             else:
-                # 🔑 ONE read, TWO consumers. Q7 calls the grouping load-bearing — *"500 pending records for one
-                # session must read that trace ONCE, not 500 times"*.
+                # 🔑 ONE read, TWO consumers. The grouping is load-bearing: 500 pending records for one
+                # session must read that trace ONCE, not 500 times.
                 events = _trace.read(sid)
                 out["promoted"] += _queue.correct(sid, events=events)
                 for _rec in _pending_asks:
@@ -653,7 +656,7 @@ def fast_cycle(root: Path) -> dict:
 
 
 def _skip_reason(root: Path, cfg) -> str:
-    """why the work lane cannot spend, in words a reader can act on."""
+    """Why the work lane cannot spend, in words a reader can act on."""
     per_day = int(getattr(cfg, "llm_tokens_per_day", 0))
     if per_cycle_budget(cfg) <= 0:
         return "no token budget (`llm_tokens_per_day = 0`)"
@@ -677,7 +680,7 @@ def _skip_reason(root: Path, cfg) -> str:
 
 
 def _work_backlog(cfg) -> dict:
-    """the `ready` records the work lane could move, stamped on EVERY completion (a skipped one included),
+    """The `ready` records the work lane could move, stamped on EVERY completion (a skipped one included),
     so `derive_state` can see them NOT moving: `work_cycle` never passed it, `wedged` could never fire
     for this lane, and doctor printed `work=ok` over 17 days of skipped cycles. ⚖️ Only with a budget:
     `llm_tokens_per_day = 0` is a deliberate "spend nothing", and calling that wedged would cry wolf on
@@ -781,7 +784,7 @@ def work_cycle(root: Path, cfg, drain=None, propose=None, llm_fn=None) -> dict:
 
 
 def _prioritised(root: Path, records: list[dict]) -> list[dict]:
-    """Most-repeated failure first — rule: **priority, never a floor.**"""
+    """Most-repeated failure first: **priority, never a floor**."""
     from engram import context as _ctx
     nodes = {c.id: c for c in _ctx.all_contexts(root)}
 
@@ -1061,7 +1064,7 @@ def unclean_end(window_s: float = 86400.0) -> "dict | None":
 
 
 def reap_overdue(lane: str) -> bool:
-    """the hang backstop for a cycle no thread is waiting on (one detached across a re-exec). Past its
+    """The hang backstop for a cycle no thread is waiting on (one detached across a re-exec). Past its
     lane's `ceiling_s` it is killed and recorded; a recorded cycle whose process is gone without
     recording is closed as an error. Returns whether it acted.
     """
@@ -1092,7 +1095,7 @@ def reap_overdue(lane: str) -> bool:
     return True
 
 def is_due(lane: str, cfg) -> bool:
-    """Is this lane DUE for a cycle? **Scheduling, never health** ( follow-on)."""
+    """Is this lane DUE for a cycle? **Scheduling, never health**."""
     if _cycle_running(_read_lane(lane)):
         return False                   # a cycle is running (perhaps detached across a re-exec) — never two
     d = derive_state(lane, cfg)

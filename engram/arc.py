@@ -28,7 +28,7 @@ def _parse_iso(value: str) -> datetime | None:
         parsed = datetime.fromisoformat(raw)
     except ValueError:
         return None
-    # a zone-less stamp is LOCAL time: the session close and the chain write `datetime.now.isoformat`.
+    # a zone-less stamp is LOCAL time: the session close and the chain write `datetime.now().isoformat()`.
     # Read as UTC it was right only on a UTC box.
     return parsed if parsed.tzinfo else parsed.astimezone()
 
@@ -132,8 +132,8 @@ def _completions(root: Path, session_id: str, limit: int = COMPLETED_CAP) -> lis
 
 
 def _open_anchors(root: Path, project: str, limit: int = 8) -> list[str]:
-    """Unresolved frame anchors — what this project still owes, NEWEST first, from the rebuild's open-
-    thread index.
+    """Unresolved frame anchors — what this project still owes, NEWEST first, from the rebuild's
+    open-thread index.
     """
     try:
         from engram.store import Store
@@ -266,12 +266,12 @@ def _merge_links(path: Path, names: list[str]) -> "Path | None":
 
 
 #: Produced by the WORK LANE after a session ends, so they can never exist for the arc just written.
-#: backfills them onto the arcs that came before.
+#: `backfill_derived_links` adds them to the arcs that came before.
 DERIVED_KINDS: tuple[str, ...] = ("frame", "thread")
 
 
 def backfill_derived_links(root: Path, project: str) -> list[Path]:
-    """give every arc OLDER than the newest a link to the frames/threads it produced."""
+    """Give every arc OLDER than the newest a link to the frames/threads it produced."""
     from engram import ids as _ids
     pages = Path(root) / "pages"
     if not pages.exists() or not project:
@@ -325,7 +325,7 @@ def refresh_links(root: Path, session_id: str, project: str) -> "Path | None":
         return None
     if _merge_links(path, settled) is None:
         return None
-    # a derived view is not optional. Nothing else rebuilds the superarc: only `write`
+    # a derived view is not optional. Nothing else rebuilds the superarc: only `write()`
     # and `cmd_arc` do, and the daemon never does, so a refresh that skipped this would leave the
     # page a session actually READS stale.
     from engram import superarc as _superarc
@@ -428,7 +428,7 @@ def owes_an_arc(root: Path, session_id: str) -> str:
 
 
 def _predecessor_arc(root: Path, project: str, session_id: str) -> "Path | None":
-    """The arc page of the session this one continues, or `None` ( clause F)."""
+    """The arc page of the session this one continues, or `None`."""
     from engram import session as _session
     from engram.chain import Chain
     from engram.store import Store
@@ -569,7 +569,7 @@ TOLD_ASK, TOLD_BLOCK = "ask", "block"
 
 
 def told(root: Path, session_id: str, form: str) -> bool:
-    """Has this session been given `form` whole? rule 3: the full form once a session, the short one after."""
+    """Has this session been given `form` whole? The full form once a session, the short one after."""
     from engram.sync import internal_store as _internal
     try:
         return form in ((_internal.read(root, _TOLD_KEY) or {}).get(session_id) or [])
@@ -581,8 +581,8 @@ def told(root: Path, session_id: str, form: str) -> bool:
 
 def forget_told(root: Path, session_id: str) -> None:
     """The session's context was compacted: what it was told whole is no longer in front of it, so each
-    form is said whole once more ( rule 3). Never raises: a record that stays means one short form too
-    many, and the short form still carries the call.
+    form is said whole once more. Never raises: a record that stays means one short form too many, and
+    the short form still carries the call.
     """
     from engram.sync import internal_store as _internal
 
@@ -637,7 +637,7 @@ def behind(root: Path, session_id: str) -> int:
 
 
 def written_and_current(root: Path, session_id: str) -> bool:
-    """has the AGENT accounted for this session's arc (`accounted_at`: it named `did`/`next`, or confirmed
+    """Has the AGENT accounted for this session's arc (`accounted_at`: it named `did`/`next`, or confirmed
     them), with nothing landed since (`behind`)? The once-a-session ask has nothing to ask such a
     session for.
     """
@@ -660,7 +660,7 @@ def notices_unanswered(root: Path, session_id: str) -> int:
 
 def _ask_state(root: Path, session_id: str) -> dict:
     """What the ask has said about THIS state of the arc — `{}` once the arc was written or confirmed since
-    (a newer `accounted_at` makes the old record mean nothing: the state starts over, 5).
+    (a newer `accounted_at` makes the old record mean nothing: the state starts over).
     """
     from engram.sync import internal_store as _internal
     try:
@@ -715,10 +715,9 @@ def notice(root: Path, session_id: str, project: str) -> str:
 
 
 def turn_ended(root: Path, session_id: str) -> None:
-    """2 — the Stop hook ran for this session: a WHOLE TURN has ended. Recorded only while an ask is
-    waiting for its answer, so a turn end with nothing asked writes nothing. It is what makes the
-    reminder due — and why a second prompt inside one turn is never asked again: no turn has ended
-    between the two.
+    """The Stop hook ran for this session: a WHOLE TURN has ended. Recorded only while an ask is waiting
+    for its answer, so a turn end with nothing asked writes nothing. It is what makes the reminder due —
+    and why a second prompt inside one turn is never asked again: no turn has ended between the two.
     """
     state = _ask_state(root, session_id)
     if "seen" in state and not state.get("turn"):
@@ -726,9 +725,9 @@ def turn_ended(root: Path, session_id: str) -> None:
 
 
 def block_asked(root: Path, session_id: str) -> None:
-    """4 — a Stop block has just asked for the arc, and A BLOCK IS ITS OWN ASK: it announces everything
-    that has landed, so the count of said asks starts over, the next prompt does not repeat it, and it
-    gets no reminder. Something new landing after it is asked for as always.
+    """A Stop block has just asked for the arc, and A BLOCK IS ITS OWN ASK: it announces everything that
+    has landed, so the count of said asks starts over, the next prompt does not repeat it, and it gets
+    no reminder. Something new landing after it is asked for as always.
     """
     counted = counted_since(root, session_id)
     seen = max([d.seq for d in counted] + [int(_ask_state(root, session_id).get("seen", -1))])
@@ -788,9 +787,9 @@ ASK_BUDGET_CHARS = 1400
 
 ARC_GATE_BUDGET_S = 20.0
 
-#: Emitted when the gate abandoned its refresh. 's reversal condition reads the COUNT of these
-#: (`telemetry.summary["arc_gate_degraded"]`), so recording without aggregating would leave the
-#: condition unmeasurable — which is indistinguishable from having forgotten it.
+#: Emitted when the gate abandoned its refresh. In normal operation these would say the budget is too
+#: tight, and that is read from their COUNT (`telemetry.summary()["arc_gate_degraded"]`):
+#: recording without aggregating would leave the condition unmeasurable, as if it had been forgotten.
 DEGRADED_EVENT = "arc-gate-degraded"
 
 #: How much of each slot the ask shows. Enough to recognise a stale draft, not enough to flood.
@@ -858,9 +857,9 @@ def draft(root: Path, session_id: str, project: str, finished=None, short: bool 
                         advisory=True)
         _since = 0
 
-    # clause 5 — what the model-only channel could NOT hand back. ⛔ A COUNT, never the
-    # sentences: this block renders in the USER's terminal, which is the volume removed, and
-    # the prose already has a channel that reaches the model and nobody else.
+    # what the model-only channel could NOT hand back. ⛔ A COUNT, never the
+    # sentences: this block renders in the USER's terminal, once flooded with text meant for the
+    # model, and the prose already has a channel that reaches the model and nobody else.
     _unsaid = 0
     try:
         from engram import lessons as _lessons
@@ -1020,7 +1019,7 @@ DERIVED_KEYS = ("session", "started", "ended", "shape", "produced", "at_write", 
 
 
 def carried(page: Path, project: str) -> dict:
-    """an UPDATE to an arc that exists carries its derived frontmatter forward VERBATIM instead of deriving
+    """An UPDATE to an arc that exists carries its derived frontmatter forward VERBATIM instead of deriving
     it again (`derive` was 22.8 s of a 69 s arc save). The fresh derivation runs in the background
     (`arc-derive`, drained by `pending.drain` through `refresh`). `_frontmatter` renders this form as it
     was written.
@@ -1069,7 +1068,7 @@ def write(root: Path, session_id: str, project: str, did: str | None = None,
     nudged_after = nudged_after or nudged_after_of(root, project, session_id)
     _named = {"did": did is not None, "next": next_ is not None}
     _state: tuple[dict, dict] | None = None
-    _inherited: "Path | None" = None           # clause F — the predecessor arc this one was seeded from
+    _inherited: "Path | None" = None           # the predecessor arc this one was seeded from
 
     def _page_state() -> tuple[dict, dict]:
         """The page as it stands: authored slots, and frontmatter. Read at most ONCE."""
@@ -1126,8 +1125,8 @@ def write(root: Path, session_id: str, project: str, did: str | None = None,
                 _sources[SOURCE_KEY[_slot]] = DERIVED
                 continue
         # ⛔ No candidate: the slot stays DECLARED ABSENT and carries NO tag. `""` from `source_in`
-        # must keep meaning *never written* — collapsing it into `derived` would lose
-        # at exactly the point this design touches.
+        # must keep meaning *never written* — collapsing it into `derived` would lose the declared
+        # miss at exactly the point this design touches.
         if _prior:
             _sources[SOURCE_KEY[_slot]] = _prior
     # `priority` and `priority_source` are a CLOSED SET each, refused at write. The

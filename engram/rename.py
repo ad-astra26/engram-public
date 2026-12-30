@@ -138,7 +138,7 @@ def _lines(path: Path):
 
 
 def _references(path: Path) -> set:
-    """Every name `path` links to — its `[[wikilinks]]` and any `links: [.]` line — streamed, never held."""
+    """Every name `path` links to — its `[[wikilinks]]` and any `links: [...]` line — streamed, never held."""
     refs: set = set()
     for line in _lines(path):
         if "[[" in line:
@@ -152,10 +152,10 @@ def _references(path: Path) -> set:
 
 
 def _split_head(path: Path):
-    """`(head, rest)`: the text before the frontmatter's closing fence — the first line after the first one
-    that starts with, as `text.partition(" ---")` split it — and an iterator over the rest, from that
-    fence on. `rest` is `None` when there is no such line (then `head` is the whole page). The head is
-    small; the rest is never held.
+    r"""`(head, rest)`: the text before the frontmatter's closing fence — the first line after the first one
+    that starts with `---`, as `text.partition("\n---")` split it — and an iterator over the rest, from
+    that fence on. `rest` is `None` when there is no such line (then `head` is the whole page). The head
+    is small; the rest is never held.
     """
     it = _lines(path)
     head = []
@@ -194,7 +194,7 @@ def _write_lines(path: Path, chunks, only_if=None) -> bool:
         atomic_write_stream(probe, _encoded(), private=True)
         if not only_if():
             return False
-        _portable_rename.replace(probe, path)   # staged-rename: published only if `only_if` still holds; same filesystem
+        _portable_rename.replace(probe, path)   # staged-rename: published only if `only_if()` still holds; same filesystem
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return True
@@ -281,7 +281,7 @@ def rename_many(store, pairs, *, into_existing: bool = False) -> dict:
         _alt = "|".join(re.escape(o) for o in sorted(olds, key=len, reverse=True))
         wiki = re.compile(r"\[\[(" + _alt + r")\]\]")
         fm = re.compile(r"(?m)(?<=[\[,\s])(" + _alt + r")(?=[\],\s]|$)")
-        # the head (up to the frontmatter's closing, as `partition("\n---")` split it) is small and held;
+        # the head (up to the frontmatter's closing `---`, as `partition("\n---")` split it) is small and held;
         # the body is STREAMED. With `links:` in the head, the list regex runs on the head and the wikilink one on the
         # body; without, the wikilink one runs on every line. Same rules, never the whole page in memory.
         head, rest = _split_head(path)

@@ -22,7 +22,7 @@ from engram.paths import atomic_write
 
 
 class AlreadyHeld(Exception):
-    """`run` was asked to start a daemon on a store another daemon already holds."""
+    """`run()` was asked to start a daemon on a store another daemon already holds."""
 
     def __init__(self, root: Path):
         super().__init__(
@@ -31,8 +31,8 @@ class AlreadyHeld(Exception):
 
 
 def _anchor_ok(store: Store) -> bool:
-    """The daemon's continuous full-rewrite check: the chains are still consistent with the externally-
-    anchored roots. True when nothing is anchored yet — no external commitment to violate.
+    """The daemon's continuous full-rewrite check: the chains are still consistent with the
+    externally-anchored roots. True when nothing is anchored yet — no external commitment to violate.
     """
     from engram.anchor import verify_against_anchor
     return verify_against_anchor(store)
@@ -59,11 +59,11 @@ def _default_falsifier_runner(claim_id: str) -> bool:
 
 def run_attestation_checks(store: Store, runner=None) -> int:
     """Re-run each LIVE `tested` attestation's registry falsifier; a red/missing result appends a `refute`
-    event and returns how many were refuted (the auto-runner). Verification is self-checking: a `tested`
-    claim that no longer holds is revoked by a NEW sealed event referencing the exact attestation
-    payload — never a silent pass, never a deletion. The derivation (`Store._derived_axes`,
-    `cli._real_attestations`) then drops the refuted attestation, so the page decays to `stale`.
-    `runner` is injected in tests; the daemon uses the real one.
+    event and returns how many were refuted. Verification is self-checking: a `tested` claim that no
+    longer holds is revoked by a NEW sealed event referencing the exact attestation payload — never a
+    silent pass, never a deletion. The derivation (`Store._derived_axes`, `cli._real_attestations`) then
+    drops the refuted attestation, so the page decays to `stale`. `runner` is injected in tests; the
+    daemon uses the real one.
     """
     runner = runner or _default_falsifier_runner
     chain = Chain(store.chain_path("attest"))
@@ -138,7 +138,7 @@ def confirm_commits(store: Store) -> dict:
 
 
 def derive_cross_refs(store: Store, min_projects: int) -> int:
-    """Auto-derive `cross-ref` attestations from the link graph (claim 7): a page independently linked by ≥
+    """Auto-derive `cross-ref` attestations from the link graph: a page independently linked by ≥
     `min_projects` DISTINCT projects earns a sealed `cross-ref` attestation (weight 2) carrying its
     corroboration ratio + the exact source set. Links from within ONE project are not independent, so a
     single-project cluster never qualifies. Each is a normal sealed/anchored attest event, consciously
@@ -175,7 +175,7 @@ def derive_cross_refs(store: Store, min_projects: int) -> int:
 def seal_changed(store: Store, chain: Chain) -> int:
     """Snapshot every page whose current whole-file hash is not yet in the chain; return how many were
     sealed. The snapshot binds the WHOLE FILE (frontmatter + body, `page_hash`) so a frontmatter edit is
-    captured too — a content snapshot, never an attestation ( claim 1).
+    captured too — a content snapshot, never an attestation.
     """
     sealed = 0
     already = chain.sealed_keys()
@@ -222,12 +222,12 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
     _slow_started = time.perf_counter()                     # the SLOW lane's real duration
     store = Store(root)
     store.harden()                                          # enforce owner-only perms every tick
-    # every step below runs inside a named stage, so a slow cycle says where its time went and a cycle
-    # killed at its ceiling says which stage it was in. A mark closes the stage before it.
+    # Every step below runs inside a named stage, so a slow cycle says where its time went and a cycle killed
+    # at its ceiling says which stage it was in. A mark closes the stage before it.
     from engram import lanes as _lanes_st
     _stages = _lanes_st.Stages(_lanes_st.SLOW)
     # 🚨 the daemon reclaims its OWN abandoned claims. It is the actor that claims records,
-    # so it is the actor that owes them a liveness contract — before this, `reclaim` ran only when a
+    # so it is the actor that owes them a liveness contract — before this, `reclaim()` ran only when a
     # human closed a session, and every daemon restart stranded the drain it was running.
     _stages.enter("queue-maintenance")
     from engram import queue as _queue_maint
@@ -273,7 +273,7 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
         _logs.swallowed("daemon", "measuring each op's output size", exc, advisory=False)
     _stages.enter("staging-sweep")
     from engram import partials as _partials
-    # 5 — AND the private home: `lane_state/`, `queue/`, `releases/` live there, and 3,339 abandoned lane-state
+    # AND the private home: `lane_state/`, `queue/`, `releases/` live there, and 3,339 abandoned lane-state
     # files sat in it because this swept the store alone. Each home separately, so one failing cannot hide the other.
     from engram import paths as _paths_home
     partials_swept, legacy_swept = 0, []
@@ -329,9 +329,9 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
     infra = _probes.confirm_infra(store)
     _stages.enter("commits")
     commits = confirm_commits(store)
-    # phase 6 — the DERIVED layer (wiki hubs; the arc is authored, and the session brief is gone). Rebuilt
+    # the DERIVED layer (wiki hubs; the arc is authored, and the session brief is gone). Rebuilt
     # every pass so a summary can never disagree with what it summarises; bounded by MAX_WIKI_PAGES
-    # because a synthesis that can write unboundedly is how turned 168 pages into 1,120.
+    # because a synthesis that can write unboundedly once turned 168 pages into 1,120.
     _stages.enter("synthesis")
     from engram import synthesis as _synth
     derived = _synth.synthesise(store, apply=True)
@@ -356,8 +356,6 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
         "digests_drained": drained,
         "stale_sockets_swept": swept,
         "rows_embedded": embedded,
-        # the gap, as a number: sessions whose material we can still re-distill, over all
-        # sessions ever digested. Anything below 1.0 is history a better distiller can never reach.
         "newly_sealed": newly_sealed,
         "refuted": refuted,
         "cross_refs": cross_refs,
@@ -365,8 +363,8 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
         **derived,
         "auto_atomized": len(auto_atomized),
         "merged": len(merged),
-        # 🚨 DEFECTS ONLY — an orphan is advisory, and the rule is the finding's (`linter.Defect
-        # advisory`), never a filter this caller has to remember. Counting every finding here made
+        # 🚨 DEFECTS ONLY — an orphan is advisory, and the rule is the finding's
+        # (`linter.Defect.advisory`), never a filter this caller has to remember. Counting every finding here made
         # `engram stats` say "lint defects 692" where `engram lint` said 27, on the same corpus.
         "lint_defects": sum(1 for d in defects if not d.advisory),
         "lint_advisories": sum(1 for d in defects if d.advisory),
@@ -415,11 +413,11 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
         from engram import logs as _logs
         _logs.swallowed("daemon", "deriving lane status", exc)
     status["queue_maintenance"] = out_maint
-    # and placed ABOVE the write for the reason the paragraph above records — the same
-    # field-never-reached-the-file mistake, one key along.
+    # The trace sweep's report, placed ABOVE the write: a key set after the status file is
+    # written never reaches the file.
     status["trace_maintenance"] = out_trace_maint
     status["partials_swept"] = partials_swept                  # above the write likewise
-    status["legacy_swept"] = len(legacy_swept)                 # 6: the old names, removed once
+    status["legacy_swept"] = len(legacy_swept)                 # the old names, removed once
     if out_trace_maint.get("swept"):
         logs.get("daemon").info(
             "swept %d session trace(s), %.1f MB — traces whose knowledge is captured or whose "
@@ -613,7 +611,7 @@ DRAIN_WAIT_S = 30.0
 
 
 def _drain_lanes(threads) -> None:
-    """Wait for the lane threads to return. 🚨: this waited out one cycle's ceiling, so every release paused
+    """Wait for the lane threads to return. 🚨 This waited out one cycle's ceiling, so every release paused
     EVERY lane for up to 16 min while a slow cycle finished. A thread now DETACHES its running cycle
     when `stop` is set (`lanes.run_cycle_fresh`) and returns within one poll; the cycle keeps running,
     and its recorded pid keeps the next daemon from overlapping it (`lanes.is_due`).
@@ -651,7 +649,7 @@ def _reexec(root: Path, interval: float | None) -> None:
 
 
 def run(root: Path, interval: float | None = None, max_ticks: int | None = None) -> int:
-    """Loop tick on a cadence. `max_ticks` bounds it (for tests); None = forever (watchdog/systemd)."""
+    """Loop tick() on a cadence. `max_ticks` bounds it (for tests); None = forever (watchdog/systemd)."""
     import select
 
     from engram.sync.auto import State as _SyncState
@@ -703,8 +701,8 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
         threading.Thread(target=_keepalive_loop, args=(root,),
                          daemon=True, name="engram-keepalive").start()
 
-    # 🧵 ONE THREAD PER LANE. Before this, `_run_due_lanes` was called only from inside
-    # `_wait_cadence` — the gap BETWEEN slow ticks — so a ~100 s `tick` blocked every other lane and
+    # 🧵 ONE THREAD PER LANE. Before this, `_run_due_lanes()` was called only from inside
+    # `_wait_cadence` — the gap BETWEEN slow ticks — so a ~100 s `tick()` blocked every other lane and
     # a 60 s lane provably missed cycles. Each lane now owns its own clock.
     from engram import lanes as _lanes
     lane_stop = threading.Event()
@@ -768,7 +766,7 @@ def run(root: Path, interval: float | None = None, max_ticks: int | None = None)
 
 
 def _maybe_fetch_notices(root: Path) -> None:
-    """pull the notice feed on its own cadence. The daemon owns this, not a hook."""
+    """Pull the notice feed on its own cadence. The daemon owns this, not a hook."""
     try:
         from engram import config as _config
         from engram.sync import notice_feed
@@ -779,7 +777,7 @@ def _maybe_fetch_notices(root: Path) -> None:
 
 
 def _maybe_sync(root: Path, store: Store, state) -> None:
-    """push if the store moved. Rides the wait loop the daemon already runs."""
+    """Push if the store moved. Rides the wait loop the daemon already runs."""
     from engram.sync import auto
     r = auto.sync_if_changed(root, state)
     if r and r.get("error"):
@@ -796,13 +794,13 @@ LANE_ERROR_BACKOFF_S = 30.0
 
 
 def _lane_loop(root: Path, lane: str, stop) -> None:
-    """ONE lane, on ITS OWN CLOCK, in its own thread — /."""
+    """ONE lane, on ITS OWN CLOCK, in its own thread."""
     from engram import config as _config, lanes as _lanes, logs as _logs
     log = _logs.get("daemon")
     while not stop.is_set():
         try:
             cfg = _config.load(root)
-            # SCHEDULING, not health ( follow-on). `derive_state` answers "should a human
+            # SCHEDULING, not health. `derive_state` answers "should a human
             # look?" and one of its verdicts is `wedged` — cycles landing on time over a queue
             # that will not move. Using it here made a wedged lane spawn a process every poll.
             if _lanes.reap_overdue(lane):                       # a cycle detached by a re-exec, past its backstop
@@ -827,7 +825,7 @@ def _lane_loop(root: Path, lane: str, stop) -> None:
 
 
 def _run_due_lanes(root: Path) -> None:
-    """Run the FAST and WORK lanes if their own periods have elapsed —"""
+    """Run the FAST and WORK lanes if their own periods have elapsed."""
     try:
         from engram import config as _config, lanes as _lanes
         cfg = _config.load(root)

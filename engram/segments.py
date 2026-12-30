@@ -62,14 +62,14 @@ PROSE_FLOOR_CHARS = 200
 
 
 def candidates(turns: list[tuple[str, str]], machine=None, floor: int = PROSE_FLOOR_CHARS) -> list[Segment]:
-    """every segment ( boundaries) in which the assistant wrote at least `floor` chars."""
+    """Every segment, as `segment` bounds them, in which the assistant wrote at least `floor` chars."""
     return [s for s in segment(turns, machine)
             if sum(len(t) for r, t in turns[s.start:s.end] if r == "assistant") >= floor]
 
 
 def segment_key(turns: list[tuple[str, str]], seg: Segment) -> str:
-    """a segment's identity that survives a re-render or a join: its opening user text plus its first 200
-    assistant chars, hashed. Turn INDICES do not survive ('s preview).
+    """A segment's identity that survives a re-render or a join: its opening user text plus its first 200
+    assistant chars, hashed. Turn INDICES do not survive.
     """
     import hashlib
     rows = turns[seg.start:seg.end]
@@ -93,7 +93,9 @@ def render(table: list[dict]) -> str:
 
 
 def token_estimate(table: list[dict]) -> int:
-    """What stage 2's input costs. The number is graded on."""
+    """The signature table's size in tokens, as `engram signature` prints it. The number that must scale
+    with the segment count, not with bytes.
+    """
     return len(render(table)) // CHARS_PER_TOKEN
 
 
@@ -124,7 +126,7 @@ def _slot_table() -> str:
         for k in _schema.distillable())
 
 
-#: 🔒 The kind list and slot table are DERIVED from `schema.distillable`. Hand-typed,
+#: 🔒 The kind list and slot table are DERIVED from `schema.distillable()`. Hand-typed,
 #: they offered the retired `frame` and never `deferred`/`memory`: 230 of 794 frames kept an engram.
 DRAFT_PROMPT = (
     "Below is the PROSE of one segment of a coding session — what was said, with tool output "
@@ -156,6 +158,18 @@ def draft(turns: list[tuple[str, str]], seg: Segment, llm_fn) -> dict | None:
     if not text.strip():
         return None
     return _parse_reply((llm_fn(DRAFT_PROMPT + text, "draft") or "").strip(), seg)
+
+
+def why_nothing(reply: "str | None") -> str:
+    """Why `_parse_reply` made no frame of this reply: a key of `frames.ATTEMPT_CAUSES`. `None` is a draft
+    that made no call because its segment held no prose.
+    """
+    if reply is None:
+        return "no-turns"
+    text = reply.strip()
+    if not text:
+        return "empty-reply"
+    return "model-said-none" if text.upper().startswith("NONE") else "unreadable-reply"
 
 
 def _parse_reply(reply: str, seg: Segment) -> dict | None:
@@ -209,7 +223,7 @@ REFINE_PROMPT = (
 
 def refine(turns: list[tuple[str, str]], seg: Segment, skeleton: dict, llm_fn, *,
            cap: int = 2000) -> dict | None:
-    """one call over the skeleton plus `cap` chars of prose (head + tail), not the full prose."""
+    """One call over the skeleton plus `cap` chars of prose (head + tail), not the full prose."""
     lines = [f"problem: {skeleton.get('problem') or '(not stated)'}",
              f"outcome: {skeleton.get('outcome') or '(not stated)'}",
              f"ruled_out: {' ;; '.join(skeleton.get('ruled_out') or []) or 'NONE'}"]
@@ -220,7 +234,7 @@ def refine(turns: list[tuple[str, str]], seg: Segment, skeleton: dict, llm_fn, *
 
 
 def skeleton_of(markers: list[dict], seg: Segment) -> dict:
-    """what the session marked inside `seg`: problem/outcome/ruled_out from its declared completions, and
+    """What the session marked inside `seg`: problem/outcome/ruled_out from its declared completions, and
     the engrams it saved there.
     """
     ms = [m for m in markers if seg.start <= m["turn"] < seg.end]
@@ -267,6 +281,7 @@ def run(turns: list[tuple[str, str]], llm_fn, *, max_frames: int = 25, machine=N
         reply = llm_fn(prompt, op)
         # `""` is the model client's FAILURE value; a reply the model wrote, even `NONE`, is not.
         _last["empty"] = not (reply or "").strip()
+        _last["reply"] = reply
         return reply
 
     cands = [s for s in candidates(turns, machine, floor) if segment_key(turns, s) not in judged]
@@ -282,6 +297,7 @@ def run(turns: list[tuple[str, str]], llm_fn, *, max_frames: int = 25, machine=N
     out: list[dict] = []
     done: list[str] = []
     failed = 0
+    nothing: dict[str, int] = {}                # why each candidate that made no frame made none
     deadline_stop = False
     for s in cands:
         if len(out) >= max_frames:
@@ -306,6 +322,7 @@ def run(turns: list[tuple[str, str]], llm_fn, *, max_frames: int = 25, machine=N
             if real + predicted > budget:
                 break
         refused_before = _llm.unavailable_count()
+        _last["reply"] = None
         if sk.get("problem") or sk.get("outcome"):
             f = refine(turns, s, sk, counted, cap=refine_cap)
         else:
@@ -313,7 +330,7 @@ def run(turns: list[tuple[str, str]], llm_fn, *, max_frames: int = 25, machine=N
         if f and sk.get("engrams"):
             f["engrams"] = sk["engrams"]
         if _llm.unavailable_count() > refused_before:
-            # 🚨 The endpoint REFUSED ('s class): this says nothing about the segment, so it is NOT
+            # 🚨 The endpoint REFUSED: this says nothing about the segment, so it is NOT
             # judged — recording it would skip it forever, and the next pass, making no call, would count an
             # empty attempt and retire the session. The pass stops: the next call would be refused too.
             break
@@ -327,5 +344,7 @@ def run(turns: list[tuple[str, str]], llm_fn, *, max_frames: int = 25, machine=N
         done.append(segment_key(turns, s))
         if f:
             out.append(f)
-    return {"frames": out, "judged": done, "remaining": len(cands) - len(done), **spent,
+        else:
+            nothing[why_nothing(_last["reply"])] = nothing.get(why_nothing(_last["reply"]), 0) + 1
+    return {"frames": out, "judged": done, "remaining": len(cands) - len(done), **spent, "nothing": nothing,
             "tokens_spent": max(0, _llm.TOKENS_TOTAL - _before), "deadline_stop": deadline_stop, "failed": failed}

@@ -8,7 +8,7 @@ from typing import NamedTuple
 from dataclasses import dataclass, field, replace
 
 from engram import schema
-#: `context` is bound as `context_store` because `advise`'s own first parameter is named `context`
+#: `context` is bound as `context_store` because `advise()`'s own first parameter is named `context`
 #: (the TEXT being judged) and would shadow the module inside the one function that needs it.
 from engram import context as context_store
 from engram.router import _idf, _index_rows, _tokens
@@ -27,7 +27,7 @@ CARD_TIP = ("ⓘ cards are facts — act on one or ignore it; ↪ walks to the s
 
 #: The summary may be truncated to make room for links, but never below this — a card with links and
 #: no summary cannot answer *"is this worth a detour?"*, which is the one question a card exists for.
-#: Below the floor, links yield instead ( stage 4/5).
+#: Below the floor, links yield instead.
 MIN_SUMMARY_BYTES = 40
 
 SILENCE_NO_INDEX = "no-index"                  # the store has no searched index — nothing CAN be offered
@@ -40,10 +40,10 @@ SILENCE_NOT_TOPICAL = "not-topical"            # matched only incidental prose, 
 SILENCE_TIED = "tied"                          # nothing was distinctively the answer
 SILENCE_UNKNOWN_CHECKPOINT = "unknown-checkpoint"  # a moment no schema entry declares — a WIRING fault
 SILENCE_OUT_OF_SCOPE = "out-of-scope"          # pages MATCHED, but none may surface at this moment
-SILENCE_ROW_DRIFTED = "row-drifted"            # the index row no longer matches the page ( stage 6)
+SILENCE_ROW_DRIFTED = "row-drifted"            # the index row no longer matches the page
 SILENCE_NO_PROJECT = "no-project"             # no session project: no scope to filter by
 SILENCE_CARDS_OFF = "cards-off"               # `config.advisor_cards` is off: nothing is selected
-SILENCE_FAILURE_UNMATCHED = "failure-unmatched"   # read a failure and no in-scope page quotes it
+SILENCE_FAILURE_UNMATCHED = "failure-unmatched"   # a failure was read and no in-scope page quotes it
 
 #: Below this many distinctive tokens a context is too short to judge (e.g. "fix it", "go on"): the
 #: floor is a ratio, so a 2-token context trivially hits 0.5 on one incidental match. Short prompts are
@@ -84,7 +84,7 @@ TIE_MARGIN = 0.95
 
 
 #: The built-in low-intent list. Deliberately tiny and literal — every entry is a phrase that refers
-#: to the conversation rather than to the store. Add here (or via `MUTED.add(.)`) as more surface.
+#: to the conversation rather than to the store. Add here (or via `MUTED.add(...)`) as more surface.
 MUTED = PhraseFilter((
     "fix it",
 ))
@@ -136,7 +136,7 @@ def search_terms(command: str) -> str:
             continue
         if not at_command:
             continue
-        binary = token.rsplit("/", 1)[-1]          # usr/bin/grep and grep are one declaration
+        binary = token.rsplit("/", 1)[-1]          # /usr/bin/grep and grep are one declaration
         if binary in _WRAPPERS or token.startswith("-") or _WRAPPER_VALUE.fullmatch(token):
             continue                   # a wrapper or its argument — still before the real command
         at_command = False             # THIS token is the command; anything after it is an argument
@@ -177,7 +177,7 @@ CHECKPOINT_MINIMUMS = {
 
 
 def eligible_kinds(checkpoint: str) -> frozenset[str]:
-    """Page kinds the advisor may CONSIDER at this moment — stage 1 (SCOPE)."""
+    """Page kinds the advisor may CONSIDER at this moment: the SCOPE stage."""
     return frozenset(schema.surfaces_at(checkpoint))
 
 #: Tokens that carry no topical signal. `router._tokens` already drops ≤3-char words; these are the
@@ -203,18 +203,18 @@ class Card:
     status: str = "provisional"
 
     links: tuple[str, ...] = ()
-    #: the fact and the door, filled by `advise` for the cards actually offered (`_card_facts`).
+    #: the fact and the door, filled by `advise()` for the cards actually offered (`_card_facts`).
     kind: str = ""
     face: tuple = ()          # ((slot, text), (slot, text)): the situation, then what to do
     because: str = ""         # why it fired: the terms matched, or the question it answered before
-    walk: str = ""            # the page's `session:`, first 8 — `engram_ask(session=.)` reaches that conversation
+    walk: str = ""            # the page's `session:`, first 8 — `engram_ask(session=...)` reaches that conversation
     walk_date: str = ""       # the page's `created:`
     answered: int = 0         # distinct earlier questions it answered — the `used` axis
     first: bool = False       # the session's FIRST card carries `CARD_TIP`, once
 
     def render(self, pull: str) -> str:
         """The card as the agent sees it mid-work."""
-        from engram.telemetry import BYTES_PER_TOKEN     # the ONE token proxy (no second one)
+        from engram.telemetry import BYTES_PER_TOKEN     # the ONE token proxy, no second one
 
         def _card(summary: str, links: list[str]) -> str:
             mark = {"provisional": " ⟨provisional⟩", "decayed": " ⟨DECAYED — reverify⟩"}.get(
@@ -237,9 +237,9 @@ class Card:
 
         overflow = len(_card(summary, links).encode("utf-8")) - budget
         if overflow > 0:
-            keep = max(0, len(summary.encode("utf-8")) - overflow - 1)   # 1 for the ellipsis
+            keep = max(0, len(summary.encode("utf-8")) - overflow - 1)   # -1 for the ellipsis
             summary = summary.encode("utf-8")[:keep].decode("utf-8", "ignore").rstrip() + "…"
-        return _card(summary, links) + (f"\n   {CARD_TIP}" if self.first else "")   # outside the budget
+        return _card(summary, links) + (f"\n   {CARD_TIP}" if self.first else "")   # the tip, outside the budget
 
 
 def _cut_text(text: str, nbytes: int) -> str:
@@ -253,7 +253,7 @@ def _cut_text(text: str, nbytes: int) -> str:
 
 
 def _render_fact(self, pull: str, budget: int) -> str:
-    """the card as the FACT and a DOOR::"""
+    """The card as the FACT and a DOOR."""
     mark = {"provisional": " ⟨provisional⟩", "decayed": " ⟨DECAYED — reverify⟩"}.get(self.status, "")
     (_s1, situation), (_s2, action) = self.face
     walk: list[str] = []
@@ -294,7 +294,7 @@ MAX_CARD_LINKS = 2
 
 def _expand(winner: str, kind_of: dict, rows_by_name: dict, ctx: set[str],
             idf: dict, n_rows: int, links_of: dict, strength: dict | None = None) -> tuple[str, ...]:
-    """The winner's links, RESOLVED and ordered — stage 4 (EXPAND)."""
+    """The winner's links, RESOLVED and ordered: the EXPAND stage."""
     # dangling ⇒ dropped; and only the rows it is HANDED (this project's) — `kind_of` spans every project,
     # so resolving against it let a card link to another project's page.
     resolved = [l for l in links_of.get(winner, ()) if l in kind_of and l in rows_by_name]
@@ -310,7 +310,7 @@ def _expand(winner: str, kind_of: dict, rows_by_name: dict, ctx: set[str],
 
 
 def _row_matches_page(store: Store, name: str, summary: str) -> bool:
-    """Does the index row still describe the page on disk? — stage 6."""
+    """Does the index row still describe the page on disk?"""
     path = store.pages_dir / f"{name}.md"
     if not path.exists():
         return False
@@ -355,7 +355,9 @@ def _projects_of_row(row: str) -> set[str]:
 
 
 class Considered(NamedTuple):
-    """ONE candidate as the ranker saw it — the components says must be recorded."""
+    """ONE candidate as the ranker saw it: the components it was ranked on, recorded with every advise
+    call.
+    """
 
     name: str
     score: float
@@ -397,18 +399,18 @@ class Verdict:
     card: Card | None
     reason: str = ""          # "" on an offer; one of the SILENCE_* slugs otherwise
     best_score: float = 0.0
-    #: The full offer set when `advise(., k>1)`. `card` stays the top one, so every existing
+    #: The full offer set when `advise(..., k>1)`. `card` stays the top one, so every existing
     #: caller is untouched. Ranking-only; `k=1` leaves this a 1-element list.
     cards: tuple = ()
-    #: WHICH interpretation produced this offer, when it came through the context layer — Q1 R4's
+    #: WHICH interpretation produced this offer, when it came through the context layer. A
     #: dispute is per-EDGE, so the caller that seals the offer needs the edge, not just the
     #: page. Empty on a fall-through offer: there is no edge yet, and nothing to dispute.
     via_interpretation: str = ""
     considered: tuple = ()
-    #: the shape of the call: rows seen, rows ranked, how many C5 excluded, the near-miss.
+    #: the shape of the call: rows seen, rows ranked, how many the dedup excluded, the near-miss.
     counts: dict = field(default_factory=dict)
 
-    #: WHICH pattern produced this offer, if one did (`E` decision 1(a)). The caller seals it
+    #: WHICH pattern produced this offer, if one did. The caller seals it
     #: into the offer event's third slot, and that sealed event is the ONLY place a pattern's evidence
     #: accumulates — nothing is ever written back to the pattern file.
     via_pattern: str = ""
@@ -541,7 +543,7 @@ def _decide(store: Store, context: str, project: str | None = None,
     scoped_out: list[str] = []      # rows stage 1 removed — needed only if we end up silent
     ranked: list[tuple[float, int, str, str, int]] = []
     best_below = 0.0        # the near-miss: highest score that did NOT clear the floor
-    excluded_hit = False    # did C5 dedup remove something that had actually matched?
+    excluded_hit = False    # did the dedup remove something that had actually matched?
 
     _keyrows: dict[str, str] = {}
     try:

@@ -1,4 +1,4 @@
-"""`thread` — the CROSS-SESSION unit. /,."""
+"""`thread` — the CROSS-SESSION unit."""
 from __future__ import annotations
 
 import re
@@ -76,7 +76,7 @@ def _arcs(root, project: str, starts: dict[str, str]) -> list[dict]:
     return out
 
 
-#: a finding id as a frame names it:,.
+#: a finding id as a frame names it.
 FINDING_ID = re.compile(r"\b[A-Z][A-Z0-9]{0,5}(?:-[A-Z][A-Z0-9]*)*-\d+\b")   # prefixes kept, single letters counted
 
 
@@ -96,7 +96,7 @@ def id_index(root, project: str) -> dict[str, set[str]]:
 def candidate_sessions(root, open_frame: dict, project: str, *, cfg: dict | None = None,
                        starts: dict[str, str] | None = None, arcs: list[dict] | None = None,
                        ids: dict[str, set[str]] | None = None) -> tuple[set[str], str]:
-    """The sessions whose frames may continue this open frame —. Deterministic, no model."""
+    """The sessions whose frames may continue this open frame. Deterministic, no model."""
     from engram import session as _session
     cfg = cfg or settings(root)
     starts = _session.started_at_all(root) if starts is None else starts
@@ -150,16 +150,16 @@ _GROUND_STOP = frozenset({"ruled", "tried", "that", "this", "with", "from", "wer
 
 
 def _ruled_out_of(head: str) -> list[str]:
-    """A frame's `ruled_out:` metadata, `;;`-separated. when it recorded none."""
+    """A frame's `ruled_out:` metadata, `;;`-separated. `[]` when it recorded none."""
     m = re.search(r"^ruled_out:\s*(.*)$", head.split("\n---", 1)[0], re.M)
     return [x.strip() for x in m.group(1).split(";;") if x.strip()] if m else []
 
 
 def veto(proposal: dict, members: list[dict], joined_from: str = "") -> list[str]:
-    """Reasons to REFUSE this thread's closure. means *nothing refused it* — never *approved*."""
+    """Reasons to REFUSE this thread's closure. `[]` means *nothing refused it* — never *approved*."""
     reasons: list[str] = []
     # an OPEN thread claims no closure, so rule 1 and rule 2's empty-path refusal do not apply to
-    # it ('s ruling: an open thread may have ruled nothing out yet). Everything else still binds.
+    # it (an open thread may have ruled nothing out yet). Everything else still binds.
     closed = proposal.get("status", "closed") != "open"
 
     # 1 · a member that never closed, and nothing in this thread supersedes it
@@ -201,7 +201,7 @@ def veto(proposal: dict, members: list[dict], joined_from: str = "") -> list[str
     return reasons
 
 
-#: PASS 5 · ASSEMBLE. Given ONE open thread and candidate frames from OTHER sessions, decide whether
+#: ASSEMBLE. Given ONE open thread and candidate frames from OTHER sessions, decide whether
 #: any of them continue it and — only if it genuinely closed — assemble the thread.
 ASSEMBLE = """You are deciding whether a piece of unfinished work was ever FINISHED — later in its OWN session, or in a later session.
 
@@ -386,7 +386,7 @@ def write_thread(root, project: str, proposal: dict, members: list[dict],
     return page
 
 
-#: Every way `assemble` can end —. `None` alone could not say WHICH, so 757 `assemble` calls
+#: Every way `assemble` can end. `None` alone could not say WHICH, so 757 `assemble` calls
 #: left no record of why 10 threads were all that ever formed. `UNAVAILABLE` is the one exit that is
 #: not an answer about the frame: no model, or an endpoint that refused.
 EXITS = ("unavailable", "no_candidates", "model_none", "single_member", "veto",
@@ -605,7 +605,7 @@ def _close(root, store, open_frame: dict, project: str, proposal: dict, cands: l
 
 
 def _closing_siblings(root, open_frames: list[dict]) -> list:
-    """the frames of an open frame's OWN session that may have CLOSED it, sent past the cut."""
+    """The frames of an open frame's OWN session that may have CLOSED it, sent past the cut."""
     want: dict[str, tuple[int, set[str]]] = {}
     for o in open_frames:
         ids = set(FINDING_ID.findall(f"{o.get('problem', '')} {o.get('outcome', '')}"))
@@ -692,7 +692,7 @@ def open_frames(store, project: str) -> list[dict]:
     """Every frame still carrying `unresolved:` — the anchors a thread can grow from."""
     out: list[dict] = []
     # in NAME order: `glob` returns the filesystem's order, and `sweep` breaks a tie between never-judged
-    # frames by this list's order, so which frame was in the judge's batch differed from machine to machine.
+    # frames by this list's order, so which frame was first in the judge's batch differed from machine to machine.
     for page in sorted(store.pages_dir.glob("frame-*.md")):
         head = _paths.read_frame_head(page)
         if project not in _projects_of(head):
@@ -717,7 +717,7 @@ def already_threaded(store, frame_name: str) -> bool:
 
 
 def _open_thread_holding(store, names: set[str]) -> "Path | None":
-    """the OPEN thread that already holds any of `names`, or `None`."""
+    """The OPEN thread that already holds any of `names`, or `None`."""
     for p in store.pages_dir.glob("thread-*.md"):
         head = _paths.read_frontmatter(p).split("\n---", 1)[0]
         if not re.search(r"^status:\s*open\s*$", head, re.M):
@@ -730,7 +730,7 @@ def _open_thread_holding(store, names: set[str]) -> "Path | None":
 
 
 def merge_into(root, project: str, proposal: dict, members: list[dict], evidence: list[str]) -> "Path":
-    """write the thread, GROWING the open thread it continues when there is one."""
+    """Write the thread, GROWING the open thread it continues when there is one."""
     from engram import rename as _rename
     from engram.store import Store
     store = Store(root)
@@ -781,7 +781,7 @@ def sweep(root, project: str, llm_fn=None, cap: int = 3, stats: dict | None = No
 
     def _judged(name: str) -> tuple[str, str]:
         head = _paths.read_frame_head(store.pages_dir / f"{name}.md").split("\n---", 1)[0]
-        m = re.search(r"^judged:\s*([0-9a-f]{16})\s+(\S+)(?:\s+\S+)?\s*$", head, re.M)
+        m = re.search(r"^judged:\s*([0-9a-f]{16})\s+(\S+)(?:\s+\S+)?\s*$", head, re.M)   # third field: the verdict
         return (m.group(1), m.group(2)) if m else ("", "")
 
     fresh = [f for f in open_frames(store, project) if not already_threaded(store, f["name"])]

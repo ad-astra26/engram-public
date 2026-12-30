@@ -16,7 +16,7 @@ from pathlib import Path
 DEFAULT_BASE_URL = "https://ollama.com/v1"
 BASE_URL = os.environ.get("ENGRAM_LLM_BASE_URL", DEFAULT_BASE_URL)
 
-#: Estimated tokens (~4 B/token) the LAST complete call cost — the EXTERNAL LLM spend a runner pays.
+#: Estimated tokens (~4 B/token) the LAST complete() call cost — the EXTERNAL LLM spend a runner pays.
 #: A caller resets it to 0, runs an op, then reads it to log the honest cost (net of our own spend).
 LAST_TOKENS = 0
 
@@ -71,7 +71,7 @@ def _env_key(store_root: Path | None = None) -> "tuple[str, str] | None":
 
 
 def key_only_in_environment(store_root: Path | None = None) -> bool:
-    """is the key this process found in its ENVIRONMENT and in no file? Then the background worker, which
+    """Is the key this process found in its ENVIRONMENT and in no file? Then the background worker, which
     the system starts and which makes nearly all the calls, has none: a variable exported in a shell
     stays in that shell.
     """
@@ -368,8 +368,8 @@ def adoptions(store_root: Path | None = None) -> dict[str, str]:
 
 def parse_model_id(mid: str) -> tuple | None:
     """`(family, version, variant words, size)` — `deepseek-v4.1-flash` → (`deepseek|v`, (4, 1),
-    (`flash`)); `gemma4:31b` → (`gemma|`, (4), `31b`). `None` when the name carries no version (`gpt-
-    oss:20b`).
+    (`flash`,), ``); `gemma4:31b` → (`gemma|`, (4,), (), `31b`). `None` when the name carries no version
+    (`gpt-oss:20b`).
     """
     name, _, tag = mid.partition(":")
     size = tag if re.fullmatch(r"\d+(\.\d+)?[bm]", tag or "") else ""
@@ -555,7 +555,7 @@ def effort_for(model: str, level, store_root: Path | None = None) -> str:
 
 
 def _model_for(op: str, store_root: Path | None = None) -> str:
-    """The model this OP runs on — its declared tier, resolved (the per-op seam is 's)."""
+    """The model this OP runs on, asked per op: its declared tier, resolved."""
     return resolve(_tier_of(op), store_root)
 
 
@@ -567,10 +567,10 @@ def provider_status(store_root: Path | None = None) -> dict:
         "key_source": _key_source(store_root),
         "base_url": _base_url(store_root),
         # no per-op lookup here. This read `_model_for("select", …)` for an `extraction_model` key
-        # nothing consumed; `select` was retired by, so each status read logged an ERROR — 3,796 in a week.
+        # nothing consumed; the `select` op is retired, so each status read logged an ERROR — 3,796 in a week.
         "model": _model(store_root),
-        # 🔑 The secrets file is named EVEN WHEN ABSENT — that is 's actual demand. A generic
-        # path a user is never told about fails the same way a box-specific one does.
+        # 🔑 The secrets file is named EVEN WHEN ABSENT: a newcomer who has no such file needs the hint.
+        # A generic path a user is never told about fails the same way a box-specific one does.
         "looked_in": [f"env {ENV_KEY}",
                       f"env {OLLAMA_ENV_KEY} ({OLLAMA_ENV_KEY_RULE})",
                       str(machine_secrets_path()),
@@ -598,8 +598,8 @@ OP_OUTPUT_CHARS: dict[str, int] = {
     "wiki": 10_000,
     "assemble": 14_000,
     "command": 11_000,
-    "dispute": 200,        # ONE WORD. 's original case, and it must stay small: a slow model
-                           # may not stall the lane on a verdict.
+    "dispute": 200,        # ONE WORD: the verdict a short timeout was first set for. It must stay
+                           # small: a slow model may not stall the lane on a verdict.
 }
 
 
@@ -695,7 +695,9 @@ _CALL_READS = ("config.toml", OUTPUT_SIZES_FILE)
 
 
 def harness_store(key_source: Path | str | None = None) -> Path:
-    """(option b)."""
+    """The `store_root` a measurement harness passes to `complete`: its own, never the store the product
+    runs on.
+    """
     from engram import config as _config, paths
     src = Path(key_source) if key_source is not None else _config.default_store()
     root = paths.private_home() / HARNESS_STORE
@@ -766,7 +768,7 @@ def _failure_kind(exc: BaseException) -> str:
 
 
 def outage_since(store_root: Path | None, since_iso: str) -> bool:
-    """Could the model not be reached during a window that began at `since_iso`? — what the work lane asks."""
+    """Could the model not be reached during a window that began at `since_iso`? What the work lane asks."""
     try:
         from engram import spend as _spend
         _root = store_root
@@ -809,7 +811,7 @@ REVERIFY_AFTER_S = 900.0
 
 
 def reverify(store_root: Path | None = None) -> str | None:
-    """re-check a STALE failed status with ONE declared `verify` call. Returns the new `reachable`, or
+    """Re-check a STALE failed status with ONE declared `verify` call. Returns the new `reachable`, or
     `None` when nothing was re-checked (no status, an `ok` one, or a failure younger than
     `REVERIFY_AFTER_S`).
     """
@@ -884,7 +886,7 @@ _SCOPE: "contextvars.ContextVar[dict | None]" = contextvars.ContextVar("llm_scop
 
 @contextlib.contextmanager
 def availability_scope():
-    """Collect whether any `complete` inside this block met an UNAVAILABLE endpoint."""
+    """Collect whether any `complete()` inside this block met an UNAVAILABLE endpoint."""
     seen = {"unavailable": 0, "why": ""}
     token = _SCOPE.set(seen)
     try:
@@ -932,6 +934,17 @@ def _holds(store_root: Path | None) -> dict:
     except (OSError, ValueError):              # silent-ok: no file or an unreadable one — nothing stands, the function is asked
         return {}
     return got if isinstance(got, dict) else {}
+
+
+def _not_sent(why: str) -> str:
+    """What `complete` answers when the call was NOT SENT because something on this machine said no: the
+    day's budget, the operator's own function, a refusal of it that still stands. The caller's
+    `availability_scope` is told, as it is when the endpoint refuses: an empty answer nobody was asked
+    for is no verdict on the record being worked on, so it costs that record no attempt and is no error
+    of the model's.
+    """
+    _note_unavailable(why)
+    return ""
 
 
 def held(store_root: Path | None, purpose: str, door: str | None = None) -> dict | None:
@@ -1068,13 +1081,13 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
         from engram import logs as _logs
         _logs.swallowed("llm", f"daily token budget exhausted ({_spend.today(_root):,} spent) — "
                                "raise `llm_tokens_per_day` to allow more", None, advisory=True)
-        return ""
+        return _not_sent("the day's token budget is spent")
     # resolved ONCE. The wire and the telemetry row must never disagree about which
     # model was billed — `llm.py` already carries the scar of exactly that split on token counts.
     try:
         _resolved_model = model or _model_for(op, store_root)
     except ModelUnavailable as exc:
-        # →: no candidate served and no same-line successor — a CONFIGURATION fault, handled exactly
+        # no candidate served and no same-line successor — a CONFIGURATION fault, handled exactly
         # like a gone model: never an attempt, never a verdict, loud on the card.
         _note_unavailable(str(exc))
         _record_call(store_root, "failed", f"ModelUnavailable: {exc}", op=op, kind="gone", gone=True)
@@ -1101,9 +1114,10 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
     _door = _config.load(_root).llm_before_call
     if _door:
         _purpose = OP_PURPOSE.get(op, "")
-        if held(store_root, _purpose, _door):
+        _standing = held(store_root, _purpose, _door)
+        if _standing:
             # it refused a call of this purpose a moment ago. Not asked again while that stands, not sent.
-            return ""
+            return _not_sent(f"the function in `llm_before_call` refused: {_standing.get('reason')}")
         try:
             _refusal, _after = _ask_before_call(_door, op=op, model=_resolved_model,
                                                 tokens_in=max(1, len(prompt) // 4), tokens_out=_cap)
@@ -1114,7 +1128,7 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
                                                f"not sent: {exc}", op=op, kind=BEFORE_CALL_KIND)
             from engram import logs as _logs
             _logs.swallowed("llm", f"{op} call — not sent, `llm_before_call` could not be asked", exc, advisory=False)
-            return ""
+            return _not_sent(f"the function in `llm_before_call` could not be asked: {exc}")
         if _refusal is not None:
             # A refusal is the operator's limit doing its work, like the day's budget above: nothing sent, nothing
             # recorded against the model.
@@ -1122,7 +1136,7 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
             _logs.swallowed("llm", f"{op} call refused by the function in `llm_before_call` — {_refusal}", None,
                             advisory=True)
             _hold(store_root, _purpose, _refusal, _door)        # it stands; the next calls do not ask again
-            return ""
+            return _not_sent(f"the function in `llm_before_call` refused: {_refusal}")
         _used = _told_once(_after)
     payload = json.dumps(_body).encode()
     global LAST_TOKENS, TOKENS_TOTAL
@@ -1204,7 +1218,7 @@ def complete(prompt: str, *, temperature: float | None = None, timeout: int | No
 
 def _post(base_url: str, key: str, payload: bytes, timeout: int) -> dict:
     """The one network call in the package. Split out so a test can intercept THE BOUNDARY rather than
-    patching `urllib` internals — and so `complete` reads as: check budget, post, record.
+    patching `urllib` internals — and so `complete()` reads as: check budget, post, record.
     """
     req = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions", data=payload, method="POST",

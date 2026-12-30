@@ -170,7 +170,7 @@ def _op_similar(root: Path, args: dict) -> object:
 
 
 #: The daemon's ONE model instance. Loaded lazily on first use rather than at startup: a `minimal`
-#: profile never touches it, so a default install pays none of the 155 MB ( gates heavy features
+#: profile never touches it, so a default install pays none of the 155 MB (heavy features are gated
 #: by CHOICE, not by whether a dependency happens to exist).
 _MODEL = None
 _MODEL_TRIED = False
@@ -214,7 +214,7 @@ def _op_advise(root: Path, args: dict) -> object:
 
 @op("advisor-down", "a hook could not reach the advisor process — heal it or declare FATAL")
 def _op_advisor_down(root: Path, args: dict) -> object:
-    """across the process boundary."""
+    """The daemon fails loud, across the process boundary too."""
     from engram import advisor_server as _adv
     from engram import logs as _logs
 

@@ -1,4 +1,4 @@
-"""THE EXIT CODES ENGRAM OWNS — declared once, so an error message is readable (` §E`)."""
+"""THE EXIT CODES ENGRAM OWNS — declared once, so an error message is readable."""
 from __future__ import annotations
 
 from dataclasses import dataclass
