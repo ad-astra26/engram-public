@@ -32,12 +32,14 @@ Everything else below is a command you run in a shell; it has no tool.
 |---|---|
 | *"has this been solved before?"* — before re-deriving, reading a big file, grepping wide | **`engram_ask`**, the task in your own words |
 | *"I want to read that page"* — any `[[name]]` you see | **`engram_ask`**, the name: it opens the page (section 2) |
+| *"I know what kind of answer I want, or whose"* — where something is, what was decided, this project only | **`engram_ask`** with `kinds` and/or `project` (section 2) |
 | *"I just learned something a later session would work out again"* | **`engram_save`** — section 3 picks the kind |
 | *"a page already says this, and needs adding to or correcting"* | **`engram_extend`**`(page="<name>", slots={"<slot>": "<text>"})` appends the text to that slot (in a shell: `engram extend <page> --<slot> '<text>'`) |
 | *"where were we, and what is owed?"* | the session card (section 4) |
 | *"engram is asking me for the arc"* | **`engram_arc_so_far`** (section 4) |
 | *"another session is live here and I am about to edit"* | **`engram_work_claim`** (section 4) |
 | *"is another session working here?"* | `engram work-list --project <project>` |
+| *"a page is no longer true, or a newer page replaced it"* | `engram retire <page> --reason '<why>'`, with `--by <newer page>` when one replaced it. The page leaves recall; it is moved, never deleted, and `--undo` brings it back |
 | *"recall found nothing useful"* | `engram missed "<query>"` |
 | *"an advisor card changed what I did"* | `engram used <page>` |
 | *"is engram itself healthy?"*, or a `🚨 ENGRAM FAULT` line | `engram doctor` |
@@ -66,6 +68,19 @@ Everything else below is a command you run in a shell; it has no tool.
    One answer holds about 12,000 characters. Nothing is dropped silently: what an opened answer does
    not print, it names. On a question, `engram_ask`'s `text=true` (`--text` in a shell) adds the cited pages' own
    text, as far as one answer holds.
+   **Narrow a question when you know what you are looking for.** By default a question reaches every
+   project, and the strongest matches take the places, whatever they are. Two filters change what
+   competes, so the page you want is not pushed out by stronger matches of another sort:
+   - `kinds` — `["infra"]` for where something is (a host, a port, a path), `["decision", "deferred"]` for
+     what was settled or left, `["gotcha", "fix"]` for what went wrong before, `["command"]` for how to run it.
+   - `project` — a project's name, `here` for the project of this folder, `box` for what is true of this
+     machine whatever project wrote it. `all` is the default.
+
+   Both together: `engram_ask(query="disk is full", kinds=["infra"], project="box")`; in a shell,
+   `engram ask "disk is full" --kind infra --project box`. An answer that is not what you wanted is the
+   moment to narrow, before you rephrase: when more matched than fit, its `↳ not it?` line names the kinds
+   and the projects of the next candidates, so you can see which filter has something behind it. A filter
+   nothing matches returns nothing, never the whole store, and the answer says the filter did it.
 3. **Weigh what you read.** A page records what a session concluded. Sealing it to a hash chain proves
    it was not altered since, never that it is true. Check it against the code before you rest anything
    load-bearing on it; when they disagree the code wins, and you append the correction to the slot it

@@ -1022,6 +1022,21 @@ def judge_frame(root: Path, frame_page: Path, project: str, llm_fn=None, stats: 
 #: deleted: a frame someone turns out to need is moved back.
 RETIRED_DIR = "retired"
 
+
+def keep_in_retired(root, src: Path) -> Path:
+    """Move `src` to `retired/` under its own file name, bytes unchanged, and say where it is. The ONE way
+    a page gets there. `retired/<name>.md` is always the page that left LAST under that name: an older
+    copy kept there with other bytes is first moved beside it, under its own content hash. So nothing is
+    written over, and bringing a name back brings back what left last.
+    """
+    import hashlib
+    gone = Path(root) / RETIRED_DIR / src.name
+    gone.parent.mkdir(parents=True, exist_ok=True)
+    if gone.exists() and (older := gone.read_bytes()) != src.read_bytes():
+        _portable_rename.replace(gone, gone.with_name(f"{src.stem}.{hashlib.sha256(older).hexdigest()[:8]}{src.suffix}"))   # move-ok: kept beside
+    _portable_rename.replace(src, gone)   # move-ok: retired, never deleted
+    return gone
+
 _FRAME_REF = re.compile(r"frame-[A-Za-z0-9_-]+")
 
 
@@ -1058,8 +1073,6 @@ def retire_over_bound(root, *, apply: bool = False) -> list[str]:
             continue
         out.append(name)
         if apply:
-            dst = Path(root) / RETIRED_DIR / p.name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            _portable_rename.replace(p, dst)   # move-ok: retired, never deleted
+            keep_in_retired(root, p)
     return out
 

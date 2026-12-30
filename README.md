@@ -52,7 +52,7 @@ Engram is built around both problems:
 - **The right page arrives at the right moment.** With advisor cards on (`engram config-set advisor_cards true`;
   they are off unless you turn them on), Engram offers a page while you work when the question you are on
   matches one. When a question misses and is answered another way, the question is recorded against the
-  page — so the next one in those words finds it.
+  page (this step needs a model) — so the next one in those words finds it.
 - **Recall reads the index first.** `engram ask` opens only the pages that answer, and reads at least
   **50% fewer bytes** than `grep` prints for the same question (measured on a real store, no model). A new store
   of a few pages shows no saving yet.
@@ -89,7 +89,8 @@ assumed. Then **restart Claude Code**.
 
 Update with `engram update`: it shows what changes, asks, and re-runs the installer. Your pages are kept; when a
 release changes the store's format, the store is migrated after a verified backup. `engram update --to vX.Y.Z`
-installs a named release, which is also how to go back.
+installs a named release, which is also how to go back; if the release you leave migrated your store, restore the
+snapshot taken before that upgrade first. After an update, fully quit and reopen Claude Code.
 
 Full guide: [Getting started](docs/getting-started.md).
 

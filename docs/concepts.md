@@ -146,6 +146,11 @@ has fields it must fill, because a vague note is never found again:
 | **decision** | the verdict, and what would reverse it | the question you would ask before repeating it |
 | **memory** | one durable fact, and the session it came from | the fact |
 | **command** | what you were trying to do, and the command that worked | the intent |
+| **infra** | a question about your setup as it is asked, and the literal answer (a port, a path, a host) | the question |
+| **deferred** | what was left unbuilt, why that is safe today, and the condition that makes it due | what you are about to build |
+
+Two more kinds are not in this table: `secret`, a credential whose value is kept encrypted, and `arc`, a
+session's hand-over note.
 
 There is one door for all of them — `engram save <kind>` on the command line, `engram_save` for your
 agent — and it fills in everything that can be derived (name, date, project, provenance), so the author
@@ -178,8 +183,9 @@ way, the question is recorded against that page (with the model on), so the next
 those words finds it directly. That is how a question about a "secret scanner" reaches a page about a
 "credential scanner".
 
-`engram ask` searches every project and says whose each page is. The pages offered while you work come
-from this project only, unless you widened a page to the whole machine with `engram scope`.
+`engram ask` searches every project and says whose each page is; `--project` narrows a question to one. The
+pages offered while you work come from this project only, unless you widened a page to the whole machine with
+`engram scope`.
 
 ---
 

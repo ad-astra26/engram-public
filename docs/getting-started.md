@@ -63,6 +63,9 @@ engram update --to vX.Y.Z  # installs a named release, which is also how to go b
 
 Your pages are kept: before the new version takes over, the installer takes a verified backup of your store, and it
 migrates the store when the new version needs it. With no terminal to ask in, `engram update` needs `--yes`.
+After an update, fully quit and reopen Claude Code: the tools, the hooks and the skill are read when a session
+starts. Going back to a release from before a store migration needs the snapshot taken before that upgrade
+restored first ([when something is wrong](setup.md#when-something-is-wrong)).
 
 To remove Engram, close Claude Code and run the uninstall command for your system. It keeps your store:
 
@@ -82,7 +85,7 @@ irm https://engram.is/uninstall.ps1 | iex             # Windows
 2. **Check that everything is green:** `engram doctor` prints one line per part. Within about five minutes of installing,
    the `daemon` line reads *capture working · model work working · upkeep working* — the background worker started by
    itself (a systemd service or a cron line on Linux and macOS, a Scheduled Task on Windows). On a brand-new store a few
-   lines say there is *nothing to measure yet*; that is expected.
+   lines say that nothing is measured or recorded yet; that is expected.
 
    **On a machine with neither systemd nor cron** (a plain container, WSL without systemd) nothing starts the worker
    by itself, so `engram init` starts it at once and the start of each coding session starts it again; `engram init`
@@ -115,7 +118,7 @@ Open Claude Code in any project and work as usual. Engram runs in the background
   agent first calls one of Engram's tools. Neither is a fault: a fresh store fills as you work, and you
   do not need to seed it by hand.
 - **While you work**, after a shell command fails with an error that one of this project's pages quotes, Engram
-  hands that page to your agent. Offering pages at each prompt and before each command is one setting, off by
+  names that page to your agent. Offering pages at each prompt and before each command is one setting, off by
   default: `engram config-set advisor_cards true`.
 - **When a session ends**, Engram captures it as a page. If a session crashes, it is recovered the next
   time one starts.
@@ -150,12 +153,13 @@ Ask in plain language — the words of your problem, not the words of the answer
 engram ask "my push keeps getting blocked by the secret scanner"
 ```
 
-You get back the pages that answer, each with a one-line label. Add `--text` to read them. Check the
+You get back the pages that answer, each with a one-line label. Add `--text` to read them, or ask for one by
+its name. Check the
 health of the store any time:
 
 ```bash
 engram doctor      # every part of the install, one line each
-engram lint        # broken links and orphan pages in the store
+engram lint        # links to missing pages; as advice: orphan pages, links to retired pages
 ```
 
 ---

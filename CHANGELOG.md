@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.3.13 — a question can be narrowed to one project, and from the tool too; a page that is no longer true can be retired; an answer names only the pages it cites
+
+After this update, fully quit and reopen Claude Code: the tool descriptions and the skill are read when a session
+starts.
+
+**Asking**
+
+- **A question can be narrowed to one project, and the tool can narrow too.** New on the command line:
+  `engram ask "<question>" --project <name>` keeps only one project's pages: its name, `here` for the project of the
+  folder you are in, `box` for the pages scoped to this machine. `all`, every project, is the default. `--kind <kind>`
+  was there already. New in the tool: `engram_ask(kinds=[...], project="...")`; until now the tool could not narrow
+  at all. A filter changes which pages compete, so the places it frees are filled with pages that pass it. A name
+  that is no known project is refused with the names there are, and `here` is refused in a folder that is no project.
+- **An answer says when narrowing would help.** When more pages matched than the answer has places, a line
+  `↳ not it?` under the answer names the kinds and the projects of the pages ranked next, and how to reach them: the
+  command's option and the tool's parameter. An answer a filter left empty says that the filter did it.
+- **An answer names only the pages it cites.** The line `↳ also answered with:` under a cited page is gone. It named
+  pages that had been cited in the same answer as that page for other questions, so it knew nothing of the question
+  being asked. Even limited to pages that had shared two earlier questions, on 25 questions asked on our own store
+  that line made up 33 of the 233 lines printed, and 88 of 286 when the questions were narrowed with
+  `--project box`. (Until this release the command line printed it; the tool never did.)
+
+**Retiring a page**
+
+- **`engram retire <page> --reason "<why>"` takes a page that is no longer true out of the answers.** The page moves
+  to the store's `retired/` folder with its bytes unchanged and the reason is sealed in the log. With
+  `--by <newer page>` the links to it lead to the page that replaces it, and the log records which page that is.
+  `--undo` brings the page back; links that `--by` moved stay on the newer page. On the machine that holds the
+  retired copy, opening the page by its name (`engram ask <page>`) says when and why it was retired and what
+  replaced it; the `retired/` folder itself is not synced.
+- **A retired or merged page stays away on a store that syncs** (sync is not released yet; this is for when it
+  is). A pull wrote every page the device did not have, so
+  a page that one device had merged into another page came back with the next pull, and a retired one would have.
+  The pull now reads the log first: it does not write such a page again, and it moves out the copy of a page that
+  another device retired. A page saved and sealed under that name again after the retirement is kept.
+- `engram lint` reports a link to a retired page that nothing replaced as a retired link, which is no defect. It
+  reads the retirement from the log, so a device that never held the page says the same.
+
+**Settings**
+
+- **`engram config-unset <key>` removes one line of a config file.** A setting that a release retired is ignored
+  with a warning until its line is gone; until now the line had to be removed by hand. The command
+  removes the line from the store's `config.toml` and from the machine's own config file, wherever it is set, and
+  changes no other byte. It works on a top-level key.
+- **The settings `site_origin` and `site_host` are retired.** They belonged to a check of our own web site that was
+  part of the published package and could work only in our repository. The check, its row in `engram doctor` and the
+  two settings are gone from the package; if a config file of yours sets one, the store's or the machine's own,
+  engram says so and names the command above. With the check gone, `engram release` no longer keeps the install
+  scripts in each release folder, as 0.3.12 had begun to.
+
+**The log**
+
+- **A failure that came with no error is logged as what was reported.** Some failures have no exception to show, for
+  example a model that returned nothing. Their log line ended `NoneType: None`; it now reads `reported:` and what
+  happened.
+
+**Updating and the documentation**
+
+- **Going back to an older release: the order is said right.** When the release you name with `engram update --to`
+  is older than your store's format, engram told you to restore the backup from before the upgrade after installing
+  that release. The installer refuses to install while the store is in a newer format, so the backup is restored
+  first; the message says so now.
+- **The documentation was read whole against the code.** Corrected: what the session-start hook shows, the `judge`
+  example, and what `engram doctor` reports. New in the guides: `engram missed`, `engram title`, opening a page by
+  its name, `engram doctor <name>`, the `given-up` row, what `config-unset` is for, and the `declared` project
+  setting.
+
 ## 0.3.12 — a spent model limit no longer makes engram give up on a session; what it gave up on says why and can be tried again
 
 Nothing to do after this update.

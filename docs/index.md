@@ -35,9 +35,9 @@ at all.
 - **Carries continuity.** Each session ends with a short note on what it was about and what to do next;
   the next session in that project opens with it, along with anything still owed.
 - **Offers pages while you work.** After a shell command fails with an error that one of this project's pages
-  quotes, Engram hands that page to your agent. Offering pages at each prompt and before each command — before
+  quotes, Engram names that page to your agent. Offering pages at each prompt and before each command — before
   the mistake, not after — is one setting, off by default: `engram config-set advisor_cards true`.
-- **Recalls index-first.** `engram ask` reads a small index, opens only the pages that answer, and cites
+- **Recalls index-first.** `engram ask` reads its indexes, opens only the pages that answer, and cites
   them — at least 50% fewer bytes than `grep` prints for the same question.
 - **Is honest about trust.** Every page's trust is worked out from evidence each time it is read, and
   everything is sealed in a hash chain. Anchoring that chain to Bitcoin is optional and off by default; it
@@ -51,11 +51,12 @@ at all.
 $ engram ask "my push keeps getting blocked by the secret scanner"
 [[pushing-a-branch-while-the-credential-scanner]] · gotcha · myapp — pushing a branch while the credential scanner pre-push hook is installed
 (1 citations · 1758 bytes read)
+  ↳ nothing here answered it?  engram missed "my push keeps getting blocked by the secret scanner"
 ```
 
 The page was written in different words than the question, and it is found anyway. Most of the time you
 will not type this at all: once Engram is wired into Claude Code it works in the background — opening
-each session with where you left off, and, when a command fails, handing your agent the page that quotes its error.
+each session with where you left off, and, when a command fails, naming to your agent the page that quotes its error.
 
 ---
 

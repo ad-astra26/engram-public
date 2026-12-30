@@ -23,8 +23,9 @@ Run `engram <command> -h` for the options on any of them.
 | `extend` | refine an existing page in place — append to one of its slots |
 | `atomize` | split a coarse page into focused atoms |
 | `rename` | rename a page, keeping its sealed history and inbound links |
+| `retire` | take a page that is no longer true out of recall: moved, never deleted |
 | `title` | write the label every surface shows for a page; "" clears it |
-| `scope` | set where a page applies beyond its projects: project | box | host:<name> |
+| `scope` | set where a page applies beyond its projects: project, box or host:NAME |
 | `suggest-links` | propose latent links between similar unlinked pages |
 | `arc-so-far` | write or UPDATE this session's arc — at any moment, including at close. Repeated calls land on ONE page. |
 | `used` | say that a card you were shown answered the question — its page then counts as used although you never opened it |
@@ -44,7 +45,8 @@ Run `engram <command> -h` for the options on any of them.
 | `store-path` | print the resolved store root (for scripts and service units) |
 | `config` | show EVERY setting: value, default, and what it does |
 | `config-get` | print one resolved config value (for scripts/units) |
-| `config-set` | change one setting in <store>/config.toml |
+| `config-set` | change one setting: in the store's config.toml, or in ~/.engram/config.toml for a setting that belongs to this machine |
+| `config-unset` | remove one setting's line: its default again, or a retired key gone |
 | `config-reload` | make the RUNNING daemon apply the config now (no restart) |
 | `reindex` | build index.md from the page store |
 | `lint` | health check the store |
@@ -139,4 +141,4 @@ Run `engram <command> -h` for the options on any of them.
 
 ---
 
-*88 commands, generated from `engram.cli.build_parser()`.*
+*90 commands, generated from `engram.cli.build_parser()`.*

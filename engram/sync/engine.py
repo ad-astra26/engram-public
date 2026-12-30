@@ -382,6 +382,11 @@ def _write(target: Path, content: bytes) -> None:
     atomic_write_stream(target, (content,))        # and that one definition is the engine's one writer
 
 
+def _is_page(rel: str) -> bool:
+    """A page of the store itself: `pages/<name>.md`, the one place a name's departure is asked about."""
+    return rel.startswith("pages/") and rel.count("/") == 1 and rel.endswith(".md")
+
+
 def _safe_target(store_root: Path, rel: str) -> Path | None:
     """Resolve a manifest entry to a path INSIDE the store, or `None` to refuse it."""
     p = PurePosixPath(rel)
@@ -399,7 +404,7 @@ def pull(store_root: Path, tp, key: bytes | None = None, vault: str | None = Non
     key = keyring.load(tp, vault or keyring.DEFAULT_VAULT).name_key
     root = Path(store_root)
     out = {"written": 0, "merged": 0, "identical": 0,
-           "conflicts": [], "refused": [], "missing": [], "tiers": {}}
+           "conflicts": [], "refused": [], "missing": [], "tiers": {}, "retired": [], "departed": []}
 
     raw = tp.get(crypto.object_id(key, MANIFEST))
     if raw is None:
@@ -411,12 +416,24 @@ def pull(store_root: Path, tp, key: bytes | None = None, vault: str | None = Non
     merged_heads = _check_freshness(root, doc["counters"])
     paths = doc["paths"]
     seg = doc["segments"]                      # rel -> segment count, absent = whole object
+    # The chains before the pages: what the log says about a page's name is asked before that page is written.
+    paths = sorted(paths, key=_is_page)
+    gone = None
 
     for rel in paths:
         target = _safe_target(root, rel)
         if target is None:
             out["refused"].append(rel)
             continue
+        if _is_page(rel):
+            if gone is None:
+                from engram import retire as _retire
+                from engram.store import Store
+                gone = _retire.departed(Store(root))
+                out["retired"] = _retire.apply_at_pull(root, gone)   # a page another device retired leaves here too
+            if Path(rel).stem in gone and not target.exists():
+                out["departed"].append(rel)    # retired, merged or renamed away: a push is not a delete, and this is
+                continue                       # where the page would have come back
         incoming = _fetch(tp, key, rel, int(seg.get(rel, 0)), vault)
         if incoming is None:
             out["missing"].append(rel)

@@ -76,17 +76,25 @@ def get(name: str) -> logging.Logger:
     """The logger for one module. Safe to call anywhere, including at import time."""
     try:
         _configure()
-    except Exception:
+    except Exception:      # silent-ok: you cannot log that logging failed; the logger is returned unconfigured
         pass
     return logging.getLogger(f"engram.{name}")
 
 
-def swallowed(name: str, what: str, exc: BaseException, *, advisory: bool = True) -> None:
+#: How a failure with NO exception opens its line: the caller's words are the whole report. The reader below
+#: is built from this constant, so the two cannot drift.
+REPORTED = "reported: "
+
+
+def swallowed(name: str, what: str, exc: "BaseException | None", *, advisory: bool = True) -> None:
     """Record an exception that was deliberately NOT raised. The one call that replaces `pass`."""
     try:
         log = get(name)
         from engram import disk as _disk
         level = logging.ERROR if (_disk.is_out_of_space(exc) or not advisory) else logging.WARNING
+        if exc is None:
+            log.log(level, "%s%s", REPORTED, what)
+            return
         log.log(level, "swallowed while %s: %s: %s", what, type(exc).__name__, exc)
         if log.isEnabledFor(logging.DEBUG):
             log.debug("traceback for %s:\n%s", what,
@@ -96,11 +104,13 @@ def swallowed(name: str, what: str, exc: BaseException, *, advisory: bool = True
 
 
 #: The shape `swallowed()` writes, so the reader below is derived from the writer rather than being a
-#: second guess at the format. `%(asctime)s %(levelname)-8s %(name)s: swallowed while <what>: <T>: <m>`
+#: second guess at the format. `%(asctime)s %(levelname)-8s %(name)s: swallowed while <what>: <T>: <m>`, or
+#: `… %(name)s: reported: <what>` for a failure with no exception.
 _SWALLOW_LINE = re.compile(
     r"^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]?\d*\s+"
     r"(?P<level>WARNING|ERROR)\s+(?P<name>[\w.]+):\s+"
-    r"swallowed while (?P<what>.*?): (?P<exc_type>[A-Za-z_][\w.]*): (?P<msg>.*)$")
+    r"(?:swallowed while (?P<what>.*?): (?P<exc_type>[A-Za-z_][\w.]*): (?P<msg>.*)|"
+    + re.escape(REPORTED) + r"(?P<said>.*))$")
 
 
 def log_file() -> Path:
@@ -132,9 +142,13 @@ def recent_swallowed(hours: float = 24.0, path: "Path | None" = None) -> list[di
                 continue
             if when < cutoff:
                 break                    # older than the window, and the file is chronological
+            said = m.group("said")                   # a failure with no exception: its words are `what` and `msg`
+            if said is None and (m.group("exc_type"), m.group("msg")) == ("NoneType", "None"):
+                said = m.group("what")               # … as releases up to 0.3.12 wrote it: `<what>: NoneType: None`
             out.append({"at": m.group("ts"), "level": m.group("level"), "logger": m.group("name"),
-                        "what": m.group("what"), "exc_type": m.group("exc_type"),
-                        "msg": m.group("msg")})
+                        "what": m.group("what") if said is None else said,
+                        "exc_type": "" if said is not None else m.group("exc_type"),
+                        "msg": m.group("msg") if said is None else said})
         return list(reversed(out))
     except Exception:      # silent-ok: a diagnostic may never break the surface it reports on
         return []

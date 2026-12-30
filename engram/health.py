@@ -212,12 +212,6 @@ def verdict(root: Path) -> "list[Fault]":
         out.append(Fault("units-unreadable", 1, f"engram's systemd units could not be read ({type(exc).__name__})",
                          brief="engram's systemd units could not be read",
                          todo=TODO_REPORT))
-    try:
-        from engram import site_check as _site
-        if (sf := _site.fault(root)) is not None:
-            out.append(sf)                               # the public site against the commit
-    except Exception as exc:                            # noqa: BLE001
-        _logs.swallowed("health", "reading the site check", exc, advisory=False)
     corpus = _load(_corpus_path(root))
     for f in (corpus or {}).get("faults") or []:
         out.append(fault_from_doc(f))

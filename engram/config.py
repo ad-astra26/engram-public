@@ -33,7 +33,6 @@ DEFAULT_ACCOUNT_SERVICE_ORIGIN = "https://engram.is"
 
 MACHINE_LOCAL_KEYS = ("sync_enabled", "sync_transport", "sync_poll_interval",
                       "account_service_origin", "account_id",
-                      "site_origin", "site_host",                       # only the box that deploys the site
                       "recall_eval_set",                                # a path on THIS box
                       "backup_enabled")                                 # off only where the machine is backed up whole
 
@@ -365,9 +364,11 @@ def set_configured_store(root: Path, path: Path | None = None) -> Path:
                     header=f"# engram machine config — WHERE the store is. {SEE}\n")
 
 
-#: Keys that WERE settings and are gone, each with the decision that removed it — a config still setting one is told why.
+#: Keys that WERE settings and are gone, each with the reason — a config still setting one is told why.
 RETIRED_KEYS = {
     "daemon_background_mode": "no lane is gated on activity — the token lane spends whenever there is work and budget",
+    "site_origin": "the engine checks no web site any more; remove the line with `engram config-unset site_origin`",
+    "site_host": "the engine checks no web site any more; remove the line with `engram config-unset site_host`",
 }
 
 
@@ -429,12 +430,6 @@ class Config:
     #: whether the daily run writes its encrypted snapshot. ON by default: on a stranger's machine it may be the
     #: only copy. Turned off per MACHINE (machine config), where something else already backs the whole machine up.
     backup_enabled: bool = True
-    #: the PUBLIC site this box deploys (`https://engram.is`): the slow tick checks it serves the commit's bytes.
-    #: Set only on that box (machine config); unset, nothing is checked and no `site-deployed` fault can exist.
-    site_origin: str = ""
-    #: where the site deploy ships to (an address, an ssh alias or a name — `site_check.addresses_of`); the check
-    #: fails, naming both, when DNS sends the public elsewhere.
-    site_host: str = ""
     recall_eval_set: str = ""
     llm_before_call: str = ""
 
@@ -484,6 +479,9 @@ def load(root: Path) -> Config:
             machine = {}
         data.update({k: v for k, v in machine.items() if k in MACHINE_LOCAL_KEYS})
         data.update({k: v for k, v in machine.items() if k in MACHINE_ONLY_KEYS})
+        for key in machine:                              # a RETIRED key is reported from this file too: one machine's settings
+            if key in RETIRED_KEYS and not isinstance(machine[key], dict):
+                print(f"engram config: retired key {key!r} in {mpath} — ignored ({RETIRED_KEYS[key]})", file=sys.stderr)
     if not data:
         return Config()
     known = {f.name: f.type for f in fields(Config)}
@@ -562,6 +560,53 @@ def set_value(root: Path, key: str, raw: str) -> object:
              header=f"# engram store config — HOW this store behaves. {SEE}\n"
                     "# Written by `engram config-set`; hand-editing is fine too.\n")
     return value
+
+
+def remove_key(path: Path, key: str) -> Path:
+    """Remove ONE top-level key from a TOML file by removing its ONE line; every other byte stays
+    (`edit_key`'s rule).
+    """
+    from engram import paths
+    path = Path(path)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigEditRefused(f"{path} does not parse as TOML ({exc}) — fix it by hand; nothing was written") from exc
+    lines = text.splitlines(keepends=True)
+    end = next((i for i, ln in enumerate(lines) if _HEADER_LINE.match(ln)), len(lines))
+    keyline = re.compile(rf"^[^\S\n]*{re.escape(key)}[^\S\n]*=")
+    hit = next((i for i in range(end) if keyline.match(lines[i])), None)
+    if hit is None or isinstance(before.get(key), dict):
+        raise ConfigKeyError(f"{path} sets no {key!r} at its top level: nothing to remove")
+    new_text = "".join(lines[:hit] + lines[hit + 1:])
+    try:
+        after = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigEditRefused(f"removing {key!r} would leave {path} unreadable ({exc}): its value spans more than "
+                                "one line — remove it by hand; nothing was written") from exc
+    if after != {k: v for k, v in before.items() if k != key}:
+        raise ConfigEditRefused(f"removing {key!r} would change another setting of {path} — nothing was written")
+    paths.atomic_write(path, new_text, private=True)        # written aside and renamed over, as the editor writes
+    return path
+
+
+def unset_value(root: Path, key: str) -> list[Path]:
+    """`engram config-unset`: remove `key` from the store's file and from this machine's file, wherever it
+    is set, and say which. The key may be one engram no longer knows, which is the case the command
+    exists for: a RETIRED key is ignored with a line on stderr at every command until its line is gone.
+    Set in neither file: refused.
+    """
+    done = []
+    for path in (Path(root) / "config.toml", machine_config_path()):
+        try:
+            done.append(remove_key(path, key))
+        except ConfigKeyError:
+            continue                                   # silent-ok: not set in this file; refused below when in neither
+    if not done:
+        raise ConfigKeyError(f"{key!r} is set neither in {Path(root) / 'config.toml'} nor in {machine_config_path()}: "
+                             "nothing to remove")
+    return done
 
 
 def set_machine_only(key: str, raw: str) -> str:

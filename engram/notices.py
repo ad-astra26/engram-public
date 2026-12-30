@@ -17,7 +17,7 @@ UNRECOVERABLE_SHORT = (
     "Lose the phrase and it is gone."
 )
 
-#: The sentence every surface must contain, in some form. `scripts/check_notices.py` greps for the
+#: The sentence every surface must contain, in some form. The check that reads the surfaces greps for the
 #: distinctive claim rather than the whole paragraph, so a surface may format it but not weaken it.
 UNRECOVERABLE_KEY_CLAIM = "cannot recover"
 

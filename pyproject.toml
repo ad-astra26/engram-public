@@ -34,7 +34,7 @@ Repository = "https://github.com/ad-astra26/engram-public"
 engram = "engram.fastpath:main"
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-randomly", "pytest-xdist", "playwright==1.58.0", "pyyaml"]   # xdist: scripts/run_suite.py — `-n` lives THERE, never in addopts
+dev = ["pytest", "pytest-randomly", "pytest-xdist", "playwright==1.58.0", "pyyaml"]   # xdist: the suite's runner passes `-n`; it is never set in addopts
 # Client-side encrypted sync. libsodium bindings: XChaCha20-Poly1305 (192-bit nonce,
 # so random nonces are safe) + sealed boxes for device enrolment. OPTIONAL, deliberately -- the
 # core has ZERO required dependencies, and sync REFUSES to run rather than degrade unencrypted.

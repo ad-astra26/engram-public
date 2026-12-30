@@ -18,15 +18,15 @@ a second one for MCP.
 
 | Tool | What your assistant uses it for |
 |---|---|
-| **`engram_ask`** | Index-first recall over your store. The one it reaches for most: pull the relevant pages mid-conversation instead of re-deriving them. Each page surfaced is sealed with a record that it was used. |
+| **`engram_ask`** | Index-first recall over your store. The one it reaches for most: pull the relevant pages mid-conversation instead of re-deriving them. Each page surfaced is sealed with a record that it was used. A question can be narrowed with `kinds` and `project`. |
 | **`engram_save`** | Capture a typed engram — the fast path. Everything except the judgement itself is machine-filled: name, dates, project, provenance. |
 | **`engram_extend`** | Add to a page that already exists, in place. It is what `engram_save` sends your assistant to when it refuses a near-duplicate, so one page grows instead of two splitting what a search finds. |
 | **`engram_idea`** | Record a genuine idea or optimization, with honest attribution — yours, your assistant's, or joint. |
 | **`engram_note`** | Append a sealed note to a chain: procedural, episodic, idea, or milestone. |
 | **`engram_stats`** | Health and what Engram has saved you — pages held, reading avoided net of its own cost, chain and anchor integrity. Read-only. |
 | **`engram_arc_so_far`** | Save where this session got to and what the next one should do first. It survives a context compaction, so a long session does not lose its own thread. |
-| **`engram_work_claim`** | Say what you are touching, so a parallel session can decide whether to wait. Call it at the first edit of a subsystem — the ledger already records *that* you touched a file; this is the *why*. |
-| **`engram_work_done`** | Mark a claimed subsystem finished. This is the moment Engram asks you for the session's arc: at a completion there is something to hand over, and between completions there is not — which is why nothing nags you in between. |
+| **`engram_work_claim`** | Say what you are touching, so a parallel session can decide whether to wait. Call it at the first edit of a subsystem — Engram already records *that* you touched a file; this is the *why*. |
+| **`engram_work_done`** | Mark a claimed subsystem finished. This is the moment Engram asks you for the session's hand-over note (its arc): at a completion there is something to hand over, and between completions there is not — which is why nothing nags you in between. |
 | **`engram_judge`** | Settle a link that keeps being offered and never used. See [when recall keeps offering the wrong page](setup.md#when-recall-keeps-offering-the-wrong-page). |
 
 Any MCP-capable assistant that can reach these gets your memory. `engram_ask` alone is enough to be
@@ -37,7 +37,7 @@ useful on day one; the rest are there when you want to write back.
 ## Claude Code (the plugin)
 
 Claude Code has a first-class plugin that wires more than just recall — it also adds the automatic
-session hooks (surface memory at session start, distill the conversation at session end) and a
+session hooks (a session opens with where the last one stopped, and is captured as a page when it ends) and a
 skill that tells your agent when to ask and when to save.
 
 **The installer does all of it.** [Getting started](getting-started.md) has the one command. It installs the
@@ -63,8 +63,8 @@ Once installed you get:
 - **`engram_ask`** — the recall tool Claude can call itself.
 - **The `engram:engram` skill** — when to ask and when to save. Claude Code loads it by itself when the
   work calls for it; `/engram:engram` loads it by hand.
-- **Session hooks** — relevant pages surfaced automatically at the start of a session; the conversation
-  distilled into a new page at the end. A hook that fails does not block your session: Claude Code shows it as
+- **Session hooks** — each session opens with where the last one in this project stopped, what is still owed
+  and the work in flight; when it ends, the session is captured as a page. A hook that fails does not block your session: Claude Code shows it as
   a hook error and carries on. When Engram itself failed, it writes what failed to `~/.engram/hooks.log`, and
   `engram doctor` reports it.
 - **One refusal** — when your agent runs `git checkout <file>` or `git restore <file>` on a file with uncommitted

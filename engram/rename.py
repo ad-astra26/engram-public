@@ -247,10 +247,8 @@ def rename_many(store, pairs, *, into_existing: bool = False) -> dict:
     for old, new in pairs:
         src, dst = store.pages_dir / f"{old}.md", store.pages_dir / f"{new}.md"
         if into_existing:
-            from engram.frames import RETIRED_DIR
-            gone = store.root / RETIRED_DIR / src.name
-            gone.parent.mkdir(parents=True, exist_ok=True)
-            src.replace(gone)   # move-ok: MOVED, never deleted: `dedupe.unmerge` moves it back
+            from engram.frames import keep_in_retired
+            keep_in_retired(store.root, src)   # MOVED, never deleted: `dedupe.unmerge` moves it back
             retired.add(src)
             renamed += 1
             continue

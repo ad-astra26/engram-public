@@ -23,7 +23,9 @@ nothing more to run.
 projects are told apart, because that decides which memory follows you into which directory. The installer shows
 that question too. Enter takes the first answer: one project for each git repository, and a folder that is not a
 repository is a project of its own. With no terminal it takes that answer by itself. Later runs keep your answer.
-The setting is `project_strategy` (`repo`, `folder` or `declared`), and `engram config` shows it.
+The setting is `project_strategy` (`repo`, `folder` or `declared`), and `engram config` shows it. With `declared`
+you list each project yourself, in a `[projects]` table of `<store>/config.toml`:
+`myapp = ["https://github.com/owner/repo.git", "/path/to/a/folder"]`.
 
 ---
 
@@ -33,19 +35,20 @@ Engram keeps two config files, at two different scopes, and the distinction matt
 
 | Path | Scope | What it decides |
 |---|---|---|
-| `~/.engram/config.toml` | your machine | **Where the store is** |
+| `~/.engram/config.toml` | your machine | **Where the store is**, and what belongs to this machine only: the model's address (`llm.base_url`), `llm_before_call`, the optional parts you added |
 | `<store>/config.toml` | that store | **How that store behaves** — cadences, thresholds, model choice |
 | `~/.engram/store/` | — | The store itself: your pages, the index, the hash chains |
 | `~/.engram/device.toml` | your machine | **Which machine this is.** It stays here: a store copied to another machine gets a new one there |
 | `~/.engram/backup.key` | your machine | The key your backups are encrypted with, made by the first backup |
 | `~/.engram/secret.key` | your machine | The key that opens the values of your `secret` pages, made when you save the first one. It is in no backup: keep a copy of it |
 | `~/.engram/secrets.toml` | your machine | A model key or a sync token, if you gave Engram one. Never synced, and in no backup |
-| the rest of `~/.engram/` | your machine | Logs (`daemon.log`, `hooks.log`) and the working state of running sessions. Nothing to keep |
+| the rest of `~/.engram/` | your machine | Logs (`engram.log`, `daemon.log`, `hooks.log`) and the working state of running sessions. Nothing to keep |
 | `~/engram-backups/` | — | Encrypted snapshots of the store: the ones `engram backup` writes, and one from before each upgrade (the last 3 are kept). `backup_dir` moves it |
 
 The background worker also writes one encrypted snapshot a day by default, so `~/engram-backups/` and
 `~/.engram/backup.key` appear without you typing `engram backup`. Snapshots sit in a subfolder for each store. The
-last 3 snapshots are kept there, and the last 3 from before an upgrade.
+last 3 snapshots are kept there, and the last 3 from before an upgrade. `engram config-set backup_enabled false`
+turns the daily snapshot off, for a machine that is backed up whole.
 
 The store root resolves in this order: `$ENGRAM_STORE`, then `store` in `~/.engram/config.toml`, then
 `~/.engram/store`. You never have to work it out:
@@ -94,7 +97,7 @@ Runs the whole chain and tells you **which link** is broken: is the engine insta
 reachable and owned by you, is the daemon alive, is the MCP server registered, are the hooks wired.
 
 It also reports something most health checks skip — **whether what Engram produced is any good**.
-Sessions captured but never framed, a growing lint backlog, swallowed errors. Those all exit 0 in
+Sessions captured but never split into frames, hooks that failed, swallowed errors. Those all exit 0 in
 every other view, which is exactly how 19 of 21 sessions once went unframed for days while `stats`
 cheerfully reported *"running · 1,187 pages"*.
 
@@ -111,8 +114,10 @@ anything.
 
 ### `engram lint`
 
-The store's own hygiene — orphan pages nothing links to, dangling links pointing at pages that don't
-exist. A rising number is the honest signal that curation is falling behind; it is not an error.
+The store's own hygiene, one line for each finding. A link to a page that does not exist is a `missing` defect,
+and the command exits 1. Two findings are advice and never fail it: an `orphan`, a page nothing links to, and a
+`retired-link`, a link to a page that was retired on purpose (`engram retire`). A rising number is the honest
+signal that curation is falling behind.
 
 ---
 
@@ -159,11 +164,11 @@ whole file at once:
 engram judge --apply "$(engram store-path)/context_disputes.txt"
 ```
 
-Or settle one directly:
+Or settle one directly. `<node-id>` is the first column of the row; `--why` is kept with a `confirmed` verdict:
 
 ```bash
-engram judge <node-id> <page-name> denied --why "it does answer this, I just hadn't used it"
-engram judge <node-id> <page-name> confirmed
+engram judge <node-id> <page-name> denied
+engram judge <node-id> <page-name> confirmed --why "it is about another scanner"
 ```
 
 **What the two verdicts mean — they are the opposite way round from most people's first guess:**
@@ -192,11 +197,17 @@ happens, since the agent is the one that noticed the bad recall.
 engram config                    # every setting: its value and what it does
 engram config-get <key>          # one resolved value, for scripts
 engram config-set <key> <value>  # change one setting
+engram config-unset <key>        # remove one setting's line, from the store's file and this machine's: its default again
 engram config-reload             # make the running daemon apply it now, without a restart
 ```
 
 `engram config` marks a setting you changed with `*` and shows its default beside the value, so you can always see
 what you've changed.
+
+`engram config-unset` is also how to remove a setting that a release retired. 0.3.13 retired `site_origin` and
+`site_host`; while a config file still sets one, engram prints a line `engram config: retired key …` until
+the line is gone. The command takes a top-level key. A section's setting (`llm.heavy`) has its default again when
+you delete its line in the file.
 
 Some settings live in a section of the config file — the models (`[llm]`), threads, frames. Their key is
 `<section>.<key>`, and they need no reload: they are read from the file each time they are used.
@@ -204,6 +215,8 @@ Some settings live in a section of the config file — the models (`[llm]`), thr
 ```bash
 engram config-set llm.heavy_max_output_tokens 65536
 ```
+
+`engram doctor` says when to raise that one: its row `op-output-capped`.
 
 One setting to know about: **advisor cards** — a page offered while you work, at a prompt or before a
 command, when the work matches one. They are off unless you turn them on:
@@ -216,13 +229,16 @@ engram config-set advisor_cards true
 
 ## When something is wrong
 
-1. `engram doctor` — it names the broken link rather than the symptom.
+1. `engram doctor` — it names the broken link rather than the symptom; `engram doctor <name>` says what to do
+   about one fault it lists.
 2. If recall keeps surfacing a page that never helps, see
    [the section above](#when-recall-keeps-offering-the-wrong-page).
 3. If the index feels behind, `engram reindex` forces it immediately.
 4. Reinstall with the same one-liner — it is safe to re-run and keeps your pages: it takes a verified backup of
    the store first, and migrates the store when the new version needs it. `engram update` does the same after showing
    what changes and asking; `engram update --to vX.Y.Z` installs a named release, which is also how to go back.
+   If the release you leave migrated your store, restore the snapshot taken before that upgrade first
+   (`engram restore`): an older engram refuses a store in a newer format and changes nothing.
 
 ### Removing it
 

@@ -99,16 +99,6 @@ def _git(repo: Path, *args: str, binary: bool = False):
     return out.stdout if binary else out.stdout.decode().strip()
 
 
-def _published_by(repo: Path, sha: str) -> list[str]:
-    """The paths the hourly site check reads (`site_check.READS`), those this commit has. The daemon runs
-    the release, so the check finds the commit's pages beside its own code or nowhere. A commit that has
-    none of them carries the package alone; a clone of the public repository has the four install
-    scripts, so its release carries those, and nothing reads them there.
-    """
-    from engram import site_check
-    return _git(repo, "ls-tree", "--name-only", sha, "--", *site_check.READS).splitlines()
-
-
 def make(repo: Path, commit: str = "main", home: Path | None = None, store=None) -> Path:
     """Materialise `commit` (on `main`'s history) as a release and point `current` at it. Returns the
     release dir.
@@ -121,9 +111,7 @@ def make(repo: Path, commit: str = "main", home: Path | None = None, store=None)
     dest = d / sha
     if not dest.is_dir():
         tmp = paths.partial_path(dest)           # a killed extraction is a staging DIRECTORY the sweep removes
-        carried = ["engram"]
-        carried += _published_by(repo, sha)
-        archive = _git(repo, "archive", "--format=tar", sha, *carried, binary=True)
+        archive = _git(repo, "archive", "--format=tar", sha, "engram", binary=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(tmp, filter="data")
         _portable_rename.replace(tmp, dest)     # staged-rename: a whole DIRECTORY, extracted then published

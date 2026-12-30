@@ -23,6 +23,30 @@ engram ask "why did we reject the single-file handout?" -k 3
 
 Ask it the way you'd ask a colleague — the question, not keywords. `-k` caps how many pages come back.
 
+An answer is one line for each page: `[[name]] · kind · project — what the page says`. To read a page, ask for it
+by its name: `engram ask pushing-a-branch-while-the-credential-scanner` opens that page and searches nothing.
+`engram ask "<question>" --text` prints the text of the pages the answer cites.
+
+A question is asked of every project's pages. When you know what you are looking for, narrow it:
+
+```bash
+engram ask "disk is full" --kind infra            # only pages of that kind; the option can be repeated
+engram ask "disk is full" --project here          # only this folder's project; or a project's name
+engram ask "disk is full" --project box           # only pages scoped to this machine (engram scope <page> box)
+```
+
+A filter changes which pages compete, so the places it frees are filled with pages that pass it. When more pages
+matched than the answer has places, a line `↳ not it?` under the answer names the kinds and the projects of the
+pages ranked next: that is the moment to narrow, before you rephrase. A name that is no project is refused with
+the names there are, and `here` is refused in a folder that is no project. When a filter leaves nothing, the answer
+says so. A page belongs to its project; `engram scope <page> box` makes it apply on this whole machine, whatever
+the project (`engram scope <page> project` takes that back).
+
+Every answer to a question ends with the line `↳ nothing here answered it?  engram missed "<your question>"`. Run
+that command when none of the pages helped: it records the miss. When the answer had cited no page and a model is
+on, the background worker then looks for the page that does answer and records the question against it, so the same
+words find it next time.
+
 > Every answer records which pages earned the read. That is what the `used` axis counts, and it is why
 > a page that keeps being surfaced and never helps eventually
 > [loses standing](setup.md#when-recall-keeps-offering-the-wrong-page).
@@ -48,6 +72,29 @@ each so the page is found later. The kinds: `gotcha`, `fix`, `decision`, `memory
 `deferred`, `secret`, and `arc` (where a session got to; written with `engram arc-so-far`). Your agent uses the
 same door through the `engram_save` tool.
 
+### `engram retire <page> --reason "<why>"`
+
+For a page that is no longer true. `engram extend` can only add to a page, and its old words would still match a
+question. Retiring moves the page to the store's `retired/` folder with its bytes unchanged and seals the reason in
+the log; the page answers no question from then on.
+
+```bash
+engram retire the-build-machine-has-a-forty-gigabyte-disk --reason "the machine was replaced"
+engram retire <page> --reason "<why>" --by <newer page>    # links to it lead to the page that replaces it
+engram retire <page> --undo                                # bring it back
+```
+
+On the machine that holds the retired copy, opening the page by its name (`engram ask <page>`) says when and why
+it was retired and what replaced it. On a store that syncs, the other devices move their copy out at their next
+pull (sync between your own machines is on the roadmap and not released yet). After `--by`, an undo brings the page back and leaves the links on the newer page.
+
+### `engram title <page> "<one line>"`
+
+Every answer shows a page as `[[name]] · kind · project — label`. Engram derives the label from the page; when it
+does not say what the page is for, write your own. A title is one line of at most 160 characters and is never cut;
+the command takes the exact page name. The page's file does not change, the search does not read the title, and
+`engram title <page> ""` clears it, so the label is derived again.
+
 ### `engram idea "<one line>" --origin claude|maker|joint`
 
 Record a genuine idea or optimization. `--origin` says whose idea it is: `maker` is you, `claude` is your
@@ -71,8 +118,10 @@ sessions captured, and whether the hash chain and anchors are intact.
 
 ### `engram lint`
 
-Health of the store itself — orphan pages, dangling links, pages that never got connected to anything.
-A growing lint count is the honest signal that curation is falling behind.
+Health of the store itself — links to pages that do not exist, and, as advice, orphan pages that nothing links
+to. A link to a page that was retired and that nothing replaced is reported as that, not as a link to a missing
+page. A growing lint count
+is the honest signal that curation is falling behind.
 
 ### `engram reindex`
 

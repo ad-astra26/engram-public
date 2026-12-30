@@ -217,6 +217,9 @@ class AskResult:
     citations: list[str]
     bytes_read: int
     bodies: dict = field(default_factory=dict)
+    #: the candidates ranked just after the places, at most `BEYOND`, in rank order. They are NOT cited and
+    #: nothing of them is read here: the answer names their kinds and projects so the asker can narrow.
+    beyond: list = field(default_factory=list)
     #: the page an ADDRESS named: nothing was searched, and `bodies[opened]` is the whole answer, ready to
     #: print. The page is among `citations` only when some of its text is in that answer (a secret's never is).
     opened: str = ""
@@ -281,7 +284,11 @@ def open_address(store, query: str) -> "AskResult | None":
         return None
     path = store.page_path(addr.page)
     if path is None:
-        return None
+        from engram import retire as _retire
+        said = _retire.notice(store, addr.page)             # a name whose page was retired here says so, and why
+        if said is None:
+            return None
+        return AskResult(citations=[], bytes_read=0, opened=addr.page, bodies={addr.page: f"{opened.NOT_OPENED_LEAD}{addr.page}]] — {said}"})
     declared = re.search(r"^kind:\s*(\S+)", paths.read_frontmatter(path), re.M)
     kind = declared.group(1) if declared else ""
     if not schema.opens_by_name(kind):
@@ -337,6 +344,38 @@ def scope_to_kinds(store: "Store", index_text: str, kinds) -> str:
     return "\n".join(out)
 
 
+#: the three project scopes that are not a project's name. `all` narrows nothing and is the default; `box`
+#: is the pages scoped to this machine (`engram scope <page> box`); `here` is the asker's own project, resolved by
+#: the caller (`cli.asked_project`), because the router does not know which folder a question was asked from.
+PROJECT_ALL, PROJECT_BOX, PROJECT_HERE = "all", "box", "here"
+
+#: how many of the candidates ranked just after an answer's places `ask` hands back, so the answer can say
+#: where they are: the four most frequent kinds and projects among them.
+BEYOND = 50
+#: How the line that says where they are begins. One constant: the command prints it and the tool keeps it.
+NARROW_LEAD = "  ↳ not it? "
+
+
+def scope_to_project(store: "Store", index_text: str, project: str) -> str:
+    """Keep only the rows filed under `project`; for `box`, the rows of pages scoped to this machine. Empty
+    or `all` ⇒ unchanged.
+    """
+    if not project or project == PROJECT_ALL:
+        return index_text
+    if project == PROJECT_BOX:
+        from engram.store import SCOPE_BOX
+        on_box = {name for name, scope in store.scopes().items() if scope == SCOPE_BOX}
+        keep = lambda name, row: name in on_box                                    # noqa: E731
+    else:
+        keep = lambda name, row: project in row_projects(row)                      # noqa: E731
+    out = []
+    for line in index_text.split("\n"):
+        m = _ROW_NAME.match(line)
+        if m is None or keep(m.group(1), line):
+            out.append(line)
+    return "\n".join(out)
+
+
 def _with_pending_rows(store, index_text: str, kinds=None, *, namespaces) -> str:
     """The pages SAVED but not yet derived (`pending.pending_pages`) are read directly and given their row
     through the ONE row renderer (`store._index_row`), replacing any stale row for the same page; so the
@@ -364,7 +403,19 @@ def _with_pending_rows(store, index_text: str, kinds=None, *, namespaces) -> str
     return "\n".join(kept + rows)
 
 
-def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -> AskResult:
+def _without_gone_rows(store, text: str) -> str:
+    """The keyword tier without the rows of pages that LEFT `pages/` and whose index row is still owed
+    (retired, merged or renamed a moment ago). `_with_pending_rows` already does this for the first
+    tier; this tier's rows are older than the queue, and it leads the answer.
+    """
+    from engram import pending as _pending
+    gone = tuple(f"- [[{n}]]" for n in _pending.pending_pages(store.root) if not (store.pages_dir / f"{n}.md").exists())
+    if not gone:
+        return text
+    return "\n".join(line for line in text.splitlines() if not line.startswith(gone))
+
+
+def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False, project: str = "") -> AskResult:
     """Index-first retrieval, in TWO TIERS: read `index.md`, select, read ONLY the selected pages."""
     store = Store(root)
     namespaces = store.searched_namespaces()
@@ -373,21 +424,27 @@ def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -
     index_text = "\n".join(store.index_path_for(ns).read_text(encoding="utf-8") for ns in namespaces)
     # narrow WHAT COMPETES before anything is scored or read.
     index_text = scope_to_kinds(store, index_text, kinds)
-    index_text = _with_pending_rows(store, index_text, kinds, namespaces=namespaces)
+    index_text = _with_pending_rows(store, index_text, kinds, namespaces=namespaces)   # a page saved a second ago is found
+    index_text = scope_to_project(store, index_text, project)
     authority = _authority_for_rows(store, index_text)
-    names = select(index_text, query, k, authority, root=root)
+    ranked = select(index_text, query, k + BEYOND, authority, root=root)   # the same ranking; the places are its head
+    names = ranked[:k]
 
     bytes_read = len(index_text.encode("utf-8"))
     keyword_text = "\n".join(
         store.keyword_index_path_for(ns).read_text(encoding="utf-8")
         for ns in namespaces if store.keyword_index_path_for(ns).exists())
     keyword_text = scope_to_kinds(store, keyword_text, kinds)   # tier 2 obeys the same scope
+    keyword_text = scope_to_project(store, keyword_text, project)
+    keyword_text = _without_gone_rows(store, keyword_text)           # a page retired a second ago answers nothing
     if keyword_text:
         # Tier 2 introduces rows tier 1 never had. Their authority must be derived too, or a
         # keyword-only candidate would silently rank with authority 0 — a ranking change dressed
         # as an optimisation, which is the failure mode this whole change has to avoid.
         authority = {**authority, **_authority_for_rows(store, keyword_text)}
-        names = _merge_tiers(select(keyword_text, query, k, authority, root=root), names, k)
+        led = select(keyword_text, query, k + BEYOND, authority, root=root)
+        names = _merge_tiers(led[:k], names, k)
+        ranked = [*led, *ranked]
         bytes_read += len(keyword_text.encode("utf-8"))  # the miss pays for its own second read
     # A page the question NAMES leads: a session id, an arc's date, `owed` + a project. Candidates come from
     # the index rows already read (both tiers), so only pages `ask` may return, at no extra I/O.
@@ -402,4 +459,5 @@ def ask(root: Path, query: str, k: int = 3, kinds=None, *, text: bool = False) -
             bytes_read += len(raw)
             if text:
                 bodies[name] = _budgeted(raw.decode("utf-8", "replace"))
-    return AskResult(citations=names, bytes_read=bytes_read, bodies=bodies)
+    beyond = [n for n in dict.fromkeys(ranked) if n not in names][:BEYOND]
+    return AskResult(citations=names, bytes_read=bytes_read, bodies=bodies, beyond=beyond)

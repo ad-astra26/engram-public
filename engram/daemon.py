@@ -382,8 +382,6 @@ def tick(root: Path, attest_runner=None, *, daily_follows: bool = False) -> dict
         for _f in _corpus_faults:
             _log.error("corpus fault: %s (%d) — %s", _f.name, _f.count, _f.detail)
         _health.save_corpus(root, _corpus_faults)       # and to the sessions, not the journal alone
-        from engram import site_check as _site_check
-        _site_check.run_scheduled(root)                 # only where `site_origin` is declared
     except Exception as _exc:              # noqa: BLE001 — a diagnostic may never kill the tick
         _log.error("could not compute corpus faults: %s: %s", type(_exc).__name__, _exc)
     _stages.enter("finish")

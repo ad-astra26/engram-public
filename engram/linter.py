@@ -25,12 +25,12 @@ def _records_speech(kind: str) -> bool:
     return bool(spec is not None and getattr(spec, "actr", "") == "episodic")
 
 
-ADVISORY_KINDS = frozenset({"orphan"})
+ADVISORY_KINDS = frozenset({"orphan", "retired-link"})
 
 
 @dataclass(frozen=True)
 class Defect:
-    kind: str   # "missing" | "orphan"
+    kind: str   # "missing" | "orphan" | "retired-link"
     page: str
     detail: str = ""
 
@@ -60,13 +60,26 @@ class Linter:
         inbound: set[str] = set()
         for p in pages:
             inbound.update(p.links)
+        from engram import retire as _retire
+        from engram.frames import RETIRED_DIR
+        # what left on purpose: the copies this machine keeps, and every name the log says was retired. The folder is not
+        # synced and the log is, so a device that never held the page knows it from the log. A renamed name is no
+        # retirement: a link that still carries it is judged by the page it was renamed to.
+        retired = {f.stem for f in (self.store.root / RETIRED_DIR).glob("*.md")}
+        try:
+            retired |= {n for n, d in _retire.departed(self.store).items() if d.how == _retire.RETIRED}
+        except Exception as exc:                  # noqa: BLE001 — a lint may not fail on bookkeeping
+            from engram import logs as _logs
+            _logs.swallowed("linter", "reading the retirements", exc, advisory=True)
 
         defects: list[Defect] = []
         for p in pages:
             if not _records_speech(p.kind):
                 for link in p.links:
-                    if _rename.canonical(link, mapping) not in names:
-                        defects.append(Defect("missing", p.name, link))
+                    leads_to = _rename.canonical(link, mapping)       # a link is judged by the page its name leads to today
+                    if leads_to not in names:
+                        # a target retired on purpose is said, never counted as rot
+                        defects.append(Defect("retired-link" if leads_to in retired else "missing", p.name, link))
             if p.name not in inbound and p.kind not in _DERIVED_LINK_KINDS:
                 defects.append(Defect("orphan", p.name))
         return defects

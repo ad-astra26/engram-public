@@ -24,7 +24,7 @@ UNBUILT: dict[str, str] = {
               "CORRECTNESS defect, not an improvement: the store must not lie before it is made "
               "better. No producer exists yet, so a dangling edge is neither detected nor "
               "reconciled. It stays declared because the design asked for it and the gap is real; "
-              "it is not a defect to be silenced (design conversation Q3).",
+              "it is not a defect to be silenced.",
 }
 
 #: The three states, which are DIRECTORIES — the state of a record is where it is, so it is visible

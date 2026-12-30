@@ -4,7 +4,7 @@ Honest answers to the questions people actually ask.
 
 ---
 
-### Does my data leave my machine?
+## Does my data leave my machine?
 
 **By default, no.** Your *store* is plain files on your disk (the pages are Markdown), in its own
 folder outside any git repository (`~/.engram/store` unless you moved it), owner-only on Linux and
@@ -16,7 +16,7 @@ on this machine before they are written.
 
 ---
 
-### Is Engram "private" in a cryptographic sense — can even the host not read it?
+## Is Engram "private" in a cryptographic sense — can even the host not read it?
 
 We are careful not to overclaim here, because a false privacy promise is worse than an honest one.
 
@@ -33,7 +33,7 @@ computer.
 
 ---
 
-### Do I need an LLM API key?
+## Do I need an LLM API key?
 
 **No.** Engram runs fully without one. Recall, indexing, linting, sealing, and integrity checks are all
 local and key-free.
@@ -47,7 +47,7 @@ and framing on (`engram config-set frames_enabled true`). See
 
 ---
 
-### What does "sealed" actually prove?
+## What does "sealed" actually prove?
 
 **Provenance, not veracity.** A seal proves that a specific piece of text was recorded at a specific
 time and has not been altered since. It does **not** prove the content is true.
@@ -59,7 +59,7 @@ the page says. (More in **[Core concepts](concepts.md)**.)
 
 ---
 
-### So is this a hallucination detector?
+## So is this a hallucination detector?
 
 Not in the way that phrase is usually sold, and we will not market it that way. Engram cannot tell you
 whether an external fact is correct. What it *can* do is attack one specific, real kind of hallucination
@@ -69,7 +69,7 @@ That is a narrower and more honest claim than "detects hallucinations."
 
 ---
 
-### Why not just use `grep`?
+## Why not just use `grep`?
 
 Grep returns every file that mentions your words — a large pile you still have to read and sift. Engram
 reads its indexes, opens only the few pages that answer your question, and cites them. On a real store
@@ -82,7 +82,7 @@ a linked wiki once, so knowledge *compounds* instead of being rediscovered on ev
 
 ---
 
-### Do I have to remember to use it?
+## Do I have to remember to use it?
 
 Mostly, no. Once it is wired into Claude Code, Engram opens each session with where you left off and
 captures the session when it ends. With advisor cards turned on (`engram config-set advisor_cards true`)
@@ -92,7 +92,7 @@ saves typed pages as it learns, guided by the `engram` skill. You can always rea
 
 ---
 
-### My store seems empty and nothing is surfacing. Is it broken?
+## My store seems empty and nothing is surfacing. Is it broken?
 
 Almost certainly not. **A fresh store is empty, so the first session or two look quiet** — there is
 simply nothing relevant to surface yet. It fills as you work. You do not need to seed it by hand.
@@ -103,7 +103,7 @@ them (the bare command reads `~/.claude` only).
 
 ---
 
-### Do I need Bitcoin for this to work?
+## Do I need Bitcoin for this to work?
 
 **No.** Your memory works fully without it. Bitcoin anchoring is an optional layer that timestamps your
 memory's state against a public, environment-independent clock — useful when you want portable proof of
@@ -113,7 +113,7 @@ reports which block the proof names. It proves provenance, never veracity, like 
 
 ---
 
-### Does it replace my existing notes or per-session history?
+## Does it replace my existing notes or per-session history?
 
 No — it composes with them. Engram is the **distilled, linked, reusable layer**: the traps, fixes,
 decisions and reasons worth carrying from one project into the next. It deliberately does not try to be your
@@ -122,7 +122,7 @@ alongside them rather than duplicating them.
 
 ---
 
-### What license is it, and where does it come from?
+## What license is it, and where does it come from?
 
 The engine is **Apache-2.0**. It builds on Andrej Karpathy's "LLM Wiki" retrieval model, converges with
 Google's Open Knowledge Format for interoperability, and inherits its symbolic, evidence-ruled trust

@@ -58,7 +58,7 @@ class HttpTransport:
             # its status, never vanish into a second exception raised while reporting the first.
             try:
                 reason = exc.read().decode("utf-8", "replace").strip()
-            except Exception:                   # noqa: BLE001 — reporting must not fail louder than the fault
+            except Exception:   # noqa: BLE001  # silent-ok: the status is raised on the next line; the unread text is only its detail
                 reason = ""
             raise WriteRefused(exc.code, reason) from exc
 

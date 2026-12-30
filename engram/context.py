@@ -621,22 +621,6 @@ def _read_index(root: Path) -> list[tuple[str, str, str, list[str], set[str]]]:
     return out
 
 
-def siblings(root: Path, name: str, limit: int = 5) -> list[tuple[str, int]]:
-    """`(page, strength)` for pages that ANSWERED THE SAME QUESTION as `name`, strongest first."""
-    if not name:
-        return []
-    from collections import defaultdict
-    seen: "defaultdict[str, set[str]]" = defaultdict(set)
-    for ask_hash, _node_id, _src, answers, _keys in _read_index(root):
-        if name not in answers:
-            continue
-        for other in answers:
-            if other and other != name:          # a page is not its own sibling
-                seen[other].add(ask_hash)
-    ranked = sorted(((n, len(h)) for n, h in seen.items()), key=lambda x: (-x[1], x[0]))
-    return ranked[:limit]
-
-
 def find_by_ask_hash(root: Path, ask: str) -> tuple[str, str] | None:
     """`(node_id, src)` for an EXACT repeat of `ask`, via the derived index: the O(1) fast path."""
     h = ask_hash(ask)

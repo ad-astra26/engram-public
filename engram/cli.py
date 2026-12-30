@@ -333,9 +333,41 @@ def _record_gap(store: Store, query: str) -> None:
     telemetry.record(store, "recall-gap", metrics)
 
 
+class NoSuchProject(ValueError):
+    """`ask --project <name>` named a project this store does not have."""
+
+
+def asked_project(root: Path, asked: "str | None") -> str:
+    """What `ask --project` narrows to: `""` for nothing (not given, or `all`), `box`, or one project's
+    name.
+    """
+    asked = (asked or "").strip()
+    if not asked or asked == router.PROJECT_ALL:
+        return ""
+    if asked == router.PROJECT_BOX:
+        return asked
+    from engram import projects as _projects
+    if asked == router.PROJECT_HERE:
+        here = _projects.resolve_here(root)
+        if not here or here == _projects.UNASSIGNED:      # a scratch folder is no project, and "unassigned" is not one
+            raise NoSuchProject("this folder is no project engram knows: name one, or leave the filter out")
+        return here
+    names = _projects.load_registry(root).get("names") or {}
+    filed = {p for page in Store(root).index_entries() for p in page.projects}
+    name = _projects.canonical(root, asked)
+    if name in names or name in filed:
+        return name
+    by_repo = sorted(n for n, entry in names.items()
+                     if str((entry or {}).get("identity", "")).rstrip("/").endswith("/" + asked.strip("/")))
+    if len(by_repo) == 1:
+        return _projects.canonical(root, by_repo[0])
+    known = ", ".join(sorted(filed | set(names))) or "none yet"
+    raise NoSuchProject(f"no project named {asked!r}. There are: {known}. Also: here, box, all")
+
+
 def answer(root: Path, query: str, k: int | None = None,
            from_advisor: bool = False, frames: bool = False,
-           threads: bool = False, kinds=None, *, text: bool = False) -> "router.AskResult":
+           threads: bool = False, kinds=None, *, text: bool = False, project: str = "") -> "router.AskResult":
     """The SHARED ask product path: index-first retrieval + seal one `cite` per surfaced page — the
     tamper-evident substrate the `used` axis derives from. The count can never exceed what the log
     witnessed, though the axis measures DISTINCT QUESTIONS, deduplicated by `(page, query)` at read
@@ -348,13 +380,14 @@ def answer(root: Path, query: str, k: int | None = None,
     # a page's exact NAME is an ADDRESS: the page is opened and nothing is searched. Words are searched.
     result = router.open_address(store, query)
     if result is None:
-        result = router.ask(root, query, kk, kinds=kinds, text=text)
-        _scoped = bool(kinds)
+        result = router.ask(root, query, kk, kinds=kinds, text=text, project=project)
+        _scoped = bool(kinds) or bool(project)       # a scope nothing matches returns nothing; a reader the caller named may add
         for want, reader in ((threads, router.ask_threads), (frames, router.ask_frames)):
             if want or (not result.citations and not _scoped):
                 tier3 = reader(root, query, kk)
                 if tier3.citations:
-                    result = router.AskResult(
+                    result = dataclasses.replace(           # everything else the answer carries stays with it
+                        result,
                         citations=result.citations + [n for n in tier3.citations
                                                       if n not in result.citations],
                         bytes_read=result.bytes_read + tier3.bytes_read)
@@ -391,7 +424,7 @@ def answer(root: Path, query: str, k: int | None = None,
         return result               # an address is not a question: no miss to record, and no search to account for
     if not result.citations:
         _record_gap(store, query)   # the miss is recorded HERE so BOTH entrypoints record it
-    _record_recall(store, query, result)   # …and so does the savings row, for the same reason
+    _record_recall(store, query, result, kinds=kinds, project=project)   # …and so does the savings row, for the same reason
     return result
 
 
@@ -409,7 +442,7 @@ def _scrub_query(query: str) -> str:
     return " ".join(cleaned.split())[:300]
 
 
-def _record_recall(store: Store, query: str, result: "router.AskResult") -> None:
+def _record_recall(store: Store, query: str, result: "router.AskResult", *, kinds=None, project: str = "") -> None:
     """The `recall` + `over-return` telemetry rows — on the SHARED path, not in `cmd_ask`."""
     from engram import recalls
 
@@ -420,6 +453,8 @@ def _record_recall(store: Store, query: str, result: "router.AskResult") -> None
     recalls.record(store, {
         "query": _scrub_query(query),
         "cited": list(result.citations),
+        # the filter this ask carried, so whether narrowing helps is counted, not believed.
+        "kinds": sorted(kinds or ()), "project": project,
         "query_len": len(query), "citations": len(result.citations),
         "bytes_read": result.bytes_read,
         "context_bytes": counterfactual.context_bytes(store.root / "pages", result.citations),
@@ -505,21 +540,55 @@ def _answer_line(store: "Store", name: str, label: str) -> str:
     return f"{head} — {label}" if label else head
 
 
+def _narrowing_line(store: "Store", result: "router.AskResult", kinds, project: str) -> str:
+    """THE LINE THAT SAYS WHEN TO NARROW, or `""` when there is nothing to say."""
+    under = " · ".join(part for part in (f"kind {', '.join(sorted(kinds))}" if kinds else "",
+                                         f"project {project}" if project else "") if part)
+    if not result.citations:
+        return f"{router.NARROW_LEAD}nothing matched under {under}: ask again without it" if under else ""
+    if not result.beyond:
+        return ""
+    from collections import Counter
+    from engram import store as _store
+    by_kind, by_project = Counter(), Counter()
+    for name in result.beyond:
+        path = store.page_path(name)
+        fm = _store.frontmatter_of(path) if path else {}
+        if fm.get("kind"):
+            by_kind[fm["kind"]] += 1
+        by_project.update(_store.projects_of(fm))
+
+    def top(counted: "Counter") -> str:
+        return ", ".join(f"{what} {n}" for what, n in sorted(counted.items(), key=lambda x: (-x[1], x[0]))[:4])
+    offers = [part for part in (f"by kind: {top(by_kind)}" if by_kind and not kinds else "",
+                                f"by project: {top(by_project)}" if by_project and not project else "") if part]
+    if not offers:
+        return ""
+    how = " or ".join(word for word in ("" if kinds else "--kind (in the tool: kinds)",
+                                        "" if project else "--project (in the tool: project)") if word)
+    return (f"{router.NARROW_LEAD}{len(result.beyond)} more ranked next, {' · '.join(offers)}. "
+            f"To reach them ask again with {how}")
+
+
 def cmd_ask(root: Path, query: str, k: int | None = None, from_advisor: bool = False,
             frames: bool = False, threads: bool = False, kind: "list | None" = None,
-            *, text: bool = False, session: str | None = None) -> int:
+            *, text: bool = False, session: str | None = None, project: "str | None" = None) -> int:
     if session:
         return _ask_session(root, session, text=text)
+    try:
+        narrowed = asked_project(root, project)
+    except NoSuchProject as exc:                      # said, with the names there are; exit 2 like every refusal
+        print(f"engram ask: {exc}", file=sys.stderr)
+        return 2
     result = answer(root, query, k, from_advisor, frames=frames, threads=threads,
-                    kinds=frozenset(kind) if kind else None, text=text)
+                    kinds=frozenset(kind) if kind else None, text=text, project=narrowed)
     if result.opened:
-        # an ADDRESS. What it names is the answer, as `opened.render` wrote it: nothing beside it — no
-        # siblings, no invitation to declare a miss, because nothing was searched.
+        # an ADDRESS. What it names is the answer, as `opened.render` wrote it: nothing beside it, and no
+        # invitation to declare a miss, because nothing was searched.
         print(result.bodies[result.opened], end="")
         return 0
     _answered = Store(root)
     labels = _answered.labels()        # each page shown with its COMPLETE label, the link first
-    cited = set(result.citations)
     for name in result.citations:
         print(_answer_line(_answered, name, labels.get(name, "")))
         # 🚨 `ask` is a PULL when asked to be. Beneath the citation, never instead of it: the
@@ -527,17 +596,9 @@ def cmd_ask(root: Path, query: str, k: int | None = None, from_advisor: bool = F
         # the index was 79% of a 56 KB session start. So this is an EXPLICIT verb.
         if text and (body := result.bodies.get(name)):
             print(body if body.endswith("\n") else body + "\n")
-        try:
-            from engram import context as _ctx
-            sibs = [s for s in _ctx.siblings(root, name, limit=3 + len(cited)) if s[0] not in cited][:3]
-        except Exception as exc:                      # noqa: BLE001
-            from engram import logs as _logs
-            _logs.swallowed("cli", "deriving ratified siblings", exc, advisory=True)
-            sibs = []
-        if sibs:
-            print("  ↳ also answered with: "
-                  + " · ".join(f"[[{n}]] ({s})" for n, s in sibs))
     print(f"({len(result.citations)} citations · {result.bytes_read} bytes read)")
+    if (narrow := _narrowing_line(_answered, result, kind, narrowed)):
+        print(narrow)
     print(f'  ↳ nothing here answered it?  engram missed "{query}"')
     return 0
 
@@ -1354,7 +1415,8 @@ def cmd_session_start(root: Path, project: str) -> int:
         out.append(f"🩺 swallowed in the last 24h: **{len(_sw)}** "
                    f"({len(_errs)} ERROR) · `engram doctor`")
         for s in _errs[:3]:
-            out.append(f"   ⚠️ {s['logger']} — {s['exc_type']}: {s['msg'][:88]}")
+            _raised = f"{s['exc_type']}: " if s["exc_type"] else ""          # no exception, no type to print
+            out.append(f"   ⚠️ {s['logger']} — {_raised}{s['msg'][:88]}")
         out.append("")
 
     threads = _open_threads(store, project)
@@ -1436,7 +1498,8 @@ def cmd_lint(root: Path) -> int:
     """Health-check the store. Only real ROT fails the exit code — a broken/dangling `[[link]]` (a
     reference to a page that doesn't exist) is a defect. An **orphan** (a page nothing links to) is a
     soft ADVISORY: it's expected for a new or lone page (nothing *can* link to it yet), so it surfaces
-    but never fails `lint`. Missing links stay hard — they're the rot Karpathy's lesson is about.
+    but never fails `lint`. So is a link to a page that was RETIRED: the report says so, and it is no
+    rot. Missing links stay hard — they're the rot Karpathy's lesson is about.
     """
     defects = Linter(Store(root)).run()
     hard = [d for d in defects if not d.advisory]      # the rule lives on the finding (one home)
@@ -2944,6 +3007,22 @@ def cmd_config_set(root: Path, key: str, value: str) -> int:
     return 0
 
 
+def cmd_config_unset(root: Path, key: str) -> int:
+    """`engram config-unset <key>` — remove one setting's line, so the setting is its default again. It
+    also removes a key engram no longer knows: a retired key is named on stderr at every command until
+    its line is gone.
+    """
+    try:
+        files = config.unset_value(root, key)
+    except (config.ConfigKeyError, config.ConfigEditRefused) as exc:
+        print(f"engram config-unset: {exc}", file=sys.stderr)
+        return 2
+    for path in files:
+        print(f"{key} removed from {path}")
+    print("  apply it to the running daemon:  engram config-reload")
+    return 0
+
+
 def cmd_title(root: Path, page: str, title: str) -> int:
     """`engram title <page> "<text>"` — the label every surface shows for a page; `""` clears it."""
     from engram import authoring
@@ -2953,6 +3032,27 @@ def cmd_title(root: Path, page: str, title: str) -> int:
         print(f"engram title: {exc}", file=sys.stderr)
         return 2
     print(f"[[{path.stem}]] title → {title or '(cleared: the label is derived again)'}")
+    return 0
+
+
+def cmd_retire(root: Path, page: str, reason: str, by: str, undo: bool) -> int:
+    """`engram retire <page> --reason "<why>" [--by <newer>]` — a page that is no longer true leaves
+    recall. It is moved to `retired/`, never deleted, and the reason is sealed. `--undo` brings it back.
+    """
+    from engram import retire as _retire
+    try:
+        if undo:
+            _retire.unretire(root, page)
+            print(f"[[{page}]] is back in pages/ and answers again")
+            return 0
+        done = _retire.retire(root, page, reason, by)
+    except (ValueError, OSError) as exc:
+        print(f"engram retire: {exc}", file=sys.stderr)
+        return 2
+    print(f"[[{page}]] is retired: out of recall, its text kept at {done['kept']}")
+    if by:
+        print(f"  [[{by}]] replaces it: {done['links_moved']} link(s) now lead there, and its history follows")
+    print(f"  undo:  engram retire {page} --undo")
     return 0
 
 
@@ -3221,7 +3321,7 @@ def cmd_update(root: Path, *, check: bool = False, to: str | None = None, yes: b
               f"taken first, and the upgrade is undone if anything fails.")
     elif their_format is not None and their_format < storefmt.STORE_FORMAT:
         print(f"\n  ⚠ {target} is OLDER than your store's format and would refuse it. To go back, restore the "
-              f"pre-upgrade backup after installing it.")
+              f"pre-upgrade backup first (`engram restore`), then install it.")
     if not yes:
         if not sys.stdin.isatty():
             print("engram update: not run — confirm with --yes when there is no terminal to ask in.")
@@ -3406,6 +3506,9 @@ def cmd_sync_pull(root: Path, frm: str) -> int:
     print(f"pulled from {tp}")
     print(f"  {r['written']} written · {r.get('merged', 0)} merged · {r['identical']} already current · "
           f"{len(r['conflicts'])} conflict(s) · {len(r['refused'])} refused · {len(r['missing'])} missing")
+    if r.get("retired") or r.get("departed"):
+        print(f"  {len(r.get('retired', []))} page(s) retired on another device moved out of recall here · "
+              f"{len(r.get('departed', []))} retired, merged or renamed page(s) not written back")
     if r.get("tiers"):
         # The ladder's rungs, named. "could not merge" and "genuinely overlapped" are different facts
         # and a single conflict count cannot tell them apart.
@@ -5243,9 +5346,10 @@ HELP_SHORT: tuple[tuple[str, tuple[str, ...]], ...] = (
 #: (`command_groups`). The hook-run commands are not named here — their group is derived (`HOOK_SUBCOMMANDS`).
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Recall and writing", ("ask", "save", "note", "idea", "ideas", "idea-promote", "command", "extend", "atomize",
-                            "rename", "title", "scope", "suggest-links", "arc-so-far", "used", "missed", "judge")),
+                            "rename", "retire", "title", "scope", "suggest-links", "arc-so-far", "used", "missed",
+                            "judge")),
     ("Setup and health", ("init", "doctor", "stats", "help", "update", "extras", "store-path", "config", "config-get",
-                          "config-set", "config-reload", "reindex", "lint", "oracle", "bootstrap", "migrate", "repair",
+                          "config-set", "config-unset", "config-reload", "reindex", "lint", "oracle", "bootstrap", "migrate", "repair",
                           "repair-capture", "repair-projects", "dedupe", "project", "dedupe-hooks", "uninstall")),
     ("Backups and export", ("backup", "backup-verify", "restore", "export")),
     ("Integrity and trust", ("seal", "attest", "verify-chain", "anchor", "anchor-status", "anchor-upgrade",
@@ -5387,6 +5491,11 @@ def build_parser() -> argparse.ArgumentParser:
                            description=_opened.asking(router.ASK_TEXT_BUDGET_CHARS),   # built from the reader's one list
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     p_ask.add_argument("query", help="a question in your own words, or an address (above)")
+    p_ask.add_argument("--project", default=None, metavar="PROJECT",
+                       help="narrow to ONE project's pages: its name (or `owner/repo`), `here` for the "
+                            "project of this folder, `box` for the pages scoped to this machine. `all` "
+                            "(the default) is every project. With --kind, both apply. A name that is "
+                            "no known project is refused with the names there are")
     p_ask.add_argument("--kind", action="append", metavar="KIND",
                        help="narrow to a KIND — repeatable. `--kind decision` answers *what did we "
                             "decide about X* with decisions instead of a mix. SCOPE, not ranking: it "
@@ -5511,7 +5620,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cg = sub.add_parser("config-get", help="print one resolved config value (for scripts/units)")
     p_cg.add_argument("key", help="a key `engram config` lists, e.g. daemon_interval")
     sub.add_parser("config", help="show EVERY setting: value, default, and what it does")
-    p_cs = sub.add_parser("config-set", help="change one setting in <store>/config.toml")
+    p_cu = sub.add_parser("config-unset", help="remove one setting's line: its default again, or a retired key gone")
+    p_cu.add_argument("key", help="the setting name as the file spells it")
+    p_cs = sub.add_parser("config-set", help="change one setting: in the store's config.toml, or in ~/.engram/config.toml for a setting that belongs to this machine")
     p_cs.add_argument("key", help="the setting name (`engram config` lists them all); a section's setting is "
                                   "<section>.<key>, e.g. llm.heavy_max_output_tokens")
     p_cs.add_argument("value", help="the new value; booleans accept true/false/on/off/yes/no; a list of models is "
@@ -5520,7 +5631,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_title = sub.add_parser("title", help="write the label every surface shows for a page; \"\" clears it")
     p_title.add_argument("page", help="the exact page name")
     p_title.add_argument("title", help="one line, at most 160 characters — never cut; \"\" clears it")
-    p_scope = sub.add_parser("scope", help="set where a page applies beyond its projects: project | box | host:<name>")
+    p_scope = sub.add_parser("scope", help="set where a page applies beyond its projects: project, box or host:NAME")
     p_scope.add_argument("page", help="the exact page name")
     p_scope.add_argument("scope", help="project (default), box (this machine's environment), or host:<name>")
     p_rel = sub.add_parser("release", help="materialise main (or --commit) as the release this machine runs")
@@ -5561,6 +5672,11 @@ def build_parser() -> argparse.ArgumentParser:
                           help="merge THIS page (with --into) — lossless or refused")
     p_dedupe.add_argument("--into", default=None, metavar="SURVIVOR", help="the page PAGE is merged into")
     p_dedupe.add_argument("--unmerge", default=None, metavar="PAGE", help="move a merged page back from retired/")
+    p_ret = sub.add_parser("retire", help="take a page that is no longer true out of recall: moved, never deleted")
+    p_ret.add_argument("page", help="the exact name of the page")
+    p_ret.add_argument("--reason", default="", help="why it is no longer true; sealed with the retirement")
+    p_ret.add_argument("--by", default="", metavar="NEWER", help="the page that replaces it: links and history follow")
+    p_ret.add_argument("--undo", action="store_true", help="bring a retired page back")
     p_rc = sub.add_parser("retract-continuation",
                           help="seal that a session continuation is FALSE (the link stays as history)")
     p_rc.add_argument("predecessor", help="the session the false link continues FROM (full id or ≥8-char prefix)")
@@ -5958,7 +6074,7 @@ def _dispatch(args, ap) -> int:
         if args.cmd == "ask":
             return cmd_ask(args.store, args.query, args.k, args.from_advisor, args.frames,
                            args.threads, args.kind, text=args.text,
-                           session=getattr(args, "session", None))
+                           session=getattr(args, "session", None), project=getattr(args, "project", None))
         if args.cmd == "advise":
             return cmd_advise(args.store, args.terminal, args.from_stdin, args.context, args.measure,
                               args.checkpoint, args.project)
@@ -5987,6 +6103,8 @@ def _dispatch(args, ap) -> int:
             return cmd_guard(args.store)
         if args.cmd == "dedupe":
             return cmd_dedupe(args.store, args.apply, args.page, args.into, args.unmerge)
+        if args.cmd == "retire":
+            return cmd_retire(args.store, args.page, args.reason, args.by, args.undo)
         if args.cmd == "retract-continuation":
             return cmd_retract_continuation(args.store, args.predecessor, args.successor, args.reason)
         if args.cmd == "arc-gate":
@@ -6059,6 +6177,8 @@ def _dispatch(args, ap) -> int:
             return cmd_config_list(args.store)
         if args.cmd == "config-set":
             return cmd_config_set(args.store, args.key, args.value)
+        if args.cmd == "config-unset":
+            return cmd_config_unset(args.store, args.key)
         if args.cmd == "config-reload":
             return cmd_config_reload(args.store)
         if args.cmd == "title":

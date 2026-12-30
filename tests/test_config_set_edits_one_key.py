@@ -62,12 +62,12 @@ def test_a_new_key_lands_at_the_top_level_never_inside_the_last_table(store):
 def test_the_editor_refuses_an_edit_that_would_change_another_value(tmp_path):
     """🔴 The guard that makes the CLASS impossible: the result must parse, hold the new value, and leave
     every other key equal — or nothing is written. Here the result PARSES: the only `backup_dir = …`
-    line is the text INSIDE another key's multi-line string, so a line edit would rewrite `site_origin`
+    line is the text INSIDE another key's multi-line string, so a line edit would rewrite `account_id`
     and leave `backup_dir` unset. Only comparing every other value catches that (a case that merely
     fails to parse is caught before the guard).
     """
     path = tmp_path / "config.toml"
-    text = 'site_origin = """\nbackup_dir = "/srv/a"\n"""\nask_default_k = 5\n'
+    text = 'account_id = """\nbackup_dir = "/srv/a"\n"""\nask_default_k = 5\n'
     path.write_text(text, encoding="utf-8")
     with pytest.raises(config.ConfigEditRefused):
         config.edit_key(path, "backup_dir", "/srv/b")

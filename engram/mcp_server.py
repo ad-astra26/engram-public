@@ -22,7 +22,11 @@ ENGRAM_ASK_TOOL = {
         "relevant pages, `[[name]]` and one line each — or an ADDRESS, which opens the page itself: `name` or "
         "`name#section`. An opened answer is never cut and holds at most about "
         f"{_router.ASK_TEXT_BUDGET_CHARS:,} characters of the page: what does not fit is named in lines that say "
-        "what it is, how large, and end `engram ask \"<address>\"` — pass that address as `query` to read it."
+        "what it is, how large, and end `engram ask \"<address>\"` — pass that address as `query` to read it. "
+        "A question reaches every project: when you know what you are looking for, narrow it "
+        "with `kinds` and `project`. When more matched than fit, a line `↳ not it?` under the answer names the "
+        "kinds and the projects of the next candidates: when the answer is not what you wanted, ask again with "
+        "one of them."
     ),
     "inputSchema": {
         "type": "object",
@@ -31,6 +35,14 @@ ENGRAM_ASK_TOOL = {
                       "description": ("A question in your own words — or an address: a page's name, `name#section`, "
                                       "or the address a line of an earlier answer ends with.")},
             "k": {"type": "integer", "description": "Max pages to return (default: the store's config)."},
+            # the two filters the command line has. A parameter the schema does not show is one no session uses.
+            "kinds": {"type": "array", "items": {"type": "string"},
+                      "description": ("Narrow to these kinds, e.g. [\"infra\"] for where something is, "
+                                      "[\"decision\", \"deferred\"] for what was settled, [\"gotcha\", \"fix\"] "
+                                      "for what went wrong before. Only they compete for the places.")},
+            "project": {"type": "string",
+                        "description": ("Narrow to one project: its name, `here` (this folder's project) or `box` "
+                                        "(pages scoped to this machine). Default `all`: every project.")},
             "text": {
                 "type": "boolean",
                 "description": ("Also return each cited page's own TEXT, bounded. Default false: "
@@ -666,12 +678,17 @@ def _run_installed(root: Path, *argv: str) -> tuple[str, bool | _RanAndFailed]:
 
 
 def _ask_text(root: Path, query: str, k: int | None, from_advisor: bool = False,
-              text: bool = False, session: str = "") -> tuple[str, bool | _RanAndFailed]:
+              text: bool = False, session: str = "", kinds: "tuple[str, ...]" = (),
+              project: str = "") -> tuple[str, bool | _RanAndFailed]:
     """The CLI's own `ask` output, verbatim — citations and the summary line the CLI prints — and whether
     the command answered at all: this returned the text alone, so an ask whose command failed or timed
     out reached the model as an answer and was counted nowhere.
     """
     argv = ["ask", query] + (["-k", str(k)] if k is not None else [])
+    for kind in kinds:
+        argv += ["--kind", kind]          # the kind scope, as the command line states it
+    if project:
+        argv += ["--project", project]
     if session:
         argv += ["--session", session]    # the handle, through the SAME door as the CLI
     if text:
@@ -689,7 +706,8 @@ def _ask_text(root: Path, query: str, k: int | None, from_advisor: bool = False,
         return f"No Engram pages matched {query!r}.\n{invite}", False
     if text:
         return (out if out.rstrip().endswith(invite.strip()) else f"{out}\n{invite}"), False
-    lines = [l for l in out.splitlines() if l.startswith("[[") or l.startswith("(")]
+    # the line that leads on is kept too: it says where the other candidates are
+    lines = [l for l in out.splitlines() if l.startswith(("[[", "(", _router.NARROW_LEAD))]
     return (("\n".join(lines) + f"\n{invite}") if lines else out), False
 
 
@@ -788,9 +806,16 @@ def _call_tool(root: Path, name: str, args: dict) -> tuple[str, bool]:
         # Explicit `is True`: a truthy string like "false" must not attribute a pull. Validation is
         # this process's job (the docstring above), and a provenance claim is the last place to
         # accept a loose truthiness.
+        kinds = args.get("kinds") or []
+        if not isinstance(kinds, list) or not all(isinstance(x, str) and x.strip() for x in kinds):
+            return "engram_ask: 'kinds' is a list of kind names, e.g. [\"infra\"]", True
+        project = args.get("project") or ""
+        if not isinstance(project, str):
+            return "engram_ask: 'project' is one name, or here, box, all", True
         return _ask_text(root, query, k, args.get("from_advisor") is True,
                          args.get("text") is True,
-                         session=str(args.get("session") or ""))
+                         session=str(args.get("session") or ""),
+                         kinds=tuple(x.strip() for x in kinds), project=project.strip())
 
     if name in ("engram_work_claim", "engram_work_done"):
         # 🔑 The work ledger reaches every terminal now, not only ones with a shell. `work-done` is

@@ -159,8 +159,15 @@ Two limits stand in front of every call to a model.
 receives in one day. When it is used up nothing more is sent that day: the work waits in its queue, and
 `engram doctor` says so in the worker's row.
 
+While the limit is spent, or a function of your own refuses, no attempt is counted and the work waits. Otherwise
+each session gets three attempts at being split into frames, and each frame three at becoming a page; after a
+third attempt that produced nothing, Engram no longer tries it. `engram doctor` then shows a row `given-up`, with
+the cause of each attempt. `engram reframe --given-up --reason "<why>"` gives all of them another round, for
+example after an outage.
+
 **A question of your own.** If your key is shared with other work, or you want a rule Engram does not have, name a
-function of your own. Engram asks it before each paid call:
+function of your own. Engram asks it before each paid call. Write the file first (below): the command checks
+that it exists, and wants its whole path.
 
 ```bash
 engram config-set llm_before_call ~/engram_limits.py:ask
