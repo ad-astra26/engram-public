@@ -401,6 +401,12 @@ def _from_json(doc: dict) -> dict:
                 "codes": set(v["codes"])} for k, v in doc.items()}
 
 
+#: How much of a transcript is mined before what it gave is written down. Memory hardly depends on
+#: it (the records are streamed, only a piece's commands are held); it is how much a lane ended in the middle has to
+#: read again.
+MINING_PIECE_BYTES = 16 * 1024 * 1024
+
+
 def fold_outcomes(root, session_id: str, terminal: str | None = None) -> dict | None:
     """The session's trajectory map, folding in only the transcript bytes added since the last call."""
     import json as _json
@@ -428,17 +434,22 @@ def fold_outcomes(root, session_id: str, terminal: str | None = None) -> dict | 
                     raise ValueError("offset past the end or off a line boundary")
     except (OSError, ValueError, KeyError, TypeError):
         offset, traj, waiting = 0, {}, {}           # silent-ok: no summary, or one we cannot trust — read from the start
-    got = adapter.command_outcomes_since(alias, offset, waiting)
-    if got is None:
-        return None
-    pairs, end, waiting = got
-    fold(traj, _as_events(pairs))
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _paths.atomic_write(path, _json.dumps({"offset": end, "traj": _to_json(traj), "waiting": waiting}), private=True)
-    except OSError as exc:                           # a summary we cannot write costs the next read, never an answer
-        from engram import logs as _logs
-        _logs.swallowed("commands", "writing the mining summary", exc, advisory=True)
+    more = True
+    while more:
+        got = adapter.command_outcomes_since(alias, offset, waiting, max_bytes=MINING_PIECE_BYTES)
+        if got is None:
+            return None
+        pairs, end, waiting = got
+        fold(traj, _as_events(pairs))
+        more = end - offset >= MINING_PIECE_BYTES       # a shorter piece is the last one
+        offset = end
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _paths.atomic_write(path, _json.dumps({"offset": end, "traj": _to_json(traj), "waiting": waiting}),
+                                private=True)
+        except OSError as exc:                       # a summary we cannot write costs the next read, never an answer
+            from engram import logs as _logs
+            _logs.swallowed("commands", "writing the mining summary", exc, advisory=True)
     view = _from_json(_to_json(traj))
     return fold(view, _as_events([(c, False) for c in waiting.values()]))
 

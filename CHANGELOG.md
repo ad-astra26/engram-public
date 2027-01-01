@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.14 — learning from a very long transcript no longer ends the background worker
+
+Nothing to do after this update.
+
+**The background worker**
+
+- **Learning from a very long transcript no longer takes the worker past its memory limit.** Engram reads your terminal's
+  transcript of a session to learn which commands failed and what repaired them. It loaded all of the transcript it
+  had not read yet, which took about six times that size in memory, and it saved its place only when it had read
+  everything. On our machine a transcript of 999 MB ended the worker 11 times in 20 minutes at its limit of 2 GB: a
+  worker that started again had no saved place to go on from. The transcript is now read one record at a time and
+  the place is saved after every 16 MB: that file, 1,015 MB by then, was read in 6 seconds with 60 MB of memory for
+  the whole process, and a worker stopped in the middle goes on from its last saved place. If this happened to you,
+  `engram doctor` showed `service-ended-unclean` for a day, and your service manager's log says the process ran out
+  of memory. Some steps still need memory in proportion to the session, closing it above all: engram then reads its
+  own record of that session whole to write the page.
+
+**The published tests**
+
+- The tests of `engram retire` and `engram config-unset`, both new in 0.3.13, are in the published test suite, which
+  runs on Linux, macOS and Windows. Those about a store that syncs need the `sync` extra and are skipped without it,
+  as they are in that run.
+
 ## 0.3.13 — a question can be narrowed to one project, and from the tool too; a page that is no longer true can be retired; an answer names only the pages it cites
 
 After this update, fully quit and reopen Claude Code: the tool descriptions and the skill are read when a session

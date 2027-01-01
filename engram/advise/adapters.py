@@ -174,8 +174,11 @@ class TerminalAdapter:
         """The byte offset just past the last COMPLETE record at or after `start`."""
         return start
 
-    def command_outcomes_since(self, session_id: str, start: int = 0, waiting: "dict | None" = None):
-        """`(pairs, end, waiting)` for the transcript bytes from `start`. `None` = this terminal cannot say."""
+    def command_outcomes_since(self, session_id: str, start: int = 0, waiting: "dict | None" = None,
+                               max_bytes: "int | None" = None):
+        """`(pairs, end, waiting)` for the transcript bytes from `start`. `None` = this terminal cannot say.
+        `max_bytes` ends the read at the first record boundary that many bytes on.
+        """
         return None
 
     def command_outcomes(self, session_id: str) -> list[tuple[str, bool]] | None:
@@ -526,8 +529,11 @@ class ClaudeCodeAdapter(TerminalAdapter):
         # A call with no result yet is counted as it always was here (not failed) — `commands.fold_outcomes` mirrors it.
         return (pairs + [(c, False) for c in waiting.values()]) or None
 
-    def command_outcomes_since(self, session_id: str, start: int = 0, waiting: "dict | None" = None):
-        """`(pairs, end, waiting)` from byte `start` to the last COMPLETE record — the ONE parser."""
+    def command_outcomes_since(self, session_id: str, start: int = 0, waiting: "dict | None" = None,
+                               max_bytes: "int | None" = None):
+        """`(pairs, end, waiting)` from byte `start` to the last COMPLETE record, or to the first record
+        boundary `max_bytes` on — the ONE parser.
+        """
         transcript = self.transcript_for(session_id)
         if transcript is None:
             return None                     # this session was not recorded by this terminal
@@ -535,10 +541,12 @@ class ClaudeCodeAdapter(TerminalAdapter):
         carried = dict(waiting or {})
         order: list[str] = list(carried)
         result: dict[str, bool] = {}
-        with Path(transcript).open("rb") as fh:
-            fh.seek(start)
-            data = fh.read(max(0, end - start))
-        for rec in self.records(jsonl.lines(data.decode("utf-8", errors="ignore"))):
+        if max_bytes and end - start > max_bytes:
+            with Path(transcript).open("rb") as fh:
+                fh.seek(start + max_bytes - 1)
+                fh.readline()                          # to the end of the record this byte is in
+                end = fh.tell()
+        for rec in self._stream(transcript, start, end, needle=b"tool_"):   # both block types are named `tool_…`
             msg = rec.get("message")
             blocks = msg.get("content") if isinstance(msg, dict) else None
             if not isinstance(blocks, list):
