@@ -118,28 +118,37 @@ _NON_ANSWER = re.compile(
 
 def _salient_sentences(messages: list[tuple[str, str]]) -> str:
     """The sentences a session ASSERTS, so a page can be named for what it was ABOUT."""
-    salient: list[str] = []
-    seen: set[str] = set()
+    salient: dict[str, str] = {}
     for _role, text in messages:
-        for sentence in re.split(r"(?<=[.!?])\s+", text.replace("\n", " ")):
-            s = " ".join(sentence.split())
-            if not (_MIN_SALIENT_CHARS <= len(s) <= _MAX_SALIENT_CHARS) or s.endswith("?"):
-                continue
-            if s[:1] in "-*>|#" or not s[:1].isalpha() or len(s.split()) < 6:
-                continue                       # a list/table fragment, not a sentence that stands alone
-            if (_IS_NARRATION.match(s) or _IS_REQUEST.match(s)
-                    or _HAS_REQUEST_MARKER.search(s) or _HAS_INTENT_MARKER.search(s)):
-                continue
-            if not _STATES_SOMETHING.search(s):
-                continue
-            key = re.sub(r"[^a-z0-9]+", "", s.lower())[:80]
-            if key in seen:
-                continue
-            seen.add(key)
-            salient.append(s)
-            if len(salient) >= _MAX_SALIENT:
-                return "\n".join(f"- {f}" for f in salient)
-    return "\n".join(f"- {f}" for f in salient)
+        _add_salient(text, salient)
+    return _salient_lines(salient)
+
+
+def _add_salient(text: str, salient: dict[str, str]) -> None:
+    """Add the sentences `text` asserts to `salient` (`{key: sentence}`, in order), up to `_MAX_SALIENT`:
+    the one step `_salient_sentences` takes for each message, so a render that is fed one turn at a time
+    takes the same.
+    """
+    if len(salient) >= _MAX_SALIENT:
+        return
+    for sentence in re.split(r"(?<=[.!?])\s+", text.replace("\n", " ")):
+        s = " ".join(sentence.split())
+        if not (_MIN_SALIENT_CHARS <= len(s) <= _MAX_SALIENT_CHARS) or s.endswith("?"):
+            continue
+        if s[:1] in "-*>|#" or not s[:1].isalpha() or len(s.split()) < 6:
+            continue                           # a list/table fragment, not a sentence that stands alone
+        if (_IS_NARRATION.match(s) or _IS_REQUEST.match(s)
+                or _HAS_REQUEST_MARKER.search(s) or _HAS_INTENT_MARKER.search(s)):
+            continue
+        if not _STATES_SOMETHING.search(s):
+            continue
+        salient.setdefault(re.sub(r"[^a-z0-9]+", "", s.lower())[:80], s)
+        if len(salient) >= _MAX_SALIENT:
+            return
+
+
+def _salient_lines(salient: dict[str, str]) -> str:
+    return "\n".join(f"- {f}" for f in salient.values())
 
 
 def _bullets(summary: str) -> list[str]:
@@ -233,18 +242,24 @@ def page_from_trace(root: Path, session_id: str, project: str,
     keeps_state = checkpoint and len(members) == 1
     page, facts, end = _append_checkpoint(root, store, named, project, route) if keeps_state else (None, None, None)
     if page is None:
-        got = _trace.read_from(named, 0) if keeps_state else None
-        if got is not None:
-            events, end = got
-        else:
-            events, end = [e for m in members for e in _trace.read(m)], None
-        # the caller states the ROUTE it took — the one fact it knows — and the fidelity is
-        # DERIVED from that plus the events. Neither is defaulted, so no page can claim provenance by
-        # omission.
-        facts = {}
-        page = render_session_page(root, named, project, events,
-                                   fidelity=_fidelity_of(events, route=route), through=through,
-                                   checkpoint=checkpoint, facts=facts)
+        # the record goes BY, one row at a time. A read that fails is a failed page, never a page of what was
+        # read so far: its caller deletes the record of a page that was written.
+        with _spool(store) as spool:
+            turns = _Turns(spool)
+            if keeps_state:
+                end = _trace.each_from(named, 0, turns.feed)
+                if end is None:
+                    raise OSError(f"the record of session {named[:8]} could not be read to its end")
+            else:
+                for m in members:
+                    for row in _trace.rows(m, strict=True):
+                        turns.feed(row)
+            # the caller states the ROUTE it took — the one fact it knows — and the fidelity is
+            # DERIVED from that plus the turns. Neither is defaulted, so no page can claim provenance by
+            # omission.
+            facts = {}
+            page = _render_page(store, named, project, turns, fidelity=_fidelity_of(turns.roles, route=route),
+                                through=through, checkpoint=checkpoint, facts=facts)
     if keeps_state and page is not None and end is not None:
         _save_render_state(named, facts, end)
     else:
@@ -269,55 +284,110 @@ def page_from_trace(root: Path, session_id: str, project: str,
 ROUTES = ("capture", "import")
 
 
-def _fidelity_of(events: list[dict], *, route: str) -> str:
-    """The provenance of these turns, DERIVED — never defaulted, never assumed."""
+def _fidelity_of(roles: "set[str]", *, route: str) -> str:
+    """The provenance of a record whose turns have these `roles`, DERIVED — never defaulted, never assumed."""
     if route not in ROUTES:
         raise ValueError(f"route must be one of {ROUTES}, got {route!r}")
     from engram import trace as _trace
-    turns = [e for e in events if e.get("event") in _trace.TURNS]
-    if not turns:
+    if not roles:
         return "empty"                     # name the miss, never claim a level
     if route == "capture":
         return "live"
-    return "full" if any(e.get("event") == _trace.TOOL for e in turns) else "prose-only"
+    return "full" if _trace.TOOL in roles else "prose-only"
 
 
 FIDELITY = ("live", "full", "prose-only", "empty", "prompts-only")    # rebuilt from the prompt log alone
 
 
 def render_session_page(root: Path, session_id: str, project: str,
-                        events: list[dict], *, fidelity: str, through: str = "",
-                        checkpoint: bool = False, facts: dict | None = None, start: str = "") -> Path | None:
+                        events, *, fidelity: str, start: str = "") -> Path | None:
     """Render turns to the ONE `discussion` page shape. `None` when there is nothing to render."""
-    if not events:
+    store = Store(root)
+    with _spool(store) as spool:
+        turns = _Turns(spool)
+        for e in events:
+            turns.feed(e)
+        return _render_page(store, session_id, project, turns, fidelity=fidelity, start=start)
+
+
+def _spool(store: Store):
+    """Where a render's turns wait for the header, which counts them: a private file with no name, in the
+    store's own folder (never the system's temporary one, which may be memory), gone when it is closed
+    or its process ends.
+    """
+    import tempfile
+    store.root.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryFile(dir=store.root)
+
+
+class _Turns:
+    """A record on its way into a page, fed ONE row at a time: what the header needs is kept, each TURN is
+    rendered and redacted ALONE and goes to `spool`. The full render, a joined conversation and the
+    checkpoint append all feed this, so no render holds a record and no two renders can differ.
+    """
+
+    def __init__(self, spool) -> None:
+        self._spool = spool
+        self.events = 0                        # every row, turn or not: what the header counts
+        self.roles: set[str] = set()           # which kinds of turn it held
+        self.opening: str | None = None        # the first line of the first real user turn
+        self.salient: dict[str, str] = {}      # at most `_MAX_SALIENT` sentences
+        self.redactions = 0
+        self.redacted_kinds: set[str] = set()
+
+    def feed(self, e: dict) -> None:
+        from engram import secrets as _secrets
+        from engram import trace as _trace      # the ONE home of the turn vocabulary
+        self.events += 1
+        if e.get("event", "") not in _trace.TURNS:
+            return
+        text = (e.get("payload") or {}).get("text", "")
+        if text and e["event"] != _trace.TOOL:
+            text = _secrets.redact(text)[0]    # before a line of it is cut: what is left of a cut key no rule knows again
+            if self.opening is None and e["event"] == _trace.USER and not _is_wrapper(text):
+                self.opening = text.splitlines()[0][:70]
+            _add_salient(text, self.salient)
+        block, f = _secrets.redact("\n".join(_render_turn(e)))
+        self._spool.write((b"\n" if self.roles else b"") + block.encode("utf-8"))
+        self.roles.add(e["event"])
+        self.redactions += len(f)
+        self.redacted_kinds |= {x.kind for x in f}
+
+    def chunks(self):
+        """The rendered turns, joined as the page holds them, a block at a time."""
+        self._spool.seek(0)
+        while chunk := self._spool.read(_COPY_CHUNK):
+            yield chunk
+
+
+def _render_page(store: Store, session_id: str, project: str, turns: _Turns, *, fidelity: str, through: str = "",
+                 checkpoint: bool = False, facts: dict | None = None, start: str = "") -> Path | None:
+    """The FULL render of a record that has gone by. `None` when it held no row. `facts`, when given, is
+    filled with what a checkpoint keeps so the next one can append.
+    """
+    if not turns.events:
         return None
     if fidelity not in FIDELITY:
         raise ValueError(f"fidelity must be one of {FIDELITY}, got {fidelity!r}")
 
-    store = Store(root)
     store.pages_dir.mkdir(parents=True, exist_ok=True)
 
-    prose = [("user" if e.get("event") == "user" else "assistant", e["payload"].get("text", ""))
-             for e in events if e.get("event") in ("user", "assistant") and e["payload"].get("text")]
-    asks = [t for r, t in prose if r == "user" and not _is_wrapper(t)]
-    opening = (asks[0].splitlines()[0][:70] if asks else "session")
-    salient = _salient_sentences(prose)
+    opening = "session" if turns.opening is None else turns.opening
+    salient = _salient_lines(turns.salient)
     title = _defang(_page_title(salient, opening))
     # The index row gets the WHOLE extracted claim; the name gets it truncated to stay a usable slug.
     lede = _defang(next((b["claim"] for b in _blocks(salient) if b.get("claim")), "") or opening)
     from engram import ids as _ids
     from engram.session import start_of as _start_of
     # a session the chain never knew (rebuilt from the prompt log) is named by its OWN first prompt's time.
-    name = _ids.page_id("discussion", project, start or _start_of(root, session_id), session_id)
+    name = _ids.page_id("discussion", project, start or _start_of(store.root, session_id), session_id)
 
-    # 🚨 ONLY TURNS BECOME TURNS — `_redacted_turns` skips side-channel telemetry, which has no turn text.
-    blocks, found = _redacted_turns(events)
     salient_ok = any((b.get("claim") or "").strip() for b in _blocks(salient))
     facts = facts if facts is not None else {}
-    facts.update({"title": title, "lede": lede, "salient": salient_ok, "events": len(events), "fidelity": fidelity,
-                  "turn_redactions": len(found), "turn_kinds": sorted({f.kind for f in found}), "page": name})
+    facts.update({"title": title, "lede": lede, "salient": salient_ok, "events": turns.events, "fidelity": fidelity,
+                  "turn_redactions": turns.redactions, "turn_kinds": sorted(turns.redacted_kinds), "page": name})
     return _write_session_page(store, facts, project=project, session_id=session_id, through=through,
-                               checkpoint=checkpoint, turns=["\n".join(blocks)])
+                               checkpoint=checkpoint, turns=turns.chunks())
 
 
 def _header(title: str, lede: str, project: str, session_id: str, n_events: int) -> str:
@@ -331,21 +401,6 @@ def _header(title: str, lede: str, project: str, session_id: str, n_events: int)
         f"**{n_events}** recorded events · session `{session_id}`\n\n"
         f"{_paths._TRANSCRIPT_MARKER}\n\n"          # the line `frames.RAW_SECTION` finds the raw part by
     )
-
-
-def _redacted_turns(events: list[dict]) -> "tuple[list[str], list]":
-    """Each TURN rendered and redacted ALONE: `(blocks, findings)`."""
-    from engram import secrets as _secrets
-    from engram import trace as _trace          # the ONE home of the turn vocabulary
-    blocks: list[str] = []
-    found: list = []
-    for e in events:
-        if e.get("event", "") not in _trace.TURNS:
-            continue
-        block, f = _secrets.redact("\n".join(_render_turn(e)))
-        blocks.append(block)
-        found.extend(f)
-    return blocks, found
 
 
 def _write_session_page(store: Store, facts: dict, *, project: str, session_id: str, through: str,
@@ -428,14 +483,6 @@ def _append_checkpoint(root: Path, store: Store, session_id: str, project: str,
             return _none
     except OSError:
         return _none                           # silent-ok: the page is gone — render in full
-    got = _trace.read_from(session_id, through)
-    if got is None:
-        return _none
-    new, end = got
-    blocks, found = _redacted_turns(new)
-    facts["events"] += len(new)
-    facts["turn_redactions"] += len(found)
-    facts["turn_kinds"] = sorted(set(facts["turn_kinds"]) | {f.kind for f in found})
 
     def _old_turns():
         left = size - at
@@ -447,10 +494,18 @@ def _append_checkpoint(root: Path, store: Store, session_id: str, project: str,
                     raise ValueError("the page shrank while its turns were being copied")
                 left -= len(chunk)
                 yield chunk
-    tail = ["\n" + "\n".join(blocks)] if blocks else []
     try:
-        written = _write_session_page(store, facts, project=project, session_id=session_id, through="",
-                                      checkpoint=True, turns=_chain(_old_turns(), tail))
+        with _spool(store) as spool:
+            new = _Turns(spool)
+            end = _trace.each_from(session_id, through, new.feed)
+            if end is None:
+                return _none
+            facts["events"] += new.events
+            facts["turn_redactions"] += new.redactions
+            facts["turn_kinds"] = sorted(set(facts["turn_kinds"]) | new.redacted_kinds)
+            tail = _chain([b"\n"], new.chunks()) if new.roles else ()
+            written = _write_session_page(store, facts, project=project, session_id=session_id, through="",
+                                          checkpoint=True, turns=_chain(_old_turns(), tail))
     except (OSError, ValueError) as exc:       # the write aside was dropped; the old page is untouched
         from engram import logs as _logs
         _logs.swallowed("digest", f"appending a checkpoint to {facts['page']}", exc, advisory=True)

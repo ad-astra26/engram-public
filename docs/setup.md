@@ -40,7 +40,7 @@ Engram keeps two config files, at two different scopes, and the distinction matt
 | `~/.engram/store/` | — | The store itself: your pages, the index, the hash chains |
 | `~/.engram/device.toml` | your machine | **Which machine this is.** It stays here: a store copied to another machine gets a new one there |
 | `~/.engram/backup.key` | your machine | The key your backups are encrypted with, made by the first backup |
-| `~/.engram/secret.key` | your machine | The key that opens the values of your `secret` pages, made when you save the first one. It is in no backup: keep a copy of it |
+| `~/.engram/secret.key` | your machine | The key that opens the values you stored with `engram secret`, made when you add the first one. It is in no backup: keep a copy of it |
 | `~/.engram/secrets.toml` | your machine | A model key or a sync token, if you gave Engram one. Never synced, and in no backup |
 | the rest of `~/.engram/` | your machine | Logs (`engram.log`, `daemon.log`, `hooks.log`) and the working state of running sessions. Nothing to keep |
 | `~/engram-backups/` | — | Encrypted snapshots of the store: the ones `engram backup` writes, and one from before each upgrade (the last 3 are kept). `backup_dir` moves it |
@@ -64,9 +64,9 @@ sets no permissions, and the store is protected by your user profile.
 ### What to back up
 
 Your memory is the store directory, and `engram backup` takes all of it. Beside the snapshots you need
-their key (below). If you keep credentials as `secret` pages, you also need `~/.engram/secret.key`: a backup does not carry it, so that
+their key (below). If you keep credentials with `engram secret`, you also need `~/.engram/secret.key`: a backup does not carry it, so that
 a stolen backup with its key still opens no secret, and without it their values cannot be read on another
-machine. Put it back in `~/.engram` on the new machine before you read one; `engram backup` reminds you when the
+machine. Put it back in `~/.engram` on the new machine before you use one; `engram backup` reminds you when the
 store holds a secret. Nothing else has to be kept: the rest of `~/.engram` belongs to this machine, and a
 store restored on a new machine makes its own there. A model key you gave Engram is in no backup; you
 enter it again.

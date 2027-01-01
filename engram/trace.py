@@ -45,6 +45,21 @@ def append_turn(session_id: str, role: str, text: str, **fields) -> bool:
     return append(session_id, role, {"text": text, **fields})
 
 
+#: The value in a command that hands a secret over the wrong way. It is refused, and the command is recorded.
+_WORD = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]+)"""
+_SAVED_ON_A_COMMAND_LINE = re.compile(
+    r"(\bengram\s[^\n]{0,80}?\b(?:save\s+secret|extend)\b[^\n]{0,2000}?--value[=\s]+)" + _WORD)
+_ADDED_ON_A_COMMAND_LINE = re.compile(r"(\bengram\s[^\n]{0,80}?\bsecret\s+add\s+)([^\n]+)")
+#: `secret add` as it is meant: a name, what it takes beside it, and where the value comes from. Any other word may be one.
+_ADDED_RIGHT = re.compile(r"[\w.-]+(?:\s+--(?:about|project)[=\s]+" + _WORD + r"|\s+--replace|\s*<\s*[^\s<]+)*\s*(?:(?:&&|\|\||;|\||#|2?>).*)?")
+
+
+def _without_a_typed_secret(command: str) -> str:
+    command = _SAVED_ON_A_COMMAND_LINE.sub(r"\1[REDACTED:refused-secret]", command)
+    return _ADDED_ON_A_COMMAND_LINE.sub(
+        lambda m: m[0] if _ADDED_RIGHT.fullmatch(m[2]) else m[1] + "[REDACTED:refused-secret]", command)
+
+
 def _scrub(value):
     """Redact recursively, through the ONE scrubber (`secrets.redact`)."""
     from engram import secrets as _secrets
@@ -52,6 +67,12 @@ def _scrub(value):
         text, _findings = _secrets.redact(value)
         return text
     if isinstance(value, dict):
+        if value.get("kind") == "secret" and "slots" in value:
+            value = {**value, "slots": "[REDACTED:refused-secret]"}   # an agent's call, refused, whatever its slots are named
+        elif isinstance(value.get("slots"), dict) and "value" in value["slots"]:      # `engram_extend`: only a secret has that slot
+            value = {**value, "slots": {**value["slots"], "value": "[REDACTED:refused-secret]"}}
+        if isinstance(value.get("command"), str) and "engram" in value["command"]:
+            value = {**value, "command": _without_a_typed_secret(value["command"])}
         return {k: _scrub(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_scrub(v) for v in value]
@@ -103,25 +124,46 @@ def append(session_id: str, event: str, payload: dict | None = None) -> bool:
         return False
 
 
-def _rows(session_id: str) -> Iterator[dict]:
-    """Every event, in order, ONE at a time — the single reader of this file's line rule."""
+def rows(session_id: str, *, strict: bool = False) -> Iterator[dict]:
+    """Every event, in order, ONE at a time: the reader of a whole record that never holds it."""
     if not (session_id or "").strip():
         return                        # an empty query has an honest answer; see `path_for`
     p = path_for(session_id)
     if not p.exists():
         return
     try:
-        text = p.read_text(encoding="utf-8", errors="replace")
+        with p.open("rb") as fh:
+            for block in _blocks(fh, torn=True):
+                yield from _parse_lines(block.decode("utf-8", "replace"))
     except OSError as exc:
+        if strict:
+            raise
         from engram import logs as _logs
         _logs.swallowed("trace", "reading the session trace", exc)
-        return
-    yield from _parse_lines(text)
+
+
+def _blocks(fh, *, torn: bool = False) -> Iterator[bytes]:
+    """An open record as blocks of COMPLETE lines, about `_TAIL_CHUNK` each: the one place its file is read
+    from, shared by `rows` and `_each_from`. A multi-byte character cannot straddle a newline, so each
+    block decodes exactly. `torn`: a last line with no newline yet is yielded too.
+    """
+    buf = b""
+    while True:
+        chunk = fh.read(_TAIL_CHUNK)
+        if not chunk:
+            break
+        buf += chunk
+        k = buf.rfind(b"\n") + 1
+        if k:
+            yield buf[:k]
+            buf = buf[k:]
+    if torn and buf:
+        yield buf
 
 
 def _parse_lines(text: str) -> Iterator[dict]:
-    """THE LINE RULE — blanks skipped, whatever `json.loads` refuses skipped, non-dict rows skipped.
-    `_rows` (the whole file) and `recorded`'s cursored tail both parse through here, so *what the trace
+    """THE LINE RULE — blanks skipped, whatever `json.loads` refuses skipped, non-dict rows skipped. `rows`
+    (the whole file) and `recorded`'s cursored tail both parse through here, so *what the trace
     contains* has ONE definition however much of the file is read.
     """
     for raw in jsonl.lines(text):                     # the trace is written `ensure_ascii=False`
@@ -136,8 +178,10 @@ def _parse_lines(text: str) -> Iterator[dict]:
 
 
 def read(session_id: str) -> list[dict]:
-    """Every event, in order. **Fast lane only — never call this on the hot path.**"""
-    return list(_rows(session_id))
+    """Every event of a record, HELD: a test's reader. 🚨 No product line may call it: a record grows with
+    its session, and the product iterates `rows` or `each_from`.
+    """
+    return list(rows(session_id))
 
 
 class Recorded(NamedTuple):
@@ -190,8 +234,8 @@ _TAIL_CHUNK = 1 << 20
 
 def _each_from(p: Path, offset: int, fn) -> "int | None":
     """Feed `fn` every row in the trace's COMPLETE lines from byte `offset`, one at a time, and return the
-    byte they end at — the ONE offset reader (`recorded`, `read_from`, `each_from`). `None` = the offset
-    cannot be trusted, or the file cannot be read.
+    byte they end at — the ONE offset reader (`recorded`, `each_from`). `None` = the offset cannot be
+    trusted, or the file cannot be read.
     """
     if offset < 0:
         return None
@@ -202,18 +246,11 @@ def _each_from(p: Path, offset: int, fn) -> "int | None":
                 if fh.read(1) != b"\n":
                     return None
             fh.seek(offset)
-            end, buf = offset, b""
-            while True:
-                chunk = fh.read(_TAIL_CHUNK)
-                if not chunk:
-                    break
-                buf += chunk
-                k = buf.rfind(b"\n") + 1
-                if k:
-                    for row in _parse_lines(str(memoryview(buf)[:k], "utf-8", "replace")):
-                        fn(row)
-                    end += k
-                    buf = buf[k:]
+            end = offset
+            for block in _blocks(fh):
+                for row in _parse_lines(block.decode("utf-8", "replace")):
+                    fn(row)
+                end += len(block)
     except OSError as exc:
         from engram import logs as _logs
         _logs.swallowed("trace", "reading the session trace", exc)
@@ -231,13 +268,6 @@ def each_from(session_id: str, offset: int, fn) -> "int | None":
     if not p.exists():
         return 0 if offset == 0 else None
     return _each_from(p, offset, fn)
-
-
-def read_from(session_id: str, offset: int = 0) -> "tuple[list[dict], int] | None":
-    """The events in the trace's complete lines from byte `offset`, and the byte they end at."""
-    rows: list[dict] = []
-    end = each_from(session_id, offset, rows.append)
-    return None if end is None else (rows, end)
 
 
 def _fold(rows, outcomes: set, tools: set, turns: set) -> None:

@@ -1867,7 +1867,7 @@ def _end_conversation(root: Path, sid: str, project: str, _ts: str, *,
         _logs.swallowed("work", "releasing this session's claims at close", exc)
 
     from engram import queue as _queue, trace as _trace
-    _events = sum(len(_trace.read(_m)) for _m in _members)   # counted BEFORE the delete below, or it reports 0 forever
+    _events = sum(1 for _m in _members for _row in _trace.rows(_m))   # counted BEFORE the delete below, or it reports 0 forever
     try:
         for _m in _members:
             _queue.correct(_m)
@@ -2171,9 +2171,10 @@ def catch_up_sessions(root: Path, live: "str | None", cap: int, *, spawn=None) -
             break
         if sid == live or sid in have or sid in _continued or not session.is_over(root, rec):
             continue                      # live, already captured, or still running — not a miss
-        if not any(e.get("event") in _trace.TURNS for e in _trace.read(sid)):
+        held = _trace.path_for(sid).exists()
+        if not (held and _trace._has_turns(_trace.path_for(sid))):
             # no turn in our trace — its own Claude transcript may still hold the session
-            if _trace.path_for(sid).exists() or not _fill_trace_from_transcript(root, rec, chain):
+            if held or not _fill_trace_from_transcript(root, rec, chain):
                 continue                  # nothing was said, or nothing survives: no page from here
         spawn(sid)
         n += 1
@@ -4882,18 +4883,86 @@ def cmd_anchor_status(root: Path, given: "str | None") -> int:
     return 1 if s["faults"] else 0
 
 
-def cmd_secret_reveal(root: Path, handle: str) -> int:
-    """Print the plaintext of one `secret`, by its handle."""
-    from engram import secrets_at_rest
+def _typed_value(name: str) -> str:
+    """The value of a secret: from a hidden prompt when a person is there, else from stdin, without its
+    last line end.
+    """
+    if sys.stdin.isatty():
+        import getpass
+        return getpass.getpass(f"value of {name}, one line (what you type stays hidden): ")
+    return sys.stdin.read().removesuffix("\n").removesuffix("\r")
+
+
+def _yes(question: str) -> bool:
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def cmd_secret(root: Path, args) -> int:
+    """`engram secret add | list | run | copy | remove`. No path here prints a value."""
+    from engram import secret_use, secrets_at_rest as sar
+    op = args.secret_cmd
     try:
-        print(secrets_at_rest.reveal(root, handle))
-    except KeyError:
-        print(f"no secret with id {handle!r} — `engram ask` cannot find these; they are never indexed",
-              file=sys.stderr)
+        if op == "add":
+            if args.value:
+                raise ValueError(sar.DOOR)
+            stored = any(s.name == args.name for s in sar.stored(root))
+            replace = args.replace or (stored and sys.stdin.isatty() and _yes(f"{args.name} is stored. Replace its value?"))
+            if stored and not replace and sys.stdin.isatty():
+                print("nothing changed")
+                return 0
+            value = _typed_value(args.name)
+            sar.add(root, args.name, value, about=args.about, project=args.project, replace=replace)
+            print(f"stored {args.name}, encrypted. A program gets it as ${sar.variable(args.name)}:\n"
+                  f"    engram secret run {args.name} -- <command>\n"
+                  f"Only {sar.key_path()} opens it, and no backup holds that file: keep a copy of it.")
+            print("Engram takes this value out of what it records from now on. Was it typed into a conversation before? "
+                  "`engram redact-keys` finds it there." if sar.recognisable(value) else
+                  "It is short or a plain word, so engram does not recognise it in a text and cannot take it out there.")
+        elif op == "list":
+            held, shut = sar.stored(root), sar.unopened(root)
+            for s in held:
+                print(f"{s.name} · ${sar.variable(s.name)} · {s.project} · {s.changed}" + (f" · {s.about}" if s.about != s.name else "")
+                      + (f" · ⚠ does not open: {shut[s.name]}" if s.name in shut else ""))
+            print(f"{len(held)} secret(s). Values are never shown." if held else
+                  "no secret is stored. A person stores one with: engram secret add <name>")
+        elif op == "run":
+            names, dashes, command = args.what, "", []
+            if "--" in args.what:
+                at = args.what.index("--")
+                names, dashes, command = args.what[:at], "--", args.what[at + 1:]
+            if not (names and dashes and command):
+                print("engram secret run <name> [<name> …] -- <command>   (VAR=<name> chooses the variable)", file=sys.stderr)
+                return 2
+            env = {}
+            for what in names:
+                var, eq, name = what.partition("=")
+                env[var if eq else sar.variable(what)] = sar.value_of(root, name if eq else what)
+            return secret_use.run(command, env)
+        elif op == "copy":
+            secret_use.copy(sar.value_of(root, args.name))
+            print(f"{args.name} is on your clipboard, if your terminal allows it. Copy something else when you are done.")
+        elif op == "remove":
+            sar.find(root, args.name)
+            if not (args.yes or (sys.stdin.isatty() and _yes(f"Delete the stored value of {args.name}? It cannot be brought back."))):
+                print("nothing removed" + ("" if sys.stdin.isatty() else ": without a person at the terminal it needs --yes"), file=sys.stderr)
+                return 2
+            sar.remove(root, args.name)
+            print(f"removed {args.name}")
+    except sar.NoSuchSecret as exc:
+        print(f"engram secret: no secret is named {exc.args[0]!r}; `engram secret list` names them", file=sys.stderr)
         return 2
-    except secrets_at_rest.SecretUnavailable as exc:
-        print(f"cannot reveal {handle!r}: {exc}", file=sys.stderr)
+    except sar.SecretUnavailable as exc:
+        print(f"engram secret: {exc}", file=sys.stderr)
         return 3
+    except (ValueError, secret_use.NotAPerson) as exc:
+        print(f"engram secret: {exc}", file=sys.stderr)
+        return 2
+    except (KeyboardInterrupt, EOFError):        # silent-ok: said below; the person left the question
+        print("\nengram secret: nothing changed", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"engram secret: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -4971,6 +5040,40 @@ def cmd_idea_promote(root: Path, candidate_id: str, project: str | None) -> int:
     print(f"no candidate {candidate_id!r} — candidates are DERIVED, so regenerate with "
           f"`engram ideas --synthesize` and use a current id")
     return 1
+
+
+def cmd_redact_keys(root: Path, apply: bool) -> int:
+    """The vendors' keys that stand in saved pages: listed, and with `--apply` taken out. Never prints one."""
+    from engram import redact_keys as _rk, secrets_at_rest as _sar
+    found = _rk.find(root)
+    left = 0
+    for f in found:
+        if f.secret:
+            left += 1
+            print(f"  {f.path.relative_to(root)} · a value in plain text beside the stored secret {f.secret!r}, kept because it "
+                  f"may be the one in use: store the right one with `engram secret add {f.secret} --replace`")
+            continue
+        print(f"  {f.path.relative_to(root) if root in f.path.parents else f.path} · " + ", ".join(f"{n} {who}" for who, n in sorted(f.whose.items())))
+        if apply:
+            try:
+                _rk.clean(root, f.path)
+            except (_rk.ChangedMeanwhile, FileNotFoundError):
+                left += 1
+                print("    ⚠ written by another process meanwhile, so left as it is: run this again")
+    shut, busy = _sar.unopened(root), _rk.left_alone(root)
+    for name, why in shut.items():
+        print(f"  ⚠ the stored secret {name!r} does not open, so its value was not looked for: {why}")
+    for p, why in busy:
+        print(f"  ⚠ {p} holds one and was left: {why}")
+    if not found:
+        print("redact-keys: no other saved file holds one" if shut or busy else
+              "redact-keys: nothing saved here holds a key with a vendor's own shape, or a stored secret")
+        return 1 if shut or busy else 0
+    print(f"redact-keys: {len(found) - left} file(s) " + ("cleaned, each key replaced by its category"
+          if apply else "hold a key (DRY RUN — nothing written; --apply to take the keys out)"))
+    print("  This cleans the store, not the key: a backup made before and the terminal's own transcript still hold it. "
+          "Make each key invalid where it was issued.")
+    return 1 if shut or busy or (apply and left) else 0
 
 
 def cmd_repair_capture(root: Path, session_id: str | None, apply: bool) -> int:
@@ -5350,10 +5453,11 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                             "judge")),
     ("Setup and health", ("init", "doctor", "stats", "help", "update", "extras", "store-path", "config", "config-get",
                           "config-set", "config-unset", "config-reload", "reindex", "lint", "oracle", "bootstrap", "migrate", "repair",
-                          "repair-capture", "repair-projects", "dedupe", "project", "dedupe-hooks", "uninstall")),
+                          "repair-capture", "repair-projects", "redact-keys", "dedupe", "project", "dedupe-hooks",
+                          "uninstall")),
     ("Backups and export", ("backup", "backup-verify", "restore", "export")),
     ("Integrity and trust", ("seal", "attest", "verify-chain", "anchor", "anchor-status", "anchor-upgrade",
-                             "secret-reveal")),
+                             "secret")),
     ("Sessions and capture", ("sessions", "transcript", "signature", "queue-framing", "reframe", "backfill-prompts",
                               "retract-continuation")),
     ("Parallel sessions", ("work-list", "work-claim", "work-done", "work-release")),
@@ -5857,9 +5961,22 @@ def build_parser() -> argparse.ArgumentParser:
                       help="a sealed root, whole or as its first 16 characters; none: every root on record")
     p_daily = sub.add_parser("daily", help="run the once-a-day work: seal and anchor the day, collect anchor proofs, back up, measure paraphrase recall")
     p_daily.add_argument("--no-stamp", dest="stamp", action="store_false")
-    p_sr = sub.add_parser("secret-reveal",
-                          help="print one secret's value by its id (the only read path)")
-    p_sr.add_argument("handle", help="the secret's `id` slot, e.g. devbox-sudo")
+    p_se = sub.add_parser("secret", help="store a password or a key, encrypted, and use it without showing it")
+    _se = p_se.add_subparsers(dest="secret_cmd", required=True)
+    p_sa = _se.add_parser("add", help="store a value: it is asked for and hidden, or read from stdin")
+    p_sa.add_argument("name", help="for example shop-mail")
+    p_sa.add_argument("value", nargs="*", help=argparse.SUPPRESS)      # caught to be refused: argparse would print it back
+    p_sa.add_argument("--about", default="", help="what it is for; readable, so never the value")
+    p_sa.add_argument("--project", default="")
+    p_sa.add_argument("--replace", action="store_true", help="put the new value in the place of a stored one")
+    _se.add_parser("list", help="the names, never the values")
+    p_sn = _se.add_parser("run", help="run a command with secrets in its environment: run <name> [VAR=<name>] -- <command>")
+    p_sn.add_argument("what", nargs=argparse.REMAINDER, metavar="<name> … -- <command>")
+    p_sc = _se.add_parser("copy", help="put a value on your clipboard, never on the screen")
+    p_sc.add_argument("name")
+    p_sx = _se.add_parser("remove", help="delete a stored value")
+    p_sx.add_argument("name")
+    p_sx.add_argument("--yes", action="store_true", help="do not ask")
     p_bk = sub.add_parser("backup", help="write an encrypted snapshot of the store")
     p_bk.add_argument("--out", default=None)
     p_bk.add_argument("--no-verify", dest="verify", action="store_false",
@@ -5883,6 +6000,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="with --rebuild --session: also graft the user/tool turns only PAGE holds")
     p_rc.add_argument("--duplicates", action="store_true",
                       help="remove EXACTLY the copied assistant turns: vendor copies and re-run capture passes")
+    p_rk = sub.add_parser("redact-keys",
+                          help="list saved pages that hold a vendor's key or a stored secret; --apply takes them out")
+    p_rk.add_argument("--apply", action="store_true", help="write; without it, list only")
     p_tr = sub.add_parser("transcript",
                           help="read a session transcript, or --search to find one (episodic memory)")
     p_tr.add_argument("name", nargs="?", default=None)
@@ -6028,11 +6148,38 @@ def _a_hook_called_what_this_engine_lacks(argv: list[str] | None) -> bool:
     return True
 
 
+def _asked_of_a_gone_secret_door(argv: list[str] | None) -> str:
+    """What to type instead of `secret-reveal` and `save secret`, or "". Both moved a value through the
+    screen or the command line, so neither has an alias: a person or an agent that learned them is told
+    the way that does not.
+    """
+    words = [w for w in (argv if argv is not None else sys.argv[1:])]
+    if words[:1] == ["--store"]:
+        words = words[2:]
+    from engram import secrets_at_rest
+    if words[:2] == ["save", "secret"]:
+        return f"engram save: {secrets_at_rest.DOOR}"
+    if words[:1] == ["secret-reveal"]:
+        return ("engram secret-reveal is gone: it printed the value. `engram secret copy <name>` puts it on your clipboard, "
+                "`engram secret run <name> -- <command>` gives it to a program, `engram secret list` shows the names")
+    return ""
+
+
 def _run(argv: list[str] | None = None) -> int:
     os.umask(0o077)   # every file/dir this process creates is owner-only (the store is private)
+    gone = _asked_of_a_gone_secret_door(argv)
+    if gone:
+        print(gone, file=sys.stderr)
+        return 2
     ap = build_parser()
     try:
-        args = ap.parse_args(argv)
+        args, rest = ap.parse_known_args(argv)
+        if rest and args.cmd == "secret":      # never printed back: one of these words is the value somebody typed
+            from engram import secrets_at_rest
+            print(f"engram secret: {secrets_at_rest.DOOR}", file=sys.stderr)
+            return 2
+        if rest:
+            ap.error("unrecognized arguments: " + " ".join(rest))
     except SystemExit as exc:
         if exc.code == 2 and _a_hook_called_what_this_engine_lacks(argv):   # never blocks the agent
             return 0
@@ -6056,8 +6203,10 @@ def _run(argv: list[str] | None = None) -> int:
     # on every exit. The content rule (`storefmt.read`) is for a store no stamp names; it must never be asked to infer
     # what the engine that made the store could simply have written down.
     _created_here = not Path(args.store).exists()
+    from engram import secrets_at_rest
     try:
-        return _dispatch(args, ap)
+        with secrets_at_rest.of_store(args.store):       # the stored values kept out of what this command records
+            return _dispatch(args, ap)
     finally:
         if _created_here:
             _storefmt.stamp_created(args.store)
@@ -6279,8 +6428,8 @@ def _dispatch(args, ap) -> int:
             return cmd_anchor_status(args.store, args.root)
         if args.cmd == "extras":
             return cmd_extras(args.store, args.extras_cmd, getattr(args, "names", None))
-        if args.cmd == "secret-reveal":
-            return cmd_secret_reveal(args.store, args.handle)
+        if args.cmd == "secret":
+            return cmd_secret(args.store, args)
         if args.cmd == "backup":
             return cmd_backup(args.store, args.out, verify=args.verify)
         if args.cmd == "ideas":
@@ -6293,6 +6442,8 @@ def _dispatch(args, ap) -> int:
             if args.duplicates:
                 return cmd_dedupe_capture(args.store, args.session, args.apply)
             return cmd_repair_capture(args.store, args.session, args.apply)
+        if args.cmd == "redact-keys":
+            return cmd_redact_keys(args.store, args.apply)
         if args.cmd == "transcript":
             return cmd_transcript(args.store, args.name, args.search)
         if args.cmd == "project":

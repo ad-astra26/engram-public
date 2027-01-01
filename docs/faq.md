@@ -23,7 +23,7 @@ We are careful not to overclaim here, because a false privacy promise is worse t
 - **What Engram does defend against:** a leak or an accidental push. The store is in its own folder
   outside any git repository, and by default nothing in it is sent anywhere (the answer above names the
   three things you can turn on). What is encrypted: backups (their key is `~/.engram/backup.key`) and
-  the value of a `secret` page.
+  every value stored with `engram secret`.
 - **What it does not defend against:** the host machine itself. The store is not encrypted at rest, so
   anything that can read your files can read it. Engram cannot cryptographically hide from the
   environment it runs in, and it does not pretend to.

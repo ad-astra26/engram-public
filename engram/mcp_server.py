@@ -206,7 +206,9 @@ def _engram_save_tool() -> dict:
             f"Slots per kind, each with what it is FOR — read it before filling it: {per_kind}. "
             f"Required: {required}. "
             "Refuses a near-duplicate and names the page to add to with `engram_extend`; `force` saves it "
-            "anyway when it really is a different thing. Saved `provisional` until confirmed."
+            "anyway when it really is a different thing. Saved `provisional` until confirmed. "
+            "A password or a key is never saved here: the person stores it with `engram secret add <name>` in their own "
+            "terminal, and a command uses it with `engram secret run <name> -- <command>`."
         ),
         "inputSchema": {
             "type": "object",
@@ -848,6 +850,9 @@ def _call_tool(root: Path, name: str, args: dict) -> tuple[str, bool]:
     if name == "engram_save":
         from engram import schema
         kind, slots = args.get("kind"), args.get("slots")
+        if kind in schema.TYPES and schema.get(kind).by_command:
+            from engram import secrets_at_rest
+            return f"engram_save: {secrets_at_rest.DOOR}", True
         if kind not in schema.authorable():
             return (f"engram_save: kind must be one of {list(schema.authorable())} — derived types "
                     f"(wiki/arc/session-brief) are rebuilt by the daemon and may not be authored"), True

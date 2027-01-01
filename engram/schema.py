@@ -47,6 +47,9 @@ class Type:
     #: Can an author create one? `False` for DERIVED types: a derived view is never hand-authored,
     #: so `save` must refuse rather than let one be written by hand.
     authorable: bool = True
+    #: The command that alone writes this kind. Such a kind is no author's: `save`, the save tool, the distiller
+    #: and the judge never see it. Not `authorable=False`, which makes a kind a derived view the daemon may drop.
+    by_command: str = ""
     stored: bool = True
     searchable: bool = True
     #: Kept only so 1,033 existing pages still parse. Migration is deliberately deferred:
@@ -312,28 +315,18 @@ _TYPES: tuple[Type, ...] = (
               "resolves, path exists), so `verified` becomes a check that ran.",
     ),
     Type(
-        kind="secret", namespace="secrets", actr="declarative",
+        kind="secret", namespace="secrets", actr="declarative", by_command="engram secret",
         purpose="a credential, encrypted at rest",
         slots=(Slot("id", "short handle, e.g. vps2-sudo"),
                Slot("ask", "the question as asked"),
-               Slot("value", "the secret itself — ENCRYPTED, never indexed")),
+               Slot("value", "the secret itself — ENCRYPTED, never indexed, never shown")),
         surfaces_at=(),                    # ← NEVER. The empty tuple is the security property.
         searchable=False,                  # ← and NEVER rankable. Offering and ranking are two questions.
         authoring=(
-            'Never auto-surfaced — `surfaces_at` is empty by design, and that is a tested property, not a'
-            ' promise. `value` is sealed at the write path (`secrets_at_rest.seal`) before any by'
-            'te is rendered, so every entrypoint inherits it. Keep `id` and `ask` free of the credential '
-            'itself: they are NOT sealed, and a secret pasted into its own label is on disk in plaintext.'
-            '\n\n'
-            '🚨 THIS PAGE WILL BE UNREACHABLE BY `engram ask`, FOREVER. `secrets` is in '
-            '`store.UNSEARCHED` and `searchable=False` — both layers agree, deliberately: a credential '
-            'must not be one autosearch away from a transcript. The consequence is that NOTHING you '
-            'write here can ever be recalled by asking a question. Read it back only with '
-            '`engram secret-reveal <id>`, which needs the id you are choosing right now.\n'
-            '🔑 SO GIVE IT A POINTER, or it is lost. Write a searchable `infra` page holding the '
-            'LOCATION and the reveal command — never the value. Without one, a session that needs the '
-            'secret searches, finds nothing, and goes hunting through stale credential files instead: '
-            'the boundary works and the findability does not.'),
+            'Written by `engram secret add`, which a PERSON runs in their own terminal: a value an agent passes stays in '
+            'the conversation. An agent sees the names with `engram secret list` and uses one with '
+            '`engram secret run <name> -- <command>`. Never searched and never offered: a question does not find it, '
+            'the list does.'),
         notes="Namespace `secrets` is NOT searched. Excluded from every SEARCHED index, the digest, "
               "the OKF export and the public export. The value is sealed before the page, its index "
               "row or its chain entry is written, so `index-secrets.md` holds the handle and never "
@@ -657,7 +650,7 @@ NO_OUTCOME: dict[str, str] = {
 
 def authorable() -> tuple[str, ...]:
     """Kinds `engram save` will accept. Excludes derived views and legacy kinds."""
-    return tuple(t.kind for t in _TYPES if t.authorable and not t.legacy)
+    return tuple(t.kind for t in _TYPES if t.authorable and not t.legacy and not t.by_command)
 
 
 def derived_views() -> tuple[str, ...]:

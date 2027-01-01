@@ -69,8 +69,33 @@ engram save gotcha \
 
 Each kind asks for its own fields — `engram save <kind> --help` shows them, with a note on how to fill
 each so the page is found later. The kinds: `gotcha`, `fix`, `decision`, `memory`, `command`, `infra`,
-`deferred`, `secret`, and `arc` (where a session got to; written with `engram arc-so-far`). Your agent uses the
+`deferred`, and `arc` (where a session got to; written with `engram arc-so-far`). Your agent uses the
 same door through the `engram_save` tool.
+
+### `engram secret`
+
+For a password or a key. You give the value yourself, in your own terminal; your agent never sees it.
+
+```bash
+engram secret add shop-mail --about "the shop's mail account"   # asks for the value and hides what you type
+engram secret list                                              # names, never values
+engram secret run shop-mail -- ./send-newsletter.sh             # the script finds the value in $SHOP_MAIL
+engram secret run PGPASSWORD=shop-db -- psql -h db.example.com  # you choose the variable
+engram secret copy shop-mail                                    # on your clipboard, not on the screen
+engram secret remove shop-mail
+```
+
+- The value is encrypted on disk. The key is `~/.engram/secret.key`, outside the store and in no backup: **keep a copy
+  of it**. Without it nothing opens, and Engram says so instead of making a new one.
+- `run` gives a program only the secrets you name. When your agent runs it, a value the program prints is replaced by
+  `[stored secret]`; at a real terminal nothing is replaced.
+- `add` also reads from a pipe, for a script or a value of several lines: `engram secret add deploy-key < key.pem`. A name that exists is replaced only when you say so (`--replace`).
+- Engram takes a stored value out of everything it records from then on. `engram redact-keys` lists the saved pages that
+  hold one from before, or a key with a vendor's own shape, and `engram redact-keys --apply` takes them out. Do that before you put
+  a new value in the place of an old one: the old one is not known any more then. A value under 8 characters, or one plain word, is not looked for: it would take that word out of ordinary text.
+- **What it does not do:** hide a secret from a program that means to take it. Whatever runs as you, your agent too, can
+  read your key file, and a program can print what it was given in another form. This guards against a value that ends
+  up in a conversation by accident.
 
 ### `engram retire <page> --reason "<why>"`
 

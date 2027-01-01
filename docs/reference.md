@@ -56,6 +56,7 @@ Run `engram <command> -h` for the options on any of them.
 | `repair` | quarantine torn chain tails and unreadable pages into `.torn` sidecars, sealing the fact on the chain; never deletes |
 | `repair-capture` | check live pages against their transcripts; repair the ones the old capture corrupted |
 | `repair-projects` | re-attribute pages the folder-basename rule mis-filed |
+| `redact-keys` | list saved pages that hold a vendor's key or a stored secret; --apply takes them out |
 | `dedupe` | absorb near-identical pages into their twin (dry-run by default; every absorbed name still resolves) |
 | `project` | a session's project: `assign` moves a session (and its pages) to one — reversible |
 | `dedupe-hooks` | remove settings.json engram hooks when the PLUGIN already declares them (both layers fire — the advisor runs twice) |
@@ -80,7 +81,7 @@ Run `engram <command> -h` for the options on any of them.
 | `anchor` | seal a genesis block over all chains + Bitcoin-anchor it |
 | `anchor-status` | what the Bitcoin proofs hold: every sealed root, or one |
 | `anchor-upgrade` | fetch completed Bitcoin proofs back from the calendars |
-| `secret-reveal` | print one secret's value by its id (the only read path) |
+| `secret` | store a password or a key, encrypted, and use it without showing it |
 
 ## Sessions and capture
 
@@ -141,4 +142,4 @@ Run `engram <command> -h` for the options on any of them.
 
 ---
 
-*90 commands, generated from `engram.cli.build_parser()`.*
+*91 commands, generated from `engram.cli.build_parser()`.*

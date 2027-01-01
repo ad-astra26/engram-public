@@ -139,9 +139,10 @@ engram export --okf ./bundle                                       # an Open Kno
   machine. If you turn on a hosted model, the session text it works on is sent to that provider; a local model
   keeps everything on your machine.
 - **Credentials never enter it in clear text**: every capture path runs one scrubber; automatic capture records what
-  *category* was withheld, a deliberate save carrying a secret is refused. The one place for a credential is a
-  page of the kind `secret`: its value is encrypted on disk with a key kept outside the store, no search shows
-  it, and only `engram secret-reveal` reads it back.
+  *category* was withheld, a deliberate save carrying a secret is refused. The one place for a credential is
+  `engram secret`: a person runs `engram secret add <name>`, which hides what is typed; the value is encrypted on disk
+  with a key kept outside the store, no search and no command shows it, and a program gets it with
+  `engram secret run <name> -- <command>`.
 - **Captured text is data, not instructions**: links in a captured transcript never become live and
   summaries are fenced as quotes, so a sentence smuggled into one session cannot command a later one.
 - **Backups are encrypted and tamper-evident** — a backup is encrypted on your machine before it is written, and

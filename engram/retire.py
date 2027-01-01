@@ -43,10 +43,10 @@ def retire(root: Path, page: str, reason: str, by: str = "") -> dict:
     are, "links_moved": links now leading to `by`}`. Refuses, before anything moves, a retirement with
     no reason, a page that does not exist, and a `by` that is not a page.
     """
-    from engram import pending, rename as _rename
+    from engram import pending, rename as _rename, secrets
     from engram.chain import Chain
     from engram.store import Store
-    reason = " ".join(str(reason or "").split())
+    reason = secrets.redact(" ".join(str(reason or "").split()))[0]      # it is sealed, so never with a credential
     if not reason:
         raise ValueError("a retirement needs its reason: --reason \"<why this page is no longer true>\"")
     store = Store(Path(root))

@@ -364,7 +364,8 @@ def retract_continuation(chain: Chain, predecessor: str, successor: str, reason:
     if any(e.kind == RETRACTED and e.page == predecessor and e.content_hash.split(SEP, 1)[0] == successor
            for e in events):
         return
-    chain.append(RETRACTED, predecessor, f"{successor}{SEP}{reason}", datetime.now().isoformat())
+    from engram import secrets
+    chain.append(RETRACTED, predecessor, f"{successor}{SEP}{secrets.redact(reason)[0]}", datetime.now().isoformat())
 
 
 def predecessor_of(chain: Chain, session_id: str) -> str:

@@ -149,10 +149,10 @@ has fields it must fill, because a vague note is never found again:
 | **infra** | a question about your setup as it is asked, and the literal answer (a port, a path, a host) | the question |
 | **deferred** | what was left unbuilt, why that is safe today, and the condition that makes it due | what you are about to build |
 
-Two more kinds are not in this table: `secret`, a credential whose value is kept encrypted, and `arc`, a
-session's hand-over note.
+Two more kinds are not in this table: `secret`, a credential whose value is kept encrypted and which has a command of
+its own ([`engram secret`](commands.md#engram-secret)), and `arc`, a session's hand-over note.
 
-There is one door for all of them — `engram save <kind>` on the command line, `engram_save` for your
+There is one door for all the others — `engram save <kind>` on the command line, `engram_save` for your
 agent — and it fills in everything that can be derived (name, date, project, provenance), so the author
 supplies only judgement.
 
@@ -196,9 +196,10 @@ enters it:
 
 - **Credentials never enter the store in clear text.** Every capture path runs the same scrubber. Automatic
   capture replaces a secret with the category of what was withheld (and says so); a deliberate save that
-  carries one is refused. The one place for a credential is a page of the kind `secret`: its value is
-  encrypted on disk with a key kept outside the store, no search shows it, and only `engram secret-reveal`
-  reads it back.
+  carries one is refused. The one place for a credential is
+  `engram secret`: a person runs `engram secret add <name>`, which hides what is typed; the value is encrypted on disk
+  with a key kept outside the store, no search and no command shows it, and a program gets it with
+  `engram secret run <name> -- <command>`.
 - **Captured text is treated as data, not instructions.** Links inside a captured transcript are never
   turned into live links, and summaries are fenced as quotations — so a sentence smuggled into one
   session cannot reach a later one as a citation or a command.

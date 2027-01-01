@@ -118,6 +118,7 @@ def record(root, session_id: str, turns) -> int:
     import hashlib
     from datetime import datetime
 
+    from engram import secrets as _secrets
     from engram.sync import internal_store as _internal
 
     rec = _internal.read(root, MEMO) or {}
@@ -128,7 +129,7 @@ def record(root, session_id: str, turns) -> int:
             key = hashlib.sha256(sentence.encode("utf-8")).hexdigest()[:16]
             if key in mine:
                 continue
-            mine[key] = {"family": family, "sentence": _readable(sentence)[:400],
+            mine[key] = {"family": family, "sentence": _secrets.redact(_readable(sentence))[0][:400],
                          "at": datetime.now().isoformat(timespec="seconds"), "offered": False}
             added += 1
     if added:

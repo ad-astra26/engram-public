@@ -78,6 +78,9 @@ def extend_page(root: Path, page: str, additions: dict[str, str]) -> Path:
 
     kind = fm.get("kind", "")
     spec = _schema.get(kind)                      # raises on an unknown kind, before anything is written
+    if spec.by_command:                           # its value would be appended in plain text beside the sealed one
+        from engram import secrets_at_rest
+        raise ValueError(f"{path.stem} is a secret, and a new value replaces the old one: {secrets_at_rest.DOOR}")
     known = set(spec.slot_names)
     unknown = sorted(set(additions) - known)
     if unknown:
@@ -378,6 +381,9 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
     from engram import schema
 
     spec = schema.get(kind)
+    if spec.by_command:
+        from engram import secrets_at_rest
+        raise ValueError(secrets_at_rest.DOOR)
     if not spec.authorable:
         raise ValueError(
             f"{kind!r} is DERIVED and may not be hand-authored. The daemon "
@@ -385,11 +391,6 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
     missing = schema.missing_slots(kind, values)
     if missing:
         raise MissingSlots(kind, missing)
-
-    if kind == "secret":
-        from engram import secrets_at_rest
-        values = dict(values)
-        values["value"] = secrets_at_rest.seal(values.get("value", ""))
 
     store = Store(root)
     store.pages_dir.mkdir(parents=True, exist_ok=True)
@@ -456,10 +457,8 @@ def save_typed(root: Path, kind: str, values: dict, project: str | None = None,
     _refuse_if_lossy(kind, values, _rendered)
     # SAVED = WRITTEN + SEALED, before anything else and before the reply (one door).
     from engram import pending as _pending
-    # A deliberate save REFUSES a credential. A page of kind `secret` is the door for a real one: its value was
-    # sealed above, before any byte was rendered, and ciphertext is not judged as if it were a leaked value.
-    _seq = _pending.write_page(path, _rendered,
-                               credentials=_pending.WRITER if kind == "secret" else _pending.REFUSE)
+    # A deliberate save REFUSES a credential. The door for a real one is `engram secret add`.
+    _seq = _pending.write_page(path, _rendered, credentials=_pending.REFUSE)
     # everything DERIVED is owed, never waited on: the index row, the arc's links (and with them the
     # superarc), the context phrases. `pending.drain` does them in a batch; recall reads this page meanwhile.
     from engram import arc as _arc_mod

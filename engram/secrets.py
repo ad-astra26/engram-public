@@ -5,22 +5,76 @@ import math
 import re
 from dataclasses import dataclass
 
-#: Unambiguous vendor prefixes — if one appears, it is a credential, no entropy question asked.
-_KNOWN = re.compile(
-    r"\b("
-    r"sk-[A-Za-z0-9_-]{16,}"            # OpenAI-style
-    r"|ghp_[A-Za-z0-9]{20,}"            # GitHub PAT
-    r"|gho_[A-Za-z0-9]{20,}"
-    r"|xox[baprs]-[A-Za-z0-9-]{10,}"    # Slack
-    r"|AKIA[0-9A-Z]{16}"                # AWS access key id
-    r"|AIza[0-9A-Za-z_-]{30,}"          # Google API key
-    r")"
+_VENDORS = (
+    # A capital letter, a long piece without a dash, or the beginning of a UUID: `sk-learn-experiments-2026` is a folder.
+    ("OpenAI or Anthropic", r"sk-(?=[a-z0-9_-]{0,200}[A-Z]|[a-z0-9]{16}|[a-z0-9_-]{0,40}[a-z0-9]{20}|[a-z0-9-]{0,20}[0-9a-f]{8}-[0-9a-f]{4}-)[A-Za-z0-9_-]{16,}", ("sk-",)),
+    ("GitHub", r"gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}",
+     ("gho_", "ghp_", "ghu_", "ghs_", "ghr_", "github_pat_")),
+    ("GitLab", r"glpat-[A-Za-z0-9_-]{20,}", ("glpat-",)),
+    ("Slack", r"xox[baprs]-[A-Za-z0-9-]{10,}", ("xox",)),
+    ("AWS", r"AKIA[0-9A-Z]{16}", ("AKIA",)),
+    ("Google", r"AIza[0-9A-Za-z_-]{30,}", ("AIza",)),
+    ("DigitalOcean", r"do[opr]_v1_[a-f0-9]{40,}", ("_v1_",)),
+    ("Stripe", r"[sr]k_(?:live|test)_[A-Za-z0-9]{16,}", ("k_live_", "k_test_")),
+    ("Stripe", r"whsec_[A-Za-z0-9+/=]{24,}", ("whsec_",)),
+    ("npm", r"npm_[A-Za-z0-9]{36}", ("npm_",)),
+    ("PyPI", r"pypi-[A-Za-z0-9_-]{50,}", ("pypi-",)),
+    ("Hugging Face", r"hf_[A-Za-z0-9]{30,}", ("hf_",)),
+    ("SendGrid", r"SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{30,}", ("SG.",)),
 )
+#: A Telegram bot's key begins with the bot's number, and its API puts `bot` right before it (`/bot<key>/sendMessage`), so
+#: it is the one shape that may follow a letter.
+_TELEGRAM = ("Telegram", r"(?<![0-9])[0-9]{8,12}:AA[A-Za-z0-9_-]{30,}", (":AA",))
+#: Where a key may begin: at a word's start, after `_`, or right after what ends in a letter and is none: an escape inside JSON
+#: (`\\n`), a terminal's colour (`[32m`), an encoded sign in an address (`%3D`).
+_START = r"(?:\b|(?<=_)|(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<=[0-9]m)|(?<=%[0-9a-fA-F]{2}))"
+def _first(shape: str) -> str:
+    """The letter a shape begins with (one, or a class of them), asked for before `_START`: five looks back
+    at every letter of a text cost 72 ms for 1 MB, and 13 behind this. Every alternative of one shape
+    begins with the same.
+    """
+    return shape[:shape.index("]") + 1] if shape[0] == "[" else shape[0]
+
+
+#: Whose, its shape, and what every such key contains: a text without that is not searched for the shape at all, or every
+#: capture would pay for every vendor.
+_KNOWN = tuple((who, re.compile(shape if who == "Telegram" else f"(?={_first(shape)}){_START}(?:{shape})"), has)
+               for who, shape, has in (*_VENDORS, _TELEGRAM))
+_KNOWN_BYTES = tuple((re.compile(shape.pattern.encode("ascii")), tuple(lit.encode("ascii") for lit in has))
+                     for _who, shape, has in _KNOWN)
+#: Where a key can stand around its literal: 12 digits before, and past the shortest form of every shape after it.
+_BEFORE, _AFTER = 13, 200
+
+
+def holds_vendor_key(raw) -> bool:
+    """Does `raw` (bytes, or a mapped file) hold a key some vendor's shape names? The shapes are ASCII, so
+    the bytes answer what the text would.
+    """
+    for shape, literals in _KNOWN_BYTES:
+        for literal in literals:
+            at = raw.find(literal)
+            while at >= 0:
+                if shape.search(raw, max(0, at - _BEFORE), at + _AFTER):
+                    return True
+                at = raw.find(literal, at + 1)
+    return False
+
+
+def vendor_keys(text: str) -> "tuple[str, list[str]]":
+    """`(text with each vendor's key replaced by its category, whose each was)`: the FIRST rule of
+    `redact`, alone.
+    """
+    whose: list[str] = []
+    for who, shape, has in _KNOWN:
+        if any(literal in text for literal in has):
+            text, n = shape.subn(lambda _m: _mark("known-credential-prefix"), text)
+            whose += [who] * n
+    return text, whose
 
 _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")
 
 #: A URL carrying inline credentials: scheme://user:password@host
-_URL_CREDS = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:([^\s@/]{6,})@")
+_URL_CREDS = re.compile(r"\b[a-z][a-z0-9+.-]{0,30}://[^\s:/@]+:([^\s@/]{6,})@")
 
 #: `KEY=VALUE` / `--flag=VALUE` / `--flag VALUE` — the structural carrier. The NAME must look
 #: secret-ish; a bare `PYTHONPATH=.` or `--store /tmp/x` must never trip the gate.
@@ -90,13 +144,41 @@ def _mark(kind: str) -> str:
     return f"[REDACTED:{kind}]"
 
 
+def stored_values(text: str) -> tuple[str, int]:
+    """`(text without the values this machine stores as secrets, how many stood there)`. They need no
+    shape: the store knows them.
+    """
+    from engram import secrets_at_rest
+    n = 0
+    for value in secrets_at_rest.known_values():
+        if value in text:
+            n += text.count(value)
+            text = text.replace(value, _mark("stored-secret"))
+    return text, n
+
+
+_SAID_WORDS = ("password", "passwd", "passphrase", "passcode", "pwd", "api key", "apikey", "api token", "access token", "auth token", "bot token", "secret key", "heslo")
+_SAID = re.compile(r"(?i)\b(?:" + "|".join(_SAID_WORDS) + r")\b(?: for [^\n:]{1,40}?)?(?:[\\\"'`*]{0,4}\s*:[\s\\`'\"*]+|\s+is\b:?[\s\\`'\"*]+)([^\s`'\"<>\[\]()*\\]{8,})")
+_CODE = re.compile(r"[{}$/\\=:;|.,]|_[a-z]|--")
+
+
+def _is_said_password(value: str) -> bool:
+    value = value.rstrip(".,;:!?")
+    return (len(value) >= 8 and all(re.search(p, value) for p in (r"[a-z]", r"[A-Z]", r"[0-9]"))
+            and not _CODE.search(value))
+
+
 def redact(text: str) -> tuple[str, list[Finding]]:
     """`(text with every credential replaced by its category, the findings)`. Empty findings ⇒ unchanged."""
     findings: list[Finding] = []
 
-    def _known(m: re.Match) -> str:
-        findings.append(Finding("known-credential-prefix", "a vendor token pattern"))
-        return _mark("known-credential-prefix")
+    def _said(m: re.Match) -> str:
+        if not _is_said_password(m.group(1)):
+            return m.group(0)
+        value = m.group(1).rstrip(".,;:!?")
+        findings.append(Finding("said-password", "a password said in a sentence"))
+        at = m.start(1) - m.start()
+        return m.group(0)[:at] + _mark("said-password") + m.group(0)[at + len(value):]
 
     def _pem(m: re.Match) -> str:
         findings.append(Finding("private-key-block", "a PEM private key header"))
@@ -131,7 +213,10 @@ def redact(text: str) -> tuple[str, list[Finding]]:
         return m.group(0).replace(m.group(3), _mark("user-colon-password"), 1)
 
     has_eq, has_colon, has_dash = "=" in text, ":" in text, "-" in text
-    out = _KNOWN.sub(_known, text)
+    out, n_stored = stored_values(text)
+    findings += [Finding("stored-secret", "the value of a stored secret")] * n_stored
+    out, whose = vendor_keys(out)
+    findings += [Finding("known-credential-prefix", f"a {who} key") for who in whose]
     if "-----BEGIN" in out:
         out = _PEM.sub(_pem, out)
     if "://" in out:
@@ -148,6 +233,9 @@ def redact(text: str) -> tuple[str, list[Finding]]:
         out = _ASSIGNMENT.sub(_pair, out)
     if has_dash:
         out = _FLAG_VALUE.sub(_pair, out)
+    lower = out.lower()
+    if any(word in lower for word in _SAID_WORDS):
+        out = _SAID.sub(_said, out)
     return out, findings
 
 
@@ -170,8 +258,8 @@ class CredentialRefused(ValueError):
         kinds = ", ".join(sorted({f.kind for f in self.findings}))
         super().__init__(
             f"{REFUSED} ({kinds}). A page is read into later sessions, and what is sealed cannot be unsealed. "
-            f"Write what the value IS in its place (for example `<the deploy token>`). A real one belongs in a page "
-            f"of kind `secret`, which is encrypted and never indexed.")
+            f"Write what the value IS in its place (for example `<the deploy token>`). A real one is stored "
+            f"by a person, encrypted, with `engram secret add <name>`.")
 
 
 def refuse(text: str) -> None:

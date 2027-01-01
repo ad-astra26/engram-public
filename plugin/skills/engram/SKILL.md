@@ -42,6 +42,7 @@ Everything else below is a command you run in a shell; it has no tool.
 | *"a page is no longer true, or a newer page replaced it"* | `engram retire <page> --reason '<why>'`, with `--by <newer page>` when one replaced it. The page leaves recall; it is moved, never deleted, and `--undo` brings it back |
 | *"recall found nothing useful"* | `engram missed "<query>"` |
 | *"an advisor card changed what I did"* | `engram used <page>` |
+| *"this command needs a password or a key"* | `engram secret list`, then `engram secret run <name> -- <command>` (section 3). Never ask for the value in the conversation |
 | *"is engram itself healthy?"*, or a `🚨 ENGRAM FAULT` line | `engram doctor` |
 | *"what does engram hold, and what has it saved me?"* | `engram_stats` |
 | *"a page keeps being offered for a question it may not answer"* — a disputed link, listed in the store's `context_disputes.txt` | `engram_judge`: `denied` when the page does answer it, `confirmed` when it does not |
@@ -114,7 +115,6 @@ names. If the two really differ, call `engram_save` again with `force=true` (in 
 | settled something, or refused it | `decision` — with what would reverse it |
 | chose not to build something now | `deferred` — with its tripwire, the condition that makes it must-do |
 | learned where something is: a host, a port, a path | `infra` |
-| must keep a credential | `secret` — its value is encrypted and never indexed |
 | had an idea worth keeping | `engram_idea` — `origin` is `claude`, `maker` (the user) or `joint`, stated honestly both ways |
 
     engram_save(kind="gotcha", slots={"trap": "…", "tell": "…", "fix": "…"})
@@ -122,6 +122,14 @@ names. If the two really differ, call `engram_save` again with `force=true` (in 
 `engram_save` describes every kind's slots and marks the required ones; in a shell,
 `engram save <kind> --help` does. You supply only the judgement: name, dates, project and provenance are
 filled in for you.
+
+**A password, a token or a key is never saved by you.** What you pass to a tool or type into a command stays in the
+conversation. Ask the user to run `engram secret add <name>` in a terminal of their own: it asks for the value and hides
+it. You see the names with `engram secret list` (no question finds them) and use one with
+`engram secret run <name> -- <command>`, which puts it in that command's environment (`shop-mail` is `$SHOP_MAIL`; write
+`VAR=<name>` to choose) and masks it in what the command prints. In single quotes, `sh -c '… "$SHOP_MAIL" …'`, or your
+own shell expands the variable before the command runs. Do not print a value, and do not write it into a file. When the
+user has already pasted one into the conversation, say that it stands there and should be made invalid and replaced.
 
 **The slot marked as the recall key decides whether the page is ever found.** Write it as the problem
 presents in the moment — the error text, the symptom — because that is what a later session will type.

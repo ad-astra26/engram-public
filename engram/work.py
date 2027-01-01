@@ -19,8 +19,16 @@ class WorkClaim:
     claim: str
 
 
+def _words(text: str) -> str:
+    """What somebody wrote, as it may be sealed: a chain is never rewritten, so a credential must not reach
+    it. Only ever the WORDS of a row. Its project, path and session are names other rows are matched by.
+    """
+    from engram import secrets
+    return secrets.redact(text)[0] if text else text
+
+
 def encode_claim(sid: str, project: str, claim: str) -> str:
-    return _SEP.join([sid, project, claim])
+    return _SEP.join([sid, project, _words(claim)])
 
 
 #: The version of the claims fold's step — a new one refuses every checkpoint the old step wrote (`Chain.fold`).
@@ -417,7 +425,7 @@ CARRIED_KIND = "work-carried"
 
 
 def encode_carried(sid: str, promise: str) -> str:
-    return _SEP.join([sid, promise])
+    return _SEP.join([sid, _words(promise)])
 
 
 def carried_of(work_chain: Chain, sid: str) -> list[tuple[str, str]]:
@@ -474,10 +482,10 @@ def encode_done(sid: str, note: str, source: str = SOURCE_DECLARED, *, problem: 
     """
     if source not in SOURCES:
         raise ValueError(f"unknown completion source {source!r} — declare it in SOURCES")
-    parts = [sid, note, source]
+    parts = [sid, _words(note), source]
     if (problem or "").strip() or (ruled_out or "").strip():
         import json
-        parts.append(json.dumps({"problem": (problem or "").strip(), "ruled_out": (ruled_out or "").strip()}))
+        parts.append(json.dumps({"problem": _words((problem or "").strip()), "ruled_out": _words((ruled_out or "").strip())}))
     return _SEP.join(parts)
 
 

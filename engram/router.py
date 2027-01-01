@@ -296,7 +296,7 @@ def open_address(store, query: str) -> "AskResult | None":
             return None                         # a kind nobody declared: not opened, and searched as before
         return AskResult(citations=[], bytes_read=0, opened=addr.page, bodies={addr.page: (
             f"{opened.NOT_OPENED_LEAD}{addr.page}]] — a secret; `ask` never prints one. "
-            "A person reveals it: engram secret-reveal <its id>\n")})
+            "`engram secret list` names them; `engram secret run <name> -- <command>` uses one.\n")})
     text, delivered, read = opened.render(path, addr, kind, ASK_TEXT_BUDGET_CHARS)
     return AskResult(citations=[addr.page] if delivered else [], bytes_read=read, bodies={addr.page: text}, opened=addr.page)
 

@@ -13,7 +13,8 @@ you informed while we fix it.
 - **A leak or a push.** The store is local, owner-only (`0700`/`0600`, re-asserted by the daemon), and never
   pushed or uploaded in plain text.
 - **Credentials entering memory.** Every capture path runs one scrubber. Automatic capture replaces a
-  detected secret with its category and says so; a deliberate save that carries one is refused.
+  detected secret with its category and says so; a deliberate save that carries one is refused. A value stored with
+  `engram secret` is taken out of whatever is recorded afterwards, unless it is short or one plain word.
 - **Stored prompt injection.** Captured transcript text is treated as data: its links never become live
   links, and summaries are fenced as quotations, so text smuggled into one session cannot reach a later
   one as a citation or an instruction.
@@ -35,4 +36,5 @@ you informed while we fix it.
 
 - `~/.engram/backup.key` encrypts your backups. **Copy it somewhere safe, off the machine, once.** Without
   it, every backup is permanently unreadable.
+- `~/.engram/secret.key` opens what you stored with `engram secret`. No backup holds it: **copy it somewhere safe too.**
 - `~/.engram/secrets.toml` holds API keys, owner-only, and is never part of the store.

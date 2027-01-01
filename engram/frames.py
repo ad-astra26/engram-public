@@ -176,6 +176,17 @@ def _record_page_bytes(root, session_id: str, size: int) -> None:
         _logs.swallowed("frames", "recording the framed page size", exc, advisory=False)
 
 
+def page_rewritten(root, page: Path, before: int) -> None:
+    """A page rewritten with no new turn in it: the size the last framing pass read follows it, when that
+    pass had read all of it. Else a longer page would read as grown (`page_grew`) and be framed again,
+    for money.
+    """
+    session_id = next((ln.split(":", 1)[1].strip() for ln in _paths.read_frontmatter(page).splitlines()
+                       if ln.startswith("session:")), "")
+    if page.name.startswith("discussion-") and session_id and framed_page_bytes(root, session_id) == before:
+        _record_page_bytes(root, session_id, page.stat().st_size)
+
+
 def record_framing_attempt(root, session_id: str, *, wrote: int, key: str = _ATTEMPTS_KEY,
                            why: str = NOT_KEPT) -> int:
     """Record one framing attempt. `wrote=0` counts against the cap; anything else CLEARS it."""

@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.3.15 — a stored password or key stays out of the conversation: the new command `engram secret`
+
+**If you stored a credential in Engram before this release, read this.** Its value is encrypted on disk, but when your
+agent saved it for you, the same value also went into Engram's record of that conversation, in plain text. After the
+update run `engram redact-keys`: it looks for the values you have stored, and for keys with a vendor's own shape, in
+every saved page and lists the pages. `engram redact-keys --apply` takes them out. If you ever changed a secret with
+`engram extend`, the new value stands in plain text beside the old encrypted one: `redact-keys` names that secret, and
+`engram secret add <name> --replace` puts it right. It also names what it may not clean: the log of today and the
+sessions that are open (run it again later), and entries sealed in a chain, which nothing can change. A backup made before, and your terminal's own transcript, still hold the value, so the
+safest step is to replace the credential where it was issued. Do that after the cleaning: once replaced in Engram, the old
+value is not known any more.
+
+After this update, fully quit and reopen Claude Code: the tool descriptions and the skill are read when a session
+starts.
+
+**Secrets**
+
+- **`engram secret add <name>` asks you for the value and hides what you type.** `engram secret list` shows the names,
+  `engram secret run <name> -- <command>` gives the value to that one command as an environment variable,
+  `engram secret copy <name>` puts it on your clipboard, `engram secret remove <name>` deletes it. No command prints a
+  value. Secrets you stored before keep working under their names.
+- **Your agent no longer takes a credential.** The `secret` kind has left the `engram_save` tool and `engram save`; both
+  say what to ask you for. `engram extend` refuses a secret: it used to write the new value beside the encrypted one in
+  plain text. When your agent runs `engram secret run`, a value the command prints is replaced by `[stored secret]`. At a real
+  terminal nothing is replaced.
+- **`engram secret-reveal` is gone.** It printed the value, and it matched a part of a name: asked for `db`, it could
+  print the value of `a-db-test`. Names are matched whole now.
+- **Engram knows the values you stored** and takes them out of everything it records, whatever they look like. Of a value of
+  several lines it knows the whole, and each line that is one long key. One that does not open, because its key is missing, is named by `engram secret list` and `engram redact-keys`. A value
+  shorter than 8 characters, or one plain word, is not recognised, and `engram secret add` says so.
+- **A missing key file is said, never made again.** Without `~/.engram/secret.key` no stored value opens. Engram used to
+  make a new key there, which opened nothing. Keep a copy of that file: no backup holds it.
+- **The limit.** Whatever runs as you, your agent too, can read that key file, and a program can print what it was given
+  in another form. This guards against accidents.
+
+**What Engram leaves out of its records**
+
+- **The keys of more vendors are recognised wherever they stand**: Telegram, DigitalOcean, Stripe, GitLab, npm, PyPI,
+  Hugging Face, SendGrid and GitHub's fine-grained ones. They were caught only beside a telling name such as `TOKEN=`.
+  A key with no shape of its own (Hetzner's, Cloudflare's) is still caught only there.
+- **A password said in a sentence** ("the password is …", "password: …", `"password": "…"`) is left out when it mixes upper case, lower case
+  and digits and holds no sign that code or a path is made of, such as `/`, `=`, `.` or `$`. Any other can be missed: to
+  have a password recognised whatever it looks like, store it with `engram secret add`.
+
+**Closing a session**
+
+- **Closing a very long session no longer loads its whole record into memory.** On a made record of 100 MB it took
+  1,128 MB of memory and takes 38 MB now; the page is the same.
+- **A record that could not be read to its end is kept.** It was taken for an empty one and deleted without a page.
+
 ## 0.3.14 — learning from a very long transcript no longer ends the background worker
 
 Nothing to do after this update.

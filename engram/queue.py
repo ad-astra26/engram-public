@@ -445,23 +445,23 @@ def claim_timeout_minutes(cfg) -> float:
     return max(derived, (_lanes.ceiling_s(_lanes.WORK) + 60.0) / 60.0)
 
 
-def correct(session_id: str, *, window: int = 2, events: list[dict] | None = None) -> int:
+def correct(session_id: str, *, window: int = 2, observed: "dict[str, tuple[str, str]] | None" = None) -> int:
     """Enrich every `raw/` record from this session's trace, then promote it. Returns how many."""
-    from engram import trace as _trace
     records = pending(RAW)
     if not records:
         return 0
-    # ONCE, for all of them — and the caller may hand us a read it already did, so the fast lane's
-    # two consumers (this and the command miner) share one read rather than each doing their own.
-    events = _trace.read(session_id) if events is None else events
+    # ONCE, for all of them — and the caller may hand us what it already observed, so the fast lane's two consumers
+    # (this, and its "was this asked in any trace?") share one pass over the record.
+    if observed is None:
+        observed = observe(session_id, [rec.get("problem") or "" for rec in records], window=window)
     done = 0
     for rec in records:
         problem = (rec.get("problem") or "").strip()
-        idx = _index_of(events, problem)
-        if idx is None:
+        if problem not in observed:
             continue                          # nothing to observe yet — it stays in raw/ for next time
-        rec["before_context"] = rec.get("before_context") or _render(events[max(0, idx - window):idx])
-        rec["after_context"] = _after_context(events, idx, window)
+        before, after = observed[problem]
+        rec["before_context"] = rec.get("before_context") or before
+        rec["after_context"] = after
         if not rec["after_context"]:
             continue                          # the EFFECT has not happened yet; enriching now would
                                               # write the empty string over a future observation
@@ -470,17 +470,35 @@ def correct(session_id: str, *, window: int = 2, events: list[dict] | None = Non
     return done
 
 
-def _index_of(events: list[dict], problem: str) -> int | None:
-    """"""
-    last = None
-    for n, ev in enumerate(events):
-        payload = ev.get("payload") or {}
-        if problem and problem in (payload.get("ask") or ""):
-            last = n
-    return last
-
-
 AFTER_CONTEXT_SCAN_CAP = 8
+
+
+#: What `_render` and `_renderable` read of an event: all that `observe` keeps of one.
+_SHOWN = ("ask", "command", "path", "exit_code")
+
+
+def observe(session_id: str, problems, *, window: int = 2) -> "dict[str, tuple[str, str]]":
+    """`{problem: (before, after)}` for each of `problems` this session asked, in ONE pass over its record
+    that holds `window` events before and `AFTER_CONTEXT_SCAN_CAP` after each. Not asked ⇒ not in the
+    answer.
+    """
+    from collections import deque
+    from engram import trace as _trace
+    wanted = {p.strip() for p in problems if (p or "").strip()}
+    recent: deque = deque(maxlen=window)
+    found: dict[str, tuple[list[dict], list[dict]]] = {}
+    for row in _trace.rows(session_id):
+        payload = row.get("payload") or {}
+        ev = {"event": row.get("event", "?"), "payload": {k: payload[k] for k in _SHOWN if k in payload}}
+        for _before, after in found.values():
+            if len(after) < AFTER_CONTEXT_SCAN_CAP:
+                after.append(ev)
+        ask = payload.get("ask") or ""
+        for p in wanted:
+            if ask and p in ask:
+                found[p] = (list(recent), [])
+        recent.append(ev)
+    return {p: (_render(before), _after_context(after, -1, window)) for p, (before, after) in found.items()}
 
 
 def _after_context(events: list[dict], idx: int, window: int) -> str:

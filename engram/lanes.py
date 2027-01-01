@@ -605,7 +605,8 @@ def fast_cycle(root: Path) -> dict:
             from engram import logs as _logs
             _logs.swallowed("lanes", "draining what saves owe", exc, advisory=False)
         # snapshot BEFORE the loop — the records whose reachability we are about to decide.
-        _pending_asks = [r for r in _queue.pending(_queue.RAW)
+        _raw = _queue.pending(_queue.RAW)
+        _pending_asks = [r for r in _raw
                          if _queue.needs_enrichment(r.get("type", ""))]
         _seen: set[str] = set()
         _traces_read = 0
@@ -618,17 +619,12 @@ def fast_cycle(root: Path) -> dict:
         _traces_read += len(_needed - set(sessions))
         for sid in sessions:
             out["sessions"] += 1
-            if not (_legacy or sid in _needed):
-                events = None                      # nobody waits on this session: do not open it
-            else:
+            if _legacy or sid in _needed:          # nobody waits on any other session: it is not opened
                 # 🔑 ONE read, TWO consumers. The grouping is load-bearing: 500 pending records for one
-                # session must read that trace ONCE, not 500 times.
-                events = _trace.read(sid)
-                out["promoted"] += _queue.correct(sid, events=events)
-                for _rec in _pending_asks:
-                    _p = (_rec.get("problem") or "").strip()
-                    if _p and _p not in _seen and _queue._index_of(events, _p) is not None:
-                        _seen.add(_p)
+                # session must read that trace ONCE, not 500 times — and no read of it is held.
+                observed = _queue.observe(sid, [r.get("problem") or "" for r in _raw])
+                out["promoted"] += _queue.correct(sid, observed=observed)
+                _seen.update(observed)
                 _traces_read += 1
             mine_traj = _commands.fold_outcomes(root, sid)
             if mine_traj is not None:
